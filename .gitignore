@@ -25,3 +25,6 @@ worldsim/godot_port/**/*.sconsign.dblite
 
 # OS / editor
 .DS_Store
+
+# Godot project import cache (auto-generated)
+worldsim/godot_port/worldforge/.godot/
