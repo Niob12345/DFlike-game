@@ -19,6 +19,7 @@ worldsim/viewer/out/
 worldsim/godot_port/gdextension/godot-cpp/
 worldsim/godot_port/**/*.os
 worldsim/godot_port/**/*.so
+worldsim/godot_port/**/*.sconsign.dblite
 
 # OS / editor
 .DS_Store

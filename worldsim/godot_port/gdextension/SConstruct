@@ -21,6 +21,14 @@ if env.get("is_msvc", False):
 else:
     env.Append(CXXFLAGS=["-std=c++17"])
 
+# The deterministic engine uses C++ exceptions (e.g. WorldMap::load throws on a
+# bad .world). godot-cpp disables exceptions by default for template builds, so
+# re-enable them for this extension's translation units.
+if env.get("is_msvc", False):
+    env.Append(CXXFLAGS=["/EHsc"])
+else:
+    env.Append(CXXFLAGS=["-fexceptions"])
+
 sources = Glob("src/*.cpp")
 
 libname = "libworldforge"

@@ -77,12 +77,19 @@ scons platform=linux   target=template_release      # или windows / macos
 # 3) открыть проект godot_port/worldforge в Godot 4.3 и запустить (F5).
 #    Экспорт в .exe/.app/.bin — через меню Project ▸ Export.
 ```
-Нужны: **Godot 4.3** (редактор), **SCons** (`pip install scons`), компилятор C++17,
-доступ к GitHub (для клона `godot-cpp`). Подробности — в `GODOT_BUILD_RU.md`.
+Нужны: **Godot 4.3** (редактор), **SCons** (`pip install scons`), компилятор C++17.
+`fetch_godot_cpp.sh` сам берёт `godot-cpp` через `git`, а если git к GitHub ограничен —
+**падает на HTTPS-тарбол** (codeload), так что хватает обычного доступа к https.
+Подробности — в `GODOT_BUILD_RU.md`.
 
-> Примечание: в облачной песочнице этой сессии порт собрать нельзя (клон `godot-cpp`
-> с GitHub заблокирован сетевой политикой, нет рантайма Godot). На обычном ПК с
-> установленным Godot он собирается по шагам выше.
+> ✅ Проверено: расширение **реально собирается** этим путём — собраны
+> `libworldforge.linux.template_{release,debug}.x86_64.so`, экспортируется
+> `worldforge_library_init`, манифест `worldforge.gdextension` ссылается верно
+> (для редактора нужен debug-вариант, для экспортируемой игры — release).
+> В SConstruct включён `-fexceptions` (движок использует исключения в `WorldMap::load`).
+> В песочнице нет самого рантайма Godot, чтобы запустить окно, — это делается на ПК
+> с установленным редактором Godot 4.3 (открыть `godot_port/worldforge`, F5; экспорт в
+> `.exe`/`.app`/`.bin` — Project ▸ Export).
 
 ---
 
