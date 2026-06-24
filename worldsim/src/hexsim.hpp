@@ -16,6 +16,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <queue>
+#include <unordered_map>
+#include <set>
 
 namespace hist {
 
@@ -2711,6 +2714,125 @@ struct HexSystems {
         }
         return out;
     }
+    // ── ЛОГИЧНЫЙ ПОИСК ПУТИ ПО РЕЛЬЕФУ (детерминированный Дейкстра, без RNG) ──
+    // mode 0 = суша (океан/высокие пики непроходимы; долины/обжитое дешевле,
+    // лёд/пустыня дороже); mode 1 = море (только океан; жмётся к берегам).
+    // margin>0 ограничивает поиск рамкой вокруг концов (для коротких дорог — быстро);
+    // margin=0 — весь мир (для редких длинных торговых маршрутов). Пустой результат —
+    // путь невозможен. Общая основа для торговых маршрутов и дорог.
+    std::vector<int> findPath(int from,int to,int mode,int margin){
+        auto& m=*self().map; int N=m.N(), W=m.W;
+        if(from<0||to<0||from>=N||to>=N) return {};
+        if(from==to) return {from};
+        int c0=from%W,r0=from/W,c1=to%W,r1=to/W;
+        int cmin=std::min(c0,c1)-margin, cmax=std::max(c0,c1)+margin;
+        int rmin=std::min(r0,r1)-margin, rmax=std::max(r0,r1)+margin;
+        auto inBox=[&](int h){ if(margin<=0) return true; int c=h%W,r=h/W;
+            return c>=cmin&&c<=cmax&&r>=rmin&&r<=rmax; };
+        auto step=[&](int h)->double{
+            bool ocean=m.isOcean(h);
+            if(mode==0){ if(ocean) return -1.0; double me=std::max(0.0,m.meters(h));
+                if(me>4000.0) return -1.0;            // высокие пики непроходимы
+                int b=m.biome[h]; double c=1.0;
+                c += std::max(0.0,(me-700.0)/600.0);  // подъём дорожает
+                if(b==11||b==34) c+=6.0;              // ледник/выжженная пустошь
+                else if(b==12||b==13||b==23) c+=2.0;  // полярн./тундра/жаркая пустыня
+                if(m.fertility[h]>0.12) c-=0.3;       // обжитая земля дешевле
+                return std::max(0.2,c);
+            } else { if(!ocean) return -1.0; double c=1.0;
+                for(int nb:m.neigh(h)) if(!m.isOcean(nb)){ c-=0.4; break; } // каботаж
+                return std::max(0.3,c); }
+        };
+        std::unordered_map<int,double> dist; std::unordered_map<int,int> prev;
+        using QE=std::pair<double,int>;
+        std::priority_queue<QE,std::vector<QE>,std::greater<QE>> pq;
+        dist[from]=0.0; pq.push({0.0,from}); int guard=0, GMAX=300000;
+        while(!pq.empty()){
+            QE pr=pq.top(); pq.pop(); double d=pr.first; int h=pr.second;
+            auto it=dist.find(h); if(it==dist.end()||d>it->second) continue;
+            if(h==to) break; if(++guard>GMAX) break;
+            for(int nb:m.neigh(h)){
+                if(nb!=to && !inBox(nb)) continue;
+                double sc; if(nb==to) sc=1.0; else { sc=step(nb); if(sc<0) continue; }
+                double nd=d+sc; auto jt=dist.find(nb);
+                if(jt==dist.end()||nd<jt->second){ dist[nb]=nd; prev[nb]=h; pq.push({nd,nb}); }
+            }
+        }
+        if(dist.find(to)==dist.end()) return {};
+        std::vector<int> path; int h=to;
+        while(h!=from){ path.push_back(h); auto it=prev.find(h); if(it==prev.end()) return {}; h=it->second; }
+        path.push_back(from); std::reverse(path.begin(),path.end()); return path;
+    }
+    // прибрежный (касающийся океана) сухопутный гекс рядом с hex — гавань для переправы.
+    int nearestCoastalLand(int hex,int maxR){
+        auto& m=*self().map; if(hex<0) return -1;
+        auto coastal=[&](int h){ if(m.isOcean(h))return false; for(int nb:m.neigh(h)) if(m.isOcean(nb))return true; return false; };
+        if(coastal(hex)) return hex;
+        std::unordered_map<int,int> seen; std::queue<int> q; q.push(hex); seen[hex]=0;
+        while(!q.empty()){ int h=q.front(); q.pop(); int d=seen[h]; if(d>=maxR) continue;
+            for(int nb:m.neigh(h)){ if(seen.count(nb)||m.isOcean(nb)) continue; if(coastal(nb)) return nb;
+                seen[nb]=d+1; q.push(nb); } }
+        return -1;
+    }
+    int oceanNeighbor(int hex){ auto& m=*self().map; if(hex<0) return -1;
+        for(int nb:m.neigh(hex)) if(m.isOcean(nb)) return nb; return -1; }
+
+    // ── ДОРОГИ: инфраструктурный слой (display-only, без RNG, без записи в баланс) ──
+    // Строят державы выше племенного уровня: сперва сеть внутри страны (MST по
+    // городам), затем — к торговым соседям. Путь — по рельефу (findPath); если суши
+    // нет (острова/материки) — морская переправа между гаванями. Инкрементально:
+    // существующие дороги не пересчитываются; вызывается раз в roadInterval лет.
+    void updateRoads(){
+        auto& D=self();
+        auto key=[](int a,int b){ if(a>b){int t=a;a=b;b=t;} return ((long long)a<<32)|(unsigned int)b; };
+        std::set<long long> have;
+        for(auto&rd:D.roads) if(rd.cityA>=0&&rd.cityB>=0) have.insert(key(rd.cityA,rd.cityB));
+        auto liveHex=[&](int cid){ return (cid>=0&&cid<(int)D.cities.size()&&!D.cities[cid].razed)?D.cities[cid].hex:-1; };
+        auto addRoad=[&](int ca,int cb,int sa,int sb,bool internal){
+            if(ca<0||cb<0||ca==cb) return; long long k=key(ca,cb); if(have.count(k)) return;
+            int ha=liveHex(ca), hb=liveHex(cb); if(ha<0||hb<0) return;
+            std::vector<int> p=findPath(ha,hb,0,14);
+            Road rd; rd.id=(int)D.roads.size(); rd.cityA=ca; rd.cityB=cb; rd.stateA=sa; rd.stateB=sb;
+            rd.internal=internal; rd.established=D.year;
+            if(!p.empty()){ rd.sea=false; rd.path=std::move(p); }
+            else { // нет суши → морская переправа между гаванями (порт-узлами)
+                int pa=nearestCoastalLand(ha,6), pb=nearestCoastalLand(hb,6); if(pa<0||pb<0) return;
+                int oa=oceanNeighbor(pa), ob=oceanNeighbor(pb); if(oa<0||ob<0) return;
+                std::vector<int> sp=findPath(oa,ob,1,0); if(sp.empty()) return;
+                rd.sea=true; rd.portA=pa; rd.portB=pb;
+                rd.path.push_back(pa); for(int h:sp) rd.path.push_back(h); rd.path.push_back(pb);
+            }
+            D.roads.push_back(rd); have.insert(k);
+        };
+        // 1) сеть внутри держав (settled+): минимальное остовное дерево (Prim) по городам
+        for(int id:D.livingCache){ State& s=D.states[id]; if(s.devLevel<DEV_SETTLED) continue;
+            std::vector<int> cs; for(int cid:s.cityIds) if(liveHex(cid)>=0) cs.push_back(cid);
+            if(cs.size()<2) continue;
+            std::vector<char> in(cs.size(),0); std::vector<double> best(cs.size(),1e18); std::vector<int> par(cs.size(),-1);
+            best[0]=0;
+            for(size_t it=0; it<cs.size(); ++it){ int u=-1; double bu=1e18;
+                for(size_t j=0;j<cs.size();++j) if(!in[j]&&best[j]<bu){bu=best[j];u=(int)j;}
+                if(u<0) break; in[u]=1;
+                if(par[u]>=0) addRoad(cs[u],cs[par[u]],id,id,true);
+                for(size_t v=0;v<cs.size();++v) if(!in[v]){ double d=hexGridDist(liveHex(cs[u]),liveHex(cs[v]));
+                    if(d<best[v]){best[v]=d; par[v]=(int)u;} } }
+        }
+        // 2) дороги к соседям-партнёрам (settled+ ↔ settled+): ближайшая пара городов
+        for(int id:D.livingCache){ State& s=D.states[id]; if(s.devLevel<DEV_SETTLED) continue;
+            for(int o:s.tradePartners){ if(o<=id||o<0||o>=(int)D.states.size()) continue;
+                State& t=D.states[o]; if(t.ended>=0||t.devLevel<DEV_SETTLED) continue;
+                int ba=-1,bb=-1; double bd=1e18;
+                for(int ca:s.cityIds){ int ha=liveHex(ca); if(ha<0)continue;
+                    for(int cb:t.cityIds){ int hb=liveHex(cb); if(hb<0)continue;
+                        double d=hexGridDist(ha,hb); if(d<bd){bd=d;ba=ca;bb=cb;} } }
+                if(ba>=0 && bd<60.0) addRoad(ba,bb,id,o,false);
+            }
+        }
+        // очистка: убрать дороги, чьи города сожжены
+        D.roads.erase(std::remove_if(D.roads.begin(),D.roads.end(),[&](const Road& rd){
+            return liveHex(rd.cityA)<0||liveHex(rd.cityB)<0; }), D.roads.end());
+    }
+
     // T2: пересчитать список держав-транзитёров маршрута из текущего владения землёй.
     // Карта разрежена (заселена малая доля суши), поэтому учитываем «коридор»
     // маршрута: гекс пути и его соседи. Так держава, сидящая на пути каравана или
@@ -2770,8 +2892,31 @@ struct HexSystems {
         int d = hexGridDist(capitalHexOf(A), capitalHexOf(B));
         double distF = maritime ? 1.0/(1.0 + d/26.0) : 1.0/(1.0 + d/9.0);
         r.volume = (1.0 + D.rng.real()*2.0) * affMult * distF * (maritime?1.25:1.0);
-        // T2: проложить маршрут по гексам и выявить державы-транзитёры.
-        r.path = hexLine(capitalHexOf(A), capitalHexOf(B));
+        r.baseVolume = r.volume;   // [TRADE] якорь для динамики прибыльности
+        // ЛОГИЧНЫЙ ПУТЬ: суша обходит горы/океан; море идёт по воде вдоль берегов.
+        // Если сухопутного пути нет, а берега достижимы — маршрут становится морским
+        // (через гавани). Резерв — прямая линия, чтобы маршрут не остался без пути.
+        {
+            int ha=capitalHexOf(A), hb=capitalHexOf(B);
+            std::vector<int> p;
+            if(!maritime){
+                p=findPath(ha,hb,0,0);
+                if(p.empty()){
+                    int pa=nearestCoastalLand(ha,8), pb=nearestCoastalLand(hb,8);
+                    int oa=(pa>=0)?oceanNeighbor(pa):-1, ob=(pb>=0)?oceanNeighbor(pb):-1;
+                    std::vector<int> sp=(oa>=0&&ob>=0)?findPath(oa,ob,1,0):std::vector<int>{};
+                    if(!sp.empty()){ r.maritime=true; maritime=true;
+                        p.push_back(pa); for(int h:sp)p.push_back(h); p.push_back(pb); }
+                }
+            } else {
+                int pa=nearestCoastalLand(ha,8), pb=nearestCoastalLand(hb,8);
+                int oa=(pa>=0)?oceanNeighbor(pa):-1, ob=(pb>=0)?oceanNeighbor(pb):-1;
+                std::vector<int> sp=(oa>=0&&ob>=0)?findPath(oa,ob,1,0):std::vector<int>{};
+                if(!sp.empty()){ p.push_back(pa); for(int h:sp)p.push_back(h); p.push_back(pb); }
+            }
+            if(p.empty()) p=hexLine(ha,hb);   // резерв
+            r.path=std::move(p);
+        }
         recomputeTransit(r);
         D.routes.push_back(r);
         if (std::find(A.tradePartners.begin(),A.tradePartners.end(),b)==A.tradePartners.end())

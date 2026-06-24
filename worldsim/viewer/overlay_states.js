@@ -38,7 +38,8 @@ const S = {
   realmName:{},             // id -> имя державы (по столице)
   frames:[],                // [{y, key, owner:Int16Array}]
   cities:[],                // [{x,y,f,r,cap,pc,s,n}]
-  routes:[],                // [{a,b,sea,est,sev,path:[x,y,...]}]
+  routes:[],                // [{a,b,sea,est,sev,name,goods,path:[x,y,...]}]
+  roads:[],                 // [{sea,int,est,path:[x,y,...],pA,pB}]
   tribesList:[],            // [{id,x,y,name,marine,mammoth,supplies}]
   tribesTerr:null,          // Int16Array hex->tribe (-1)
   year:0, minY:0, maxY:0,   // временная шкала (годы)
@@ -150,8 +151,9 @@ function statesDraw(w){
   if(!w) return;
   const states = colorIsStates();
   const showRoutes = (typeof window.ovRoutes!=='undefined') && window.ovRoutes;
+  const showRoads  = (typeof window.ovRoads!=='undefined') && window.ovRoads;
   const showTribes = (typeof window.ovTribes!=='undefined') && window.ovTribes;
-  if(!states && !showRoutes && !showTribes) return;
+  if(!states && !showRoutes && !showRoads && !showTribes) return;
   if(typeof ctx==='undefined') return;
   const {z,sx,sy}=screenFns();
 
@@ -181,6 +183,23 @@ function statesDraw(w){
       if(z>4){ ctx.fillStyle='rgba(235,225,205,.92)'; ctx.fillText(t.name, px, py-z*0.9); } }
   }
 
+  // ДОРОГИ (тумблер «Дороги», как реки): сухопутные — сплошные песочные; межгос.
+  // чуть ярче/толще; морские переправы — пунктир с гаванями-портами.
+  if(showRoads && S.matched && S.roads.length){
+    ctx.lineCap='round'; ctx.lineJoin='round';
+    for(const rd of S.roads){ const p=rd.path; if(!p||p.length<4)continue;
+      if(rd.sea){ ctx.strokeStyle='rgba(120,150,175,.7)'; ctx.setLineDash([3,4]); ctx.lineWidth=Math.max(0.6,z*0.20); }
+      else { ctx.strokeStyle = rd.int? 'rgba(190,160,110,.8)':'rgba(160,125,70,.92)'; ctx.setLineDash([]); ctx.lineWidth=Math.max(0.7,z*(rd.int?0.24:0.32)); }
+      ctx.beginPath();
+      for(let k=0;k<p.length;k+=2){ const X=sx((p[k]+((p[k+1]&1)?0.5:0))*HEXW+HEXW/2), Y=sy(p[k+1]*HEXV+1); k?ctx.lineTo(X,Y):ctx.moveTo(X,Y); }
+      ctx.stroke();
+      if(rd.sea){ ctx.setLineDash([]); for(const pt of [rd.pA,rd.pB]){ if(!pt)continue;
+        const X=sx((pt[0]+((pt[1]&1)?0.5:0))*HEXW+HEXW/2), Y=sy(pt[1]*HEXV+1);
+        ctx.fillStyle='#d8c79a'; ctx.fillRect(X-Math.max(1.2,z*0.4),Y-Math.max(1.2,z*0.4),Math.max(2.4,z*0.8),Math.max(2.4,z*0.8)); } }
+    }
+    ctx.setLineDash([]);
+  }
+
   // торговые маршруты (тумблер «Маршруты»)
   if(showRoutes && S.matched && S.routes.length){
     ctx.lineCap='round'; ctx.lineJoin='round';
@@ -191,6 +210,11 @@ function statesDraw(w){
       for(let k=0;k<p.length;k+=2){ const X=sx((p[k]+((p[k+1]&1)?0.5:0))*HEXW+HEXW/2), Y=sy(p[k+1]*HEXV+1); k?ctx.lineTo(X,Y):ctx.moveTo(X,Y); }
       ctx.stroke(); }
     ctx.setLineDash([]);
+    // имена богатых маршрутов
+    if(z>3){ ctx.fillStyle='rgba(245,225,170,.9)'; ctx.font=`${Math.max(9,z*0.8)}px ui-monospace,monospace`; ctx.textAlign='center';
+      for(const r of S.routes){ const p=r.path; if(!r.name||!p||p.length<4)continue;
+        const mi=Math.floor(p.length/4)*2; const X=sx((p[mi]+((p[mi+1]&1)?0.5:0))*HEXW+HEXW/2), Y=sy(p[mi+1]*HEXV+1);
+        ctx.fillText(r.name, X, Y-z*0.6); } }
   }
 
   if(!states) return;
@@ -251,14 +275,16 @@ function injectButtons(){
   const sep=document.createElement('span'); sep.style.cssText='width:1px;background:var(--line);margin:0 4px';
   const bV=document.createElement('button'); bV.className='vbtn'; bV.dataset.view='states'; bV.textContent='Страны';
   const bR=document.createElement('button'); bR.className='vbtn'; bR.dataset.ov='routes'; bR.textContent='Маршруты';
+  const bD=document.createElement('button'); bD.className='vbtn'; bD.dataset.ov='roads'; bD.textContent='Дороги';
   const bT=document.createElement('button'); bT.className='vbtn'; bT.dataset.ov='tribes'; bT.textContent='Племена';
-  views.appendChild(sep); views.appendChild(bV); views.appendChild(bR); views.appendChild(bT);
+  views.appendChild(sep); views.appendChild(bV); views.appendChild(bR); views.appendChild(bD); views.appendChild(bT);
   // вид «Страны» — взаимоисключающий с прочими data-view
   bV.onclick=()=>{ document.querySelectorAll('#views [data-view]').forEach(x=>x.classList.remove('on'));
     bV.classList.add('on'); curView='states'; updateBar(); try{render(WORLD);}catch(e){} };
   // тумблеры-оверлеи (как ~Реки/Течения)
-  window.ovRoutes=false; window.ovTribes=false;
+  window.ovRoutes=false; window.ovRoads=false; window.ovTribes=false;
   bR.onclick=function(){ window.ovRoutes=!window.ovRoutes; this.classList.toggle('on',window.ovRoutes); try{render(WORLD);}catch(e){} };
+  bD.onclick=function(){ window.ovRoads=!window.ovRoads; this.classList.toggle('on',window.ovRoads); try{render(WORLD);}catch(e){} };
   bT.onclick=function(){ window.ovTribes=!window.ovTribes; this.classList.toggle('on',window.ovTribes); try{render(WORLD);}catch(e){} };
 }
 
@@ -344,7 +370,7 @@ function readChronicleFile(file){ const fr=new FileReader();
 function ingestChronicle(j){
   const m=j&&j.map; if(!m){ alert('В файле нет секции "map" (нужен экспорт chronicle.cpp).'); return; }
   S.chronicle=j; S.w=m.w|0; S.h=m.h|0; S.realmColors=m.realmColors||{};
-  S.cities=m.cities||[]; S.routes=m.routes||[];
+  S.cities=m.cities||[]; S.routes=m.routes||[]; S.roads=m.roads||[];
   S.frames=(m.frames||[]).map(fr=>({y:fr.y|0, key:!!fr.key, owner:decodeRLE(fr.rle)}));
   if(m.tribes){ S.tribesList=m.tribes.list||[]; S.tribesTerr=m.tribes.territory?decodeRLE(m.tribes.territory):null; }
   // имя державы по её первой столице (для легенды/подписей)

@@ -182,7 +182,11 @@ static void exportMapSection(HexEngine& eng, std::ofstream& f){
             << "\"sea\": " << (r.maritime?1:0) << ", "
             << "\"est\": " << r.established << ", "
             << "\"sev\": " << sev << ", "
-            << "\"path\": [";
+            << "\"vol\": " << (int)std::lround(r.volume*100) << ", "
+            << "\"name\": " << q(r.name) << ", "
+            << "\"goods\": [";
+          { bool gf=true; for(int g:r.goods){ if(!gf)f<<", "; gf=false; f<<q(goodNameExt(g)); } }
+          f << "], \"path\": [";
           // downsample path to keep the JSON light on large maps
           size_t pn=r.path.size(); size_t stride = (pn>24)? (pn/24):1; bool pf=true;
           for(size_t k=0;k<pn;k+=stride){ int h=r.path[k]; if(h<0||h>=N) continue;
@@ -190,6 +194,29 @@ static void exportMapSection(HexEngine& eng, std::ofstream& f){
           // always include the true endpoint
           if((pn-1)%stride!=0){ if(!pf) f<<", "; f << (bHex%W) << ", " << (bHex/W); }
           f << "]}";
+      } }
+    f << "],\n";
+
+    // --- roads (infrastructure layer) for the "Дороги" overlay ---
+    // Land roads (built by settled+ realms) + sea-ferry links via harbours when no
+    // land path exists. Display-only. Same downsampled-path codec as routes.
+    f << "    \"roads\": [";
+    { bool first=true;
+      for(auto& rd: eng.roads){
+          if(rd.path.size()<2) continue;
+          if(!first) f<<", "; first=false;
+          f << "{\"sea\": " << (rd.sea?1:0) << ", \"int\": " << (rd.internal?1:0)
+            << ", \"est\": " << rd.established << ", \"path\": [";
+          size_t pn=rd.path.size(); size_t stride=(pn>24)?(pn/24):1; bool pf=true;
+          for(size_t k=0;k<pn;k+=stride){ int h=rd.path[k]; if(h<0||h>=N) continue;
+              if(!pf) f<<", "; pf=false; f << (h%W) << ", " << (h/W); }
+          if((pn-1)%stride!=0){ int h=rd.path.back(); if(h>=0&&h<N){ if(!pf)f<<", "; f << (h%W) << ", " << (h/W);} }
+          f << "]";
+          // harbour nodes for sea-ferry roads (rendered as ports)
+          if(rd.sea && rd.portA>=0 && rd.portB>=0)
+              f << ", \"pA\": [" << (rd.portA%W) << ", " << (rd.portA/W) << "], \"pB\": ["
+                << (rd.portB%W) << ", " << (rd.portB/W) << "]";
+          f << "}";
       } }
     f << "],\n";
 

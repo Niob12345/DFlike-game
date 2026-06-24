@@ -45,6 +45,7 @@ struct HexEngine : HexSystems<HexEngine> {
     std::vector<Treaty> treaties;
     std::vector<Expedition> expeditions;
     std::vector<TradeRoute> routes;
+    std::vector<Road> roads;         // инфраструктурный слой дорог (display-only)
     std::vector<Noble> nobles;       // ARIST: аристократические дома всех держав
     std::vector<Cataclysm> cataclysms;
     std::vector<CataclysmHex> cataclysmHex;
@@ -1278,6 +1279,9 @@ struct HexEngine : HexSystems<HexEngine> {
         updatePeoples();           // вымирание народов при тяжёлой године
         updateEras();              // смена мировых эпох
         captureOwnerSnapshotPeriodic(); // M3: регулярный кадр границ (display-only)
+        // ДОРОГИ: инфраструктурный слой (display-only, без RNG) — строим лишь когда
+        // готовим экспорт для вьюера (mapSnapInterval>0), раз в 50 лет.
+        if(mapSnapInterval>0 && (year%50)==0) updateRoads();
         updateWorldEvents();       // V: случайные события (легенды/чудеса/омены/двор)
         updateChronicles();        // внутримировые летописи (после всех событий года)
         year++;

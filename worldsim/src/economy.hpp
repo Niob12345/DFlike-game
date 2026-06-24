@@ -1058,6 +1058,14 @@ struct EconomyModule {
                      " caravan sets out between ["+A.name+"] and ["+B.name+"].");
             // [TRADE] многотоварный поток в обе стороны — циркулируют все виды ресурсов
             flowRoute(eng, r, A, B, ea, eb, cg.pulse);
+            // [TRADE] ДИНАМИКА ПРИБЫЛЬНОСТИ: прибыльный маршрут крепнет, тихий слабеет —
+            // но строго в рамках 0.7…1.6× базового объёма (без раскрутки экономики).
+            double act = std::min(1.0, r.turnover/40.0);
+            double target = r.baseVolume * (0.7 + 0.9*act);
+            r.volume += (target - r.volume)*0.08;
+            r.wealth += r.turnover;
+            // имя для разбогатевшего маршрута (один раз)
+            if (r.name.empty() && r.wealth>1200.0) r.name = routeName(r);
         }
         // 4b. контрабанда: обслуживание и риск разоблачения
         for (auto& sm : smuggle){
@@ -1092,6 +1100,28 @@ struct EconomyModule {
         eb.netTradeValue += value*0.2;   // импортёр выигрывает от насыщения
         if (isMoneyGood(g)) eb.mintedYear += value; // ввоз монеты — приток денег года
     }
+    // [TRADE] имя для разбогатевшего маршрута — по главному товару (display-only).
+    std::string routeName(const TradeRoute& r){
+        int g = r.good>0 ? r.good : (r.goods.empty()? (int)G_NONE : r.goods[0]);
+        switch(g){
+            case G_SALT:   return "the Salt Road";
+            case G_GOLD:   return "the Golden Road";
+            case G_SILVER: return "the Silver Way";
+            case G_GEMS:   return "the Jewel Road";
+            case G_SPICE:  return "the Spice Route";
+            case G_IRON:   return "the Iron Road";
+            case G_FUR:    return "the Fur Road";
+            case G_TIMBER: return "the Timber Way";
+            case G_GRAIN:  return "the Grain Road";
+            case G_LIVESTOCK: return "the Drovers' Road";
+            case G_FISH:   return "the Fish Run";
+            case G_STONE:  return "the Stone Road";
+            case G_COPPER: return "the Copper Road";
+            case G_RARE:   return "the Mithril Road";
+            default: break;
+        }
+        return std::string(r.maritime?"the Sea Route":"the Long Road");
+    }
     // [TRADE] перевозит top-K самых выгодных товаров A→B (по value-разрыву цен).
     void flowTopK(Eng& eng, TradeRoute& r, State& A, State& B,
                   StateEcon& ea, StateEcon& eb, double pulse){
@@ -1106,10 +1136,16 @@ struct EconomyModule {
             else { int mi=0; for(int t=1;t<K;++t) if(bestV[t]<bestV[mi]) mi=t;
                    if(v>bestV[mi]){ bestV[mi]=v; bestG[mi]=g; } }
         }
-        for (int t=0;t<n;++t) flowGood(eng, r, A, B, ea, eb, bestG[t], pulse);
+        for (int t=0;t<n;++t){
+            flowGood(eng, r, A, B, ea, eb, bestG[t], pulse);
+            // [TRADE] запомнить реально провозимые товары (для показа) + оборот
+            if(std::find(r.goods.begin(),r.goods.end(),bestG[t])==r.goods.end()) r.goods.push_back(bestG[t]);
+            r.turnover += bestV[t];
+        }
     }
     void flowRoute(Eng& eng, TradeRoute& r, State& A, State& B,
                    StateEcon& ea, StateEcon& eb, double pulse){
+        r.turnover=0.0; r.goods.clear();         // [TRADE] пересчёт за тик
         flowTopK(eng, r, A, B, ea, eb, pulse);   // A→B
         flowTopK(eng, r, B, A, eb, ea, pulse);   // B→A
     }
