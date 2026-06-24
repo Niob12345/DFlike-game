@@ -68,14 +68,22 @@ make
 (`hexengine.hpp`) как GDExtension и рисует карту нативно — это полноценное приложение
 для Windows/Linux/macOS.
 
+### Сразу запустить — один лаунчер (Linux/macOS)
 ```bash
-# 1) бинды Godot (godot-cpp) — ветка под вашу версию редактора (4.3):
-bash godot_port/fetch_godot_cpp.sh 4.3
-# 2) собрать расширение:
-cd godot_port/gdextension
-scons platform=linux   target=template_release      # или windows / macos
-# 3) открыть проект godot_port/worldforge в Godot 4.3 и запустить (F5).
-#    Экспорт в .exe/.app/.bin — через меню Project ▸ Export.
+cd worldsim
+./desktop/run_godot.sh           # найдёт или СКАЧАЕТ Godot 4.3, соберёт расширение, запустит
+./desktop/run_godot.sh --editor  # открыть в редакторе Godot (F5)
+```
+Windows: `desktop\run_godot.bat` (нужны MinGW g++ и `pip install scons`).
+Скрипт сам: 1) находит/скачивает Godot 4.3 (офиц. релизы GitHub) в `worldsim/.godot/`,
+2) добывает `godot-cpp` (git или тарбол), 3) собирает GDExtension (`scons`), 4) запускает
+проект. Свой Godot: `GODOT=/путь/к/godot ./desktop/run_godot.sh`.
+
+### Вручную
+```bash
+bash godot_port/fetch_godot_cpp.sh 4.3                       # godot-cpp (git→тарбол fallback)
+cd godot_port/gdextension && scons platform=linux target=template_debug   # и/или template_release
+# открыть godot_port/worldforge в Godot 4.3 (F5); экспорт в .exe/.app/.bin — Project ▸ Export.
 ```
 Нужны: **Godot 4.3** (редактор), **SCons** (`pip install scons`), компилятор C++17.
 `fetch_godot_cpp.sh` сам берёт `godot-cpp` через `git`, а если git к GitHub ограничен —

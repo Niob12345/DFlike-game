@@ -325,8 +325,8 @@ func _on_map_input(ev: InputEvent) -> void:
 		var sc: float = min(tw.x / float(mw), tw.y / float(mh))
 		var dw := mw * sc; var dh := mh * sc
 		var ox := (tw.x - dw) * 0.5; var oy := (tw.y - dh) * 0.5
-		var lx := (ev.position.x - ox) / sc
-		var ly := (ev.position.y - oy) / sc
+		var lx: float = (ev.position.x - ox) / sc
+		var ly: float = (ev.position.y - oy) / sc
 		if lx < 0 or ly < 0 or lx >= mw or ly >= mh: return
 		var i := int(ly) * mw + int(lx)
 		var owner: PackedInt32Array = frames[cur_frame]["owner"]

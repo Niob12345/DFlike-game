@@ -9,6 +9,8 @@ worldsim/tools/probe_territory
 
 # Launcher output (generated worlds for the viewer)
 worldsim/viewer/out/
+# Downloaded Godot editor (auto-fetched by desktop/run_godot.sh)
+worldsim/.godot/
 
 # Build / scratch outputs
 *.o
