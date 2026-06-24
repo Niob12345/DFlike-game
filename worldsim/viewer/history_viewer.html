@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Chronicle — Worldforge history viewer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Spectral:ital,wght@0,300;0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<style>
+  /* ============================================================
+     THE CHRONICLE — an illuminated night-sky reading of a
+     procedurally generated world history (chronicle.json).
+     Palette: deep indigo "ink" ground, aged gold leaf, parchment
+     text, and per-age "tone" tints. Signature: the Ages spine.
+     ============================================================ */
+  :root{
+    --ink:#15121f;            /* deep indigo-black ground            */
+    --ink-2:#1c1830;          /* lifted panel                        */
+    --ink-3:#241f3a;          /* card                                */
+    --vellum:#ece3cf;         /* warm parchment body text            */
+    --vellum-dim:#bcae93;     /* faded ink                           */
+    --gold:#cBA45a;           /* aged gold leaf accent               */
+    --gold-soft:#9a823f;
+    --muted:#9387ac;          /* dusty violet-grey labels            */
+    --line:#332b48;           /* hairline                            */
+    --crimson:#b6485a;        /* threats / dark                      */
+    --tone:#cBA45a;           /* set per-age in JS                   */
+    --maxw:1180px;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{animation:none!important;transition:none!important}}
+  body{
+    margin:0; background:
+      radial-gradient(1200px 600px at 80% -10%, #241d3e 0%, transparent 60%),
+      radial-gradient(900px 500px at -10% 20%, #1d2740 0%, transparent 55%),
+      var(--ink);
+    color:var(--vellum);
+    font-family:"Spectral",Georgia,serif; font-weight:400; line-height:1.6;
+    font-size:17px; letter-spacing:.1px;
+  }
+  /* faint star-field */
+  body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opacity:.5;
+    background-image:
+      radial-gradient(1px 1px at 20% 30%, #fff6 0, transparent 100%),
+      radial-gradient(1px 1px at 70% 65%, #fff5 0, transparent 100%),
+      radial-gradient(1px 1px at 40% 80%, #fff4 0, transparent 100%),
+      radial-gradient(1px 1px at 88% 22%, #fff5 0, transparent 100%),
+      radial-gradient(1px 1px at 55% 12%, #fff3 0, transparent 100%);
+    background-repeat:repeat;}
+  a{color:inherit}
+  .wrap{position:relative;z-index:1;max-width:var(--maxw);margin:0 auto;padding:0 24px}
+
+  /* ---------- masthead ---------- */
+  header.mast{padding:54px 0 26px;border-bottom:1px solid var(--line);position:relative}
+  .langtoggle{position:absolute;top:18px;right:0;background:transparent;color:var(--gold);
+    border:1px solid var(--gold-soft);border-radius:2px;padding:6px 12px;cursor:pointer;
+    font-family:"Spectral";font-size:13px;letter-spacing:.12em;font-weight:600}
+  .langtoggle:hover{background:var(--gold);color:var(--ink)}
+  .eyebrow{font-size:12.5px;letter-spacing:.32em;text-transform:uppercase;color:var(--gold);
+    font-weight:600}
+  .mast h1{font-family:"Cormorant Garamond",serif;font-weight:700;
+    font-size:clamp(40px,7vw,76px);line-height:.98;margin:.18em 0 .1em;
+    color:var(--vellum);letter-spacing:.5px}
+  .mast h1 em{font-style:italic;color:var(--gold)}
+  .mast .sub{color:var(--vellum-dim);font-size:18px;max-width:60ch;font-style:italic}
+  .chips{display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:22px}
+  .chip{font-size:13px;color:var(--muted);letter-spacing:.04em;display:flex;align-items:baseline;gap:7px}
+  .chip b{font-family:"Cormorant Garamond",serif;font-size:22px;font-weight:600;color:var(--vellum);letter-spacing:0}
+  .loadbar{display:flex;gap:12px;align-items:center;margin-top:24px;flex-wrap:wrap}
+  .btn{font-family:"Spectral";font-size:13.5px;letter-spacing:.06em;color:var(--ink);
+    background:var(--gold);border:0;border-radius:2px;padding:9px 16px;cursor:pointer;font-weight:600}
+  .btn.ghost{background:transparent;color:var(--gold);border:1px solid var(--gold-soft)}
+  .btn:focus-visible,a:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+  .hint{color:var(--muted);font-size:13px;font-style:italic}
+
+  /* ---------- M3: the Atlas (dynamic map over time) ---------- */
+  .atlas{border-top:1px solid var(--line);border-bottom:1px solid var(--line);
+    padding:30px 0 34px;margin-top:2px}
+  .atlas .lead{font-size:11px;letter-spacing:.28em;text-transform:uppercase;color:var(--gold);
+    font-weight:600;margin-bottom:6px}
+  .atlas h2{font-family:"Cormorant Garamond",serif;font-weight:600;font-size:clamp(26px,3.6vw,40px);
+    line-height:1.04;margin:.04em 0 .12em;color:var(--vellum)}
+  .atlas .asub{color:var(--vellum-dim);font-style:italic;font-size:16px;margin:0 0 18px;max-width:62ch}
+  .atlas .nodata{color:var(--muted);font-style:italic;font-size:15px;padding:14px 0}
+  .mapframe{position:relative;border:1px solid var(--line);border-radius:4px;overflow:hidden;
+    background:#0e1422;box-shadow:0 0 0 1px #0008 inset, 0 18px 40px -28px #000}
+  .mapframe canvas{display:block;width:100%;height:auto;image-rendering:auto}
+  .map-eralabel{position:absolute;left:14px;top:12px;font-family:"Cormorant Garamond",serif;
+    font-size:23px;color:var(--vellum);text-shadow:0 1px 6px #000c;pointer-events:none}
+  .map-eralabel .yr{display:block;font-family:"Spectral";font-size:12px;letter-spacing:.18em;
+    text-transform:uppercase;color:var(--gold);text-shadow:0 1px 4px #000c}
+  .map-tip{position:absolute;pointer-events:none;background:var(--ink-3);border:1px solid var(--gold-soft);
+    color:var(--vellum);font-size:12.5px;padding:3px 8px;border-radius:3px;transform:translate(-50%,-140%);
+    white-space:nowrap;opacity:0;transition:opacity .12s;z-index:3;box-shadow:0 6px 18px -10px #000}
+  .map-tip.on{opacity:1}
+  .map-controls{display:flex;align-items:center;gap:16px;margin-top:16px;flex-wrap:wrap}
+  .map-controls .playbtn{font-family:"Spectral";font-size:13px;letter-spacing:.05em;color:var(--ink);
+    background:var(--gold);border:0;border-radius:2px;padding:8px 16px;cursor:pointer;font-weight:600;min-width:104px}
+  .map-controls .playbtn:hover{filter:brightness(1.08)}
+  .map-slider{flex:1;min-width:220px;display:flex;align-items:center;gap:12px}
+  .map-slider input[type=range]{flex:1;accent-color:var(--gold);height:4px;cursor:pointer}
+  .map-slider .stamp{font-variant-numeric:tabular-nums;color:var(--vellum);font-size:15px;
+    font-family:"Cormorant Garamond",serif;min-width:88px;text-align:right}
+  .map-toggle{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:13px;cursor:pointer;user-select:none}
+  .map-toggle input{accent-color:var(--gold);cursor:pointer}
+  .map-ticks{display:flex;gap:0;margin-top:9px}
+  .map-tick{flex:1 1 0;height:5px;border-radius:2px;opacity:.5;transition:opacity .15s;min-width:2px}
+  .map-tick.on{opacity:1;box-shadow:0 0 8px -1px currentColor}
+  @media (max-width:560px){ .map-slider .stamp{min-width:62px} .map-controls .playbtn{min-width:86px} }
+
+  /* ---------- layout: spine + chapters ---------- */
+  .book{display:grid;grid-template-columns:128px 1fr;gap:38px;padding:40px 0 90px;align-items:start}
+  /* the Ages spine — signature element */
+  .spine{position:sticky;top:24px}
+  .spine .lead{font-size:11px;letter-spacing:.28em;text-transform:uppercase;color:var(--muted);
+    margin-bottom:14px;writing-mode:vertical-rl;transform:rotate(180deg);height:70px}
+  .ages{display:flex;flex-direction:column;gap:6px}
+  .age-seg{position:relative;border:0;background:transparent;cursor:pointer;text-align:left;
+    padding:0 0 0 20px;color:var(--vellum-dim);font-family:"Spectral";display:block;width:100%}
+  .age-seg .bar{position:absolute;left:0;top:2px;bottom:2px;width:6px;border-radius:3px;
+    background:var(--seg);box-shadow:0 0 12px -2px var(--seg)}
+  .age-seg .n{font-size:10.5px;letter-spacing:.22em;color:var(--muted);text-transform:uppercase}
+  .age-seg .nm{font-family:"Cormorant Garamond",serif;font-size:16px;line-height:1.1;color:var(--vellum);
+    display:block;margin:1px 0 2px}
+  .age-seg .yr{font-size:11.5px;color:var(--vellum-dim);font-variant-numeric:tabular-nums}
+  .age-seg:hover .nm,.age-seg.active .nm{color:var(--seg)}
+  .age-seg.active .bar{width:9px}
+
+  .chapters{min-width:0}
+  /* ---------- a chapter (era) ---------- */
+  .chapter{padding:18px 0 40px;border-top:1px solid var(--line);scroll-margin-top:18px}
+  .chapter:first-child{border-top:0}
+  .ch-eyebrow{display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:12px;
+    letter-spacing:.22em;text-transform:uppercase;color:var(--muted)}
+  .ch-eyebrow .tone-dot{width:9px;height:9px;border-radius:50%;background:var(--tone);
+    box-shadow:0 0 10px 0 var(--tone)}
+  .ch-eyebrow .age-no{color:var(--tone);font-weight:600}
+  .chapter h2{font-family:"Cormorant Garamond",serif;font-weight:600;
+    font-size:clamp(30px,4.4vw,50px);line-height:1.02;margin:.16em 0 .12em;color:var(--vellum)}
+  .chapter h2 .drop{color:var(--tone)}
+  .trigger{color:var(--vellum-dim);font-style:italic;font-size:18px;margin:0 0 18px}
+  /* the literary article (H3) */
+  .article{font-size:18.5px;line-height:1.72;max-width:68ch;color:var(--vellum)}
+  .article p{margin:0 0 14px}
+  .article .lede::first-letter{font-family:"Cormorant Garamond",serif;font-weight:700;
+    float:left;font-size:3.4em;line-height:.72;padding:6px 10px 0 0;color:var(--tone)}
+  .xlink{color:var(--gold);text-decoration:none;border-bottom:1px dotted var(--gold-soft);cursor:pointer}
+  .xlink:hover{border-bottom-style:solid}
+
+  .band{margin:30px 0 0}
+  .band > h3{font-size:12.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--tone);
+    font-weight:600;margin:0 0 14px;display:flex;align-items:center;gap:12px}
+  .band > h3::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--line),transparent)}
+
+  /* figure cards */
+  .figs{display:grid;grid-template-columns:repeat(auto-fill,minmax(248px,1fr));gap:14px}
+  .fig{background:var(--ink-3);border:1px solid var(--line);border-radius:4px;padding:14px 15px;
+    scroll-margin-top:80px}
+  .fig.hot{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold-soft) inset}
+  .fig .nm{font-family:"Cormorant Garamond",serif;font-size:21px;font-weight:600;color:var(--vellum);line-height:1.05}
+  .fig .ttl{color:var(--gold);font-style:italic;font-size:15px}
+  .fig .meta{font-size:12px;color:var(--muted);letter-spacing:.04em;margin:5px 0 9px;
+    font-variant-numeric:tabular-nums}
+  .fig .role{display:inline-block;font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;
+    color:var(--vellum-dim);border:1px solid var(--line);border-radius:999px;padding:2px 9px}
+  .fig ul{margin:10px 0 0;padding:0 0 0 16px}
+  .fig li{font-size:14px;color:var(--vellum-dim);margin:0 0 5px}
+
+  /* place records (the calendar layers) */
+  .place{background:linear-gradient(180deg,var(--ink-2),var(--ink));border:1px solid var(--line);
+    border-radius:4px;padding:15px 17px;margin:0 0 13px;scroll-margin-top:80px}
+  .place.hot{border-color:var(--gold)}
+  .place .ph{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .place .pn{font-family:"Cormorant Garamond",serif;font-size:22px;font-weight:600;color:var(--vellum)}
+  .place .pk{font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+  .layers{margin:11px 0 0;border-left:2px solid var(--line);padding-left:0}
+  .layer{position:relative;padding:6px 0 6px 20px}
+  .layer::before{content:"";position:absolute;left:-5px;top:13px;width:8px;height:8px;border-radius:50%;
+    background:var(--tone);box-shadow:0 0 8px -1px var(--tone)}
+  .layer .when{font-size:12px;color:var(--gold);font-variant-numeric:tabular-nums;letter-spacing:.02em}
+  .layer .what{font-size:15px;color:var(--vellum)}
+  .layer .med{font-size:11px;color:var(--muted);font-style:italic}
+
+  /* threats / dark host */
+  .threat{background:
+      radial-gradient(120% 140% at 100% 0%, #3a1822 0%, transparent 55%),
+      var(--ink-3);
+    border:1px solid #50313c;border-radius:5px;padding:18px 20px;margin:0 0 16px}
+  .threat .th{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:baseline}
+  .threat .tn{font-family:"Cormorant Garamond",serif;font-size:25px;font-weight:700;color:#f0c9cf}
+  .threat .kind{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--crimson)}
+  .threat .verdict{font-size:13px;color:var(--vellum-dim);margin:6px 0 14px;font-style:italic}
+  .threat .verdict b{color:var(--vellum);font-style:normal}
+  .host{display:grid;gap:7px;margin:0 0 12px}
+  .unit{display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:center}
+  .unit .ul{font-size:13.5px;color:var(--vellum)}
+  .unit .uc{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .meter{grid-column:1/-1;height:5px;border-radius:3px;background:#4a2730;overflow:hidden}
+  .meter > i{display:block;height:100%;background:linear-gradient(90deg,#b6485a,#e08a72)}
+  .tstats{display:flex;flex-wrap:wrap;gap:8px 22px;border-top:1px solid #50313c;padding-top:12px}
+  .tstat{font-size:12px;color:var(--muted)}
+  .tstat b{font-family:"Cormorant Garamond",serif;font-size:20px;color:#f0c9cf;font-weight:600;
+    display:block;font-variant-numeric:tabular-nums}
+
+  .empty{color:var(--muted);font-style:italic;font-size:15px}
+  footer{border-top:1px solid var(--line);padding:26px 0 60px;color:var(--muted);font-size:13px}
+  .faiths{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+  .faith{font-size:12.5px;border:1px solid var(--line);border-radius:999px;padding:4px 12px;color:var(--vellum-dim)}
+  .faith.dark{border-color:#50313c;color:#d49aa3}
+  .dragover{outline:2px dashed var(--gold);outline-offset:-12px}
+
+  @media (max-width:760px){
+    .book{grid-template-columns:1fr;gap:8px}
+    .spine{position:static;display:flex;gap:10px;overflow-x:auto;padding-bottom:8px}
+    .spine .lead{display:none}
+    .ages{flex-direction:row;gap:10px}
+    .age-seg{min-width:130px;padding:8px 10px;border:1px solid var(--line);border-radius:4px}
+    .age-seg .bar{width:100%;height:4px;top:auto;bottom:0;left:0;right:0}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="mast">
+    <button class="langtoggle" id="langToggle" title="Switch language">RU</button>
+    <div class="eyebrow" id="eyebrow">A Worldforge Chronicle</div>
+    <h1 id="mastTitle">The Chronicle of <em id="worldId">—</em></h1>
+    <p class="sub" id="worldSub">An age-by-age reading of one deterministic world: its legends, the places that remember them, and the dark hosts that marched against the realms.</p>
+    <div class="chips" id="chips"></div>
+    <div class="loadbar">
+      <button class="btn" id="openBtn">Open a chronicle.json</button>
+      <button class="btn ghost" id="demoBtn">Reload sample world</button>
+      <span class="hint" id="dropHint">or drag a chronicle.json onto the page</span>
+      <input type="file" id="file" accept="application/json,.json" hidden>
+    </div>
+  </header>
+
+  <section class="atlas" id="atlas" hidden>
+    <div class="lead" id="atlasLead">Atlas</div>
+    <h2 id="atlasTitle">The Shifting Realms</h2>
+    <p class="asub" id="atlasSub">Watch the borders of the realms rise and fall across the ages.</p>
+    <div id="atlasNoData" class="nodata" hidden></div>
+    <div id="atlasBody" hidden>
+      <div class="mapframe">
+        <canvas id="mapCanvas" width="500" height="300" role="img" aria-label="map of the realms by era"></canvas>
+        <div class="map-eralabel" id="mapEraLabel"></div>
+        <div class="map-tip" id="mapTip"></div>
+      </div>
+      <div class="map-ticks" id="mapTicks" aria-hidden="true"></div>
+      <div class="map-controls">
+        <button class="playbtn" id="mapPlay">Play</button>
+        <div class="map-slider">
+          <input type="range" id="mapRange" min="0" max="0" value="0" step="1" aria-label="era">
+          <span class="stamp" id="mapStamp">—</span>
+        </div>
+        <label class="map-toggle"><input type="checkbox" id="mapCitiesToggle" checked> <span id="mapCitiesLbl">Cities</span></label>
+      </div>
+    </div>
+  </section>
+
+  <div class="book">
+    <nav class="spine" aria-label="Ages of the world">
+      <div class="lead" id="agesLead">The Ages</div>
+      <div class="ages" id="ages"></div>
+    </nav>
+    <main class="chapters" id="chapters"></main>
+  </div>
+
+  <footer>
+    <div id="annalsWrap" style="margin-bottom:14px"></div>
+    <div id="faithWrap" style="margin-bottom:14px"></div>
+    <div id="footerText">Reading <span id="srcName">the sample world</span>. Generate your own with
+      <code style="color:var(--vellum-dim)">./chronicle &lt;map&gt; &lt;seed&gt; --years N --export-json out.json</code>,
+      then open it above. All history here is emergent — no two seeds tell the same tale.</div>
+  </footer>
+</div>
+
+<script id="demo" type="application/json">{"meta":{"seed":7,"years":2800,"map":"map/world_medium.world","width":280,"height":168,"figures":329,"sites":430,"records":710,"worldEvents":102,"disasterDeaths":585519,"refugeesMoved":113423,"landsScorched":22,"citiesScorched":1,"ruinsResettled":7,"director":"the Gardener","directorReliefs":70,"directorVetoes":70},"snapshotDates":[1520,1814,1874],"eras":[{"start":0,"end":5,"name":"The Age of Creation","trigger":"the world is shaped and the first peoples stir","tone":"creation"},{"start":6,"end":1388,"name":"The Age of the Gods","trigger":"the gods enter the young world","tone":"gods"},{"start":1389,"end":2642,"name":"The Age of Myth","trigger":"the gods withdraw; monsters and legends walk the world","tone":"myth"},{"start":2643,"end":2800,"name":"The Age of Heroes","trigger":"heroes rise to hunt the great beasts of myth","tone":"heroes"}],"figures":[{"id":0,"name":"Sylvialo","title":"the Visionary","role":"prophet","people":"Elves","birth":16,"death":-1,"legendary":true,"deeds":["(50, Highsun) preached a new revelation and worked wonders in Sathian"]},{"id":1,"name":"Hubu","title":"the Conqueror","role":"warlord","people":"Trollkin","birth":37,"death":-1,"legendary":true,"deeds":["(74) won a great war against [Bilbo]"]},{"id":2,"name":"Padefop","title":"the Iron","role":"explorer","people":"Gnomes","birth":54,"death":-1,"legendary":true,"deeds":["founded a colony across the sea in year 76"]},{"id":3,"name":"Zodowu","title":"the Valiant","role":"explorer","people":"Gnomes","birth":62,"death":-1,"legendary":true,"deeds":["circumnavigated the archipelago in year 81"]},{"id":4,"name":"Tiizati","title":"the Tideborn","role":"slayer","people":"Kobolds","birth":54,"death":-1,"legendary":true,"deeds":["ended The Waking of Nau in year 85"]},{"id":5,"name":"Mugpoti","title":"the Wise","role":"chronicler","people":"Halflings","birth":61,"death":132,"legendary":true,"deeds":["began The Record of Hiwobin in year 94"]},{"id":7,"name":"Gorbu","title":"the Pale King","role":"darklord","people":"","birth":102,"death":-1,"legendary":true,"deeds":["rose as the Pale King in year 125"]},{"id":11,"name":"Zuzassish","title":"the Conqueror","role":"explorer","people":"Lizardfolk","birth":88,"death":-1,"legendary":true,"deeds":["charted the unknown frontier in year 128"]},{"id":82,"name":"Sylvaea","title":"the Merchant Prince","role":"merchant","people":"Elves","birth":1415,"death":-1,"legendary":true,"deeds":["amassed a fortune in the spices trade, in year 1448"]},{"id":83,"name":"Aerliotho","title":"the Valiant","role":"explorer","people":"Elves","birth":1426,"death":-1,"legendary":true,"deeds":["charted the unknown frontier in year 1464"]},{"id":84,"name":"Laeaee","title":"the Iron","role":"explorer","people":"Elves","birth":1453,"death":-1,"legendary":true,"deeds":["charted the unknown frontier in year 1471"]},{"id":85,"name":"Vosienol","title":"the Conqueror","role":"explorer","people":"Elves","birth":1444,"death":-1,"legendary":true,"deeds":["charted the unknown frontier in year 1480"]},{"id":86,"name":"Siithe","title":"the Valiant","role":"explorer","people":"Elves","birth":1464,"death":-1,"legendary":true,"deeds":["charted the unknown frontier in year 1484"]},{"id":87,"name":"Thiliaaeo","title":"the Iron","role":"explorer","people":"Elves","birth":1464,"death":-1,"legendary":true,"deeds":["charted the unknown frontier in year 1486"]},{"id":88,"name":"Eliomi","title":"the Merchant Prince","role":"merchant","people":"Elves","birth":1470,"death":-1,"legendary":true,"deeds":["amassed a fortune in the spices trade, in year 1498"]},{"id":89,"name":"Zeppop","title":"the Valiant","role":"explorer","people":"Gnomes","birth":1493,"death":-1,"legendary":true,"deeds":["founded a colony across the sea in year 1517"]},{"id":317,"name":"Ziwuk","title":"the Cruel","role":"explorer","people":"Gnomes","birth":2645,"death":-1,"legendary":true,"deeds":["opened a maritime trade route to Empire of the Conquering Grove in year 2674"]},{"id":319,"name":"Elensien","title":"the Conqueror","role":"explorer","people":"Elves","birth":2685,"death":-1,"legendary":true,"deeds":["opened a maritime trade route to Empire of the Conquering Grove in year 2705"]},{"id":322,"name":"Thesenio","title":"the Merchant Prince","role":"merchant","people":"Elves","birth":2693,"death":-1,"legendary":true,"deeds":["amassed a fortune in the gold trade, in year 2725"]},{"id":324,"name":"Eleneli","title":"the Iron","role":"explorer","people":"Elves","birth":2722,"death":-1,"legendary":true,"deeds":["founded a colony across the sea in year 2751"]},{"id":326,"name":"Elenmona","title":"the Voice","role":"prophet","people":"Elves","birth":2744,"death":-1,"legendary":true,"deeds":["(2777, Highsun) preached a new revelation and worked wonders in Crimson Sovereignty of Aersii"]},{"id":327,"name":"Tikbu","title":"the Iron","role":"explorer","people":"Gnomes","birth":2762,"death":-1,"legendary":true,"deeds":["opened a maritime trade route to Empire of the Conquering Grove in year 2798"]}],"sites":[{"id":0,"name":"Dekawu","kind":"capital","founded":2,"records":[{"year":2,"month":6,"day":15,"date":"the 15th of Goldreap, 2","category":"founding","medium":"engraving","figure":-1,"state":0,"text":"The capital Dekawu was founded by [Tribe of the Conquering Anvil] as its seat of power."},{"year":76,"month":11,"day":27,"date":"the 27th of Snowbind, 76","category":"hero","medium":"oral saga","figure":2,"state":0,"text":"the Expedition of Padefop colony founded in year 76."},{"year":81,"month":12,"day":15,"date":"the 15th of Yearsend, 81","category":"hero","medium":"carved bone","figure":3,"state":0,"text":"the Expedition of Zodowu circumnavigation in year 81."},{"year":131,"month":5,"day":13,"date":"the 13th of Highsun, 131","category":"war","medium":"engraving","figure":12,"state":0,"text":"[Zigi] and [Babumor] joined arms against a flight of harpies, some 1100 strong out of the wilds; 879 of the monsters were destroyed for 600 of the realms' warriors."},{"year":159,"month":12,"day":30,"date":"the 30th of Yearsend, 159","category":"hero","medium":"carved bone","figure":15,"state":0,"text":"the Expedition of Fenki lands charted in year 159."}]},{"id":76,"name":"Matho","kind":"capital","founded":537,"records":[{"year":537,"month":4,"day":22,"date":"the 22nd of Bloomtide, 537","category":"founding","medium":"monument","figure":-1,"state":49,"text":"The capital Matho was founded by [Vaeelano] as its seat of power."},{"year":1546,"month":5,"day":20,"date":"the 20th of Highsun, 1546","category":"founding","medium":"engraving","figure":-1,"state":49,"text":"A great lode of gemstones was struck in [Hegemony of the Conquering Mist], and fortune-seekers flooded in."},{"year":1726,"month":10,"day":29,"date":"the 29th of Hollowtide, 1726","category":"cataclysm","medium":"oral lament","figure":-1,"state":49,"text":"A great pestilence swept the world; near 1700 were lost in this realm."},{"year":1813,"month":4,"day":30,"date":"the 30th of Bloomtide, 1813","category":"war","medium":"engraving","figure":159,"state":49,"text":"[Hegemony of the Conquering Mist] was hard-pressed by a beast out of the old forest — some 3000 strong; 1486 of the brutes were slain though the host was not yet broken, at the cost of 177 of the realm's own."},{"year":2013,"month":2,"day":25,"date":"the 25th of Thawmoon, 2013","category":"hero","medium":"carved bone","figure":204,"state":49,"text":"the Expedition of Melyol circumnavigation in year 2013."}]},{"id":38,"name":"Ilyso","kind":"capital","founded":318,"records":[{"year":318,"month":7,"day":4,"date":"the 4th of Emberfall, 318","category":"founding","medium":"engraving","figure":-1,"state":24,"text":"The capital Ilyso was founded by [Nesio] as its seat of power."},{"year":542,"month":12,"day":7,"date":"the 7th of Yearsend, 542","category":"founding","medium":"engraving","figure":-1,"state":24,"text":"A great migration came into [Nesio] from [Diboza]."},{"year":894,"month":1,"day":28,"date":"the 28th of Frostwane, 894","category":"cataclysm","medium":"oral lament","figure":-1,"state":24,"text":"In [Nesio], men beheld a two-headed calf born in the fields, and the wise named it an omen of doom."},{"year":1062,"month":9,"day":20,"date":"the 20th of Mistwane, 1062","category":"cataclysm","medium":"oral lament","figure":-1,"state":24,"text":"A plague passed through [Nesio]; perhaps 3800 perished before it spent itself."},{"year":1484,"month":9,"day":8,"date":"the 8th of Mistwane, 1484","category":"hero","medium":"monument","figure":86,"state":24,"text":"the Expedition of Siithe lands charted in year 1484."}]},{"id":87,"name":"Kopiz","kind":"capital","founded":671,"records":[{"year":671,"month":6,"day":2,"date":"the 2nd of Goldreap, 671","category":"founding","medium":"monument","figure":-1,"state":56,"text":"The capital Kopiz was founded by [Crimson Tribe of Fibibip] as its seat of power."},{"year":894,"month":1,"day":28,"date":"the 28th of Frostwane, 894","category":"cataclysm","medium":"oral lament","figure":-1,"state":56,"text":"In [Realm of the Unyielding Anvil], men beheld a two-headed calf born in the fields, and the wise named it an omen of doom."},{"year":1193,"month":9,"day":29,"date":"the 29th of Mistwane, 1193","category":"founding","medium":"monument","figure":-1,"state":56,"text":"A great migration came into [Fibibipan Empire] from [Nesio]."},{"year":1572,"month":10,"day":10,"date":"the 10th of Hollowtide, 1572","category":"cataclysm","medium":"oral lament","figure":-1,"state":56,"text":"In [Fibibipan Empire], men beheld a vision of fire over the mountains, and the priests called it a sign of grace."},{"year":1583,"month":6,"day":11,"date":"the 11th of Goldreap, 1583","category":"war","medium":"engraving","figure":97,"state":56,"text":"[Fibibipan Empire] met and broke a coven of night-things — some 1000 strong; 703 of the brutes were slain, at the cost of 49 of the realm's own."}]},{"id":93,"name":"Lelamia","kind":"capital","founded":729,"records":[{"year":729,"month":3,"day":23,"date":"the 23rd of Seedfall, 729","category":"founding","medium":"monument","figure":-1,"state":60,"text":"The capital Lelamia was founded by [Aeioaea] as its seat of power."},{"year":885,"month":9,"day":21,"date":"the 21st of Mistwane, 885","category":"war","medium":"engraving","figure":58,"state":60,"text":"[Celestial Free City of Aeioaea] and [Drumhuld] joined arms against a beast out of the old forest, some 2600 strong out of the wilds; 1975 of the monsters were destroyed for 1400 of the realms' warriors."},{"year":1471,"month":5,"day":24,"date":"the 24th of Highsun, 1471","category":"hero","medium":"oral saga","figure":84,"state":60,"text":"the Expedition of Laeaee lands charted in year 1471."},{"year":1610,"month":6,"day":3,"date":"the 3rd of Goldreap, 1610","category":"hero","medium":"monument","figure":101,"state":60,"text":"the Expedition of Nonisae lands charted in year 1610."},{"year":1637,"month":4,"day":13,"date":"the 13th of Bloomtide, 1637","category":"hero","medium":"monument","figure":113,"state":60,"text":"the Expedition of Lave colony founded in year 1637."}]},{"id":117,"name":"Zepzi","kind":"capital","founded":944,"records":[{"year":944,"month":6,"day":9,"date":"the 9th of Goldreap, 944","category":"founding","medium":"engraving","figure":-1,"state":74,"text":"The capital Zepzi was founded by [Confederation of Fade] as its seat of power."},{"year":1517,"month":6,"day":16,"date":"the 16th of Goldreap, 1517","category":"hero","medium":"monument","figure":89,"state":74,"text":"the Expedition of Zeppop colony founded in year 1517."},{"year":1618,"month":9,"day":24,"date":"the 24th of Mistwane, 1618","category":"hero","medium":"oral saga","figure":106,"state":74,"text":"the Expedition of Gegi colony founded in year 1618."},{"year":1624,"month":3,"day":20,"date":"the 20th of Seedfall, 1624","category":"hero","medium":"oral saga","figure":108,"state":74,"text":"the Expedition of Widbotwa land discovered in year 1624."},{"year":1678,"month":6,"day":26,"date":"the 26th of Goldreap, 1678","category":"war","medium":"stone tablet","figure":-1,"state":74,"text":"[Sovereignty of Fade] was hard-pressed by a horde of the restless dead — some 2500 strong; 537 of the brutes were slain though the host was not yet broken, at the cost of 271 of the realm's own."}]},{"id":132,"name":"Naevelo","kind":"capital","founded":1080,"records":[{"year":1080,"month":10,"day":7,"date":"the 7th of Hollowtide, 1080","category":"founding","medium":"engraving","figure":-1,"state":85,"text":"The capital Naevelo was founded by [Ilymio] as its seat of power."},{"year":1414,"month":3,"day":8,"date":"the 8th of Seedfall, 1414","category":"founding","medium":"engraving","figure":-1,"state":85,"text":"A great migration came into [Principality of the Unyielding Bloom] from [Aersiios]."},{"year":1480,"month":11,"day":22,"date":"the 22nd of Snowbind, 1480","category":"hero","medium":"oral saga","figure":85,"state":85,"text":"the Expedition of Vosienol lands charted in year 1480."},{"year":1538,"month":8,"day":1,"date":"the 1st of Duskmoon, 1538","category":"hero","medium":"monument","figure":92,"state":85,"text":"the Expedition of Some lands charted in year 1538."},{"year":1563,"month":11,"day":30,"date":"the 30th of Snowbind, 1563","category":"cataclysm","medium":"fresco","figure":-1,"state":85,"text":"In [Hegemony of Ilymio], men beheld a vision of fire over the mountains, and the priests called it a sign of grace."}]},{"id":276,"name":"Maaeeme","kind":"capital","founded":2027,"records":[{"year":2027,"month":6,"day":5,"date":"the 5th of Goldreap, 2027","category":"founding","medium":"monument","figure":-1,"state":132,"text":"The capital Maaeeme was founded by [Horde of the Unyielding Grove] as its seat of power."},{"year":2057,"month":8,"day":1,"date":"the 1st of Duskmoon, 2057","category":"founding","medium":"monument","figure":-1,"state":132,"text":"[Horde of the Unyielding Grove] unearthed a chalice of the first kings, a treasure of great renown."},{"year":2127,"month":10,"day":3,"date":"the 3rd of Hollowtide, 2127","category":"cataclysm","medium":"fresco","figure":-1,"state":132,"text":"A fever passed through [Aersii]; perhaps 400 perished before it spent itself."},{"year":2135,"month":5,"day":11,"date":"the 11th of Highsun, 2135","category":"hero","medium":"monument","figure":229,"state":132,"text":"the Expedition of Ilylyith trade route opened in year 2135."},{"year":2141,"month":5,"day":23,"date":"the 23rd of Highsun, 2141","category":"hero","medium":"monument","figure":236,"state":132,"text":"the Expedition of Elensii land discovered in year 2141."}]},{"id":243,"name":"Elenleser","kind":"capital","founded":1883,"records":[{"year":1883,"month":6,"day":6,"date":"the 6th of Goldreap, 1883","category":"founding","medium":"monument","figure":-1,"state":122,"text":"The capital Elenleser was founded by [Elavi] as its seat of power."},{"year":1989,"month":11,"day":20,"date":"the 20th of Snowbind, 1989","category":"cataclysm","medium":"fresco","figure":-1,"state":122,"text":"a great fire struck [Elavi]; near 2300 souls were lost and a quarter of a city laid waste."},{"year":2072,"month":4,"day":30,"date":"the 30th of Bloomtide, 2072","category":"hero","medium":"monument","figure":216,"state":122,"text":"the Expedition of Vesomael colony founded in year 2072."},{"year":2192,"month":8,"day":17,"date":"the 17th of Duskmoon, 2192","category":"trade","medium":"oral account","figure":-1,"state":122,"text":"A great fair drew merchants from many realms to [Empire of the Conquering Grove]."},{"year":2313,"month":5,"day":16,"date":"the 16th of Highsun, 2313","category":"hero","medium":"carved bone","figure":263,"state":122,"text":"the Expedition of Elenmiar colony founded in year 2313."}]},{"id":244,"name":"Thova","kind":"city","founded":1883,"records":[{"year":1883,"month":10,"day":9,"date":"the 9th of Hollowtide, 1883","category":"founding","medium":"monument","figure":-1,"state":24,"text":"The city Thova was founded by [Nesio]."},{"year":2134,"month":9,"day":19,"date":"the 19th of Mistwane, 2134","category":"hero","medium":"oral saga","figure":228,"state":124,"text":"Siioelan the Iron slew a monster from the marsh that plagued [Empire of the Burning Dawn]."},{"year":2276,"month":12,"day":15,"date":"the 15th of Yearsend, 2276","category":"hero","medium":"monument","figure":257,"state":124,"text":"the Expedition of Liaele circumnavigation in year 2276."},{"year":2367,"month":7,"day":14,"date":"the 14th of Emberfall, 2367","category":"hero","medium":"carved bone","figure":271,"state":124,"text":"the Expedition of Milyarte trade route opened in year 2367."},{"year":2388,"month":11,"day":28,"date":"the 28th of Snowbind, 2388","category":"cataclysm","medium":"oral lament","figure":-1,"state":124,"text":"a new star blazed for a year and faded, seen in every realm."}]},{"id":306,"name":"Elenlaevi","kind":"city","founded":2157,"records":[{"year":2157,"month":6,"day":29,"date":"the 29th of Goldreap, 2157","category":"founding","medium":"monument","figure":-1,"state":49,"text":"The city Elenlaevi was founded by [Hegemony of the Conquering Mist]."},{"year":2388,"month":11,"day":28,"date":"the 28th of Snowbind, 2388","category":"cataclysm","medium":"oral lament","figure":-1,"state":162,"text":"a new star blazed for a year and faded, seen in every realm."},{"year":2440,"month":9,"day":14,"date":"the 14th of Mistwane, 2440","category":"war","medium":"stone tablet","figure":-1,"state":162,"text":"A slave revolt shook [Sovereignty of Sylviamia], and was put down only after hard fighting."},{"year":2441,"month":1,"day":14,"date":"the 14th of Frostwane, 2441","category":"religion","medium":"fresco","figure":282,"state":162,"text":"Thaeliol the Oracle arose in [Sovereignty of Sylviamia]; preached the Church of Thima and worked wonders in Sovereignty of Sylviamia."},{"year":2466,"month":12,"day":21,"date":"the 21st of Yearsend, 2466","category":"hero","medium":"carved bone","figure":286,"state":162,"text":"the Expedition of Thalaaei lands charted in year 2466."}]},{"id":273,"name":"Kopopgi","kind":"city","founded":2017,"records":[{"year":2017,"month":4,"day":29,"date":"the 29th of Bloomtide, 2017","category":"founding","medium":"monument","figure":-1,"state":74,"text":"The city Kopopgi was founded by [Sovereignty of Fade]."},{"year":2247,"month":2,"day":20,"date":"the 20th of Thawmoon, 2247","category":"cataclysm","medium":"fresco","figure":-1,"state":149,"text":"In [Unyielding Principality of Tepinpun], men beheld a sun that rose blood-red, and the priests called it a sign of grace."},{"year":2370,"month":5,"day":21,"date":"the 21st of Highsun, 2370","category":"religion","medium":"sacred tablet","figure":273,"state":149,"text":"Godu the Oracle arose in [Imperium of Tepinpun]; preached a new revelation and worked wonders in Imperium of Tepinpun."},{"year":2431,"month":8,"day":10,"date":"the 10th of Duskmoon, 2431","category":"hero","medium":"oral saga","figure":280,"state":149,"text":"the Expedition of Wudap lands charted in year 2431."},{"year":2474,"month":2,"day":8,"date":"the 8th of Thawmoon, 2474","category":"hero","medium":"monument","figure":287,"state":149,"text":"the Expedition of Widze land discovered in year 2474."}]},{"id":254,"name":"Pugezo","kind":"city","founded":1925,"records":[{"year":1925,"month":10,"day":8,"date":"the 8th of Hollowtide, 1925","category":"founding","medium":"monument","figure":-1,"state":56,"text":"The city Pugezo was founded by [Fibibipan Empire]."},{"year":2119,"month":8,"day":17,"date":"the 17th of Duskmoon, 2119","category":"hero","medium":"oral saga","figure":224,"state":139,"text":"the Expedition of Fengu trade route opened in year 2119."},{"year":2275,"month":9,"day":11,"date":"the 11th of Mistwane, 2275","category":"hero","medium":"oral saga","figure":256,"state":139,"text":"the Expedition of Widtinpi land discovered in year 2275."},{"year":2458,"month":6,"day":19,"date":"the 19th of Goldreap, 2458","category":"trade","medium":"oral account","figure":-1,"state":139,"text":"A great fair drew merchants from many realms to [Sovereignty of Tikfodaz]."},{"year":2476,"month":6,"day":18,"date":"the 18th of Goldreap, 2476","category":"cataclysm","medium":"oral lament","figure":-1,"state":139,"text":"auroras burned over every land, seen in every realm."}]},{"id":399,"name":"Tudidut","kind":"ruins","founded":2687,"records":[{"year":2687,"month":2,"day":22,"date":"the 22nd of Thawmoon, 2687","category":"founding","medium":"monument","figure":-1,"state":151,"text":"The city Tudidut was founded by [Hegemony of Wewapez]."},{"year":2695,"month":5,"day":22,"date":"the 22nd of Highsun, 2695","category":"war","medium":"engraving","figure":-1,"state":149,"text":"The city of Tudidut was put to the torch by [Imperium of Tepinpun] in year 2695."},{"year":2765,"month":4,"day":15,"date":"the 15th of Bloomtide, 2765","category":"founding","medium":"monument","figure":-1,"state":151,"text":"Tudidut was resettled and rebuilt after long lying in ruin."}]},{"id":391,"name":"The March of the Giser Titan","kind":"titan-grave","founded":2647,"records":[{"year":2647,"month":1,"day":27,"date":"the 27th of Frostwane, 2647","category":"cataclysm","medium":"fresco","figure":-1,"state":-1,"text":"From here The March of the Giser Titan issued forth in year 2647."},{"year":2673,"month":8,"day":17,"date":"the 17th of Duskmoon, 2673","category":"hero","medium":"carved bone","figure":316,"state":-1,"text":"Gukigan the Tideborn sealed The March of the Giser Titan here in year 2673."}]}],"threats":[{"name":"Gorbu the Pale King","kind":"undead","start":125,"end":228,"defeated":true,"outcome":"apocalyptic","realmsDestroyed":25,"hostInitial":40134,"hostSlain":39747,"lieutenantsSlain":3,"allianceFell":6321,"host":[{"kind":"skeleton legions","count":15462,"slain":15462},{"kind":"shambling dead","count":15144,"slain":15144},{"kind":"wraith-knights","count":1804,"slain":1804},{"kind":"savage hordes flocking to the banner","count":7724,"slain":7337}]},{"name":"Ghaz the Lord of the Wild Hunt","kind":"fae","start":2138,"end":2161,"defeated":true,"outcome":"triumphant","realmsDestroyed":0,"hostInitial":18487,"hostSlain":18430,"lieutenantsSlain":3,"allianceFell":924,"host":[{"kind":"riders of the Wild Hunt","count":965,"slain":965},{"kind":"goblin-fae","count":10139,"slain":10139},{"kind":"dire beasts","count":4835,"slain":4835},{"kind":"savage hordes flocking to the banner","count":2548,"slain":2491}]}],"faiths":[{"name":"the Church of Ssi","founded":112,"forgotten":275,"dark":true,"monotheist":true},{"name":"the Faith of Tho","founded":1465,"forgotten":1654,"dark":false,"monotheist":false},{"name":"the Faith of Tha","founded":1472,"forgotten":2022,"dark":true,"monotheist":false},{"name":"the Faith of Mona","founded":1476,"forgotten":-1,"dark":false,"monotheist":false},{"name":"the Faith of Aeiason","founded":1579,"forgotten":1963,"dark":true,"monotheist":false},{"name":"the Faith of Sylvaeo","founded":1711,"forgotten":-1,"dark":true,"monotheist":false},{"name":"the Faith of Tik","founded":1763,"forgotten":-1,"dark":true,"monotheist":false},{"name":"the Faith of Namon","founded":1941,"forgotten":-1,"dark":true,"monotheist":false},{"name":"the Church of Thima","founded":2352,"forgotten":-1,"dark":true,"monotheist":true},{"name":"the Faith of Zepde","founded":2419,"forgotten":2716,"dark":false,"monotheist":false},{"name":"the Faith of Aermi","founded":2535,"forgotten":2661,"dark":true,"monotheist":false}],"map":{"w":280,"h":168,"terrain":[1,202,0,2,1,158,0,1,1,61,0,2,1,56,0,2,1,158,0,1,1,61,0,2,1,56,0,2,1,220,0,2,1,113,0,1,1,164,0,1,1,114,0,1,1,536,0,1,1,126,0,1,1,16,0,1,1,16,0,1,1,19,0,1,1,2,0,1,1,61,0,1,1,145,0,2,1,29,0,2,1,36,0,3,1,197,0,1,1,41,0,2,1,38,0,3,1,56,0,2,1,19,0,1,1,5,0,1,1,194,0,1,1,59,0,2,1,17,0,3,1,125,0,2,1,17,0,1,1,16,0,1,1,1,0,1,1,35,0,2,1,49,0,1,1,20,0,2,1,5,0,3,1,6,0,1,1,9,0,2,1,23,0,1,1,82,0,2,1,1,0,1,1,15,0,1,1,17,0,2,1,96,0,1,1,6,0,6,1,4,0,4,1,5,0,1,1,7,0,6,1,2,0,1,1,2,0,1,1,99,0,4,1,1,0,1,1,4,0,3,1,5,0,3,1,15,0,1,1,1,0,1,1,102,0,8,1,3,0,5,1,5,0,2,1,4,0,7,1,1,0,2,1,2,0,1,1,90,0,1,1,7,0,5,1,5,0,4,1,4,0,4,1,9,0,2,1,3,0,3,1,1,0,1,1,54,0,2,1,43,0,12,1,2,0,4,1,3,0,4,1,4,0,7,1,2,0,1,1,91,0,1,1,1,0,1,1,8,0,4,1,5,0,5,1,3,0,5,1,7,0,4,1,2,0,1,1,103,0,12,1,2,0,4,1,3,0,4,1,5,0,1,1,1,0,8,1,5,0,1,1,84,0,5,1,6,0,4,1,5,0,5,1,3,0,6,1,6,0,3,1,2,0,4,1,46,0,1,1,8,0,3,1,43,0,13,1,1,0,4,1,2,0,7,1,3,0,9,1,6,0,2,1,5,0,1,1,49,0,1,1,2,0,1,1,33,0,5,1,6,0,6,1,2,0,7,1,5,0,4,1,1,0,4,1,46,0,2,1,1,0,1,1,4,0,4,1,41,0,14,1,2,0,3,1,4,0,4,1,3,0,1,1,1,0,11,1,1,0,5,1,5,0,1,1,48,0,5,1,27,0,1,1,4,0,6,1,5,0,7,1,2,0,7,1,5,0,11,1,42,0,1,1,4,0,2,1,4,0,3,1,7,0,4,1,1,0,4,1,25,0,14,1,2,0,3,1,2,0,8,1,1,0,2,1,1,0,9,1,2,0,5,1,7,0,1,1,46,0,7,1,23,0,2,1,3,0,1,1,1,0,7,1,3,0,8,1,2,0,8,1,1,0,2,1,1,0,1,1,1,0,9,1,38,0,3,1,1,0,1,1,5,0,1,1,3,0,3,1,1,0,1,1,5,0,2,1,1,0,1,1,2,0,6,1,2,0,1,1,20,0,14,1,2,0,3,1,2,0,12,1,1,0,14,1,7,0,2,1,32,0,1,1,13,0,7,1,24,0,3,1,1,0,9,1,4,0,7,1,2,0,8,1,1,0,2,1,1,0,10,1,7,0,2,1,29,0,6,1,4,0,2,1,2,0,7,1,4,0,2,1,1,0,2,1,1,0,2,1,1,0,6,1,7,0,1,1,11,0,15,1,1,0,3,1,2,0,26,1,1,0,1,1,12,0,2,1,29,0,1,1,10,0,9,1,2,0,2,1,1,0,1,1,17,0,4,1,1,0,9,1,2,0,9,1,1,0,23,1,3,0,1,1,1,0,1,1,1,0,1,1,28,0,5,1,1,0,2,1,3,0,2,1,2,0,3,1,1,0,4,1,3,0,5,1,2,0,8,1,7,0,1,1,11,0,19,1,2,0,19,1,4,0,5,1,7,0,3,1,2,0,2,1,1,0,1,1,12,0,2,1,15,0,1,1,5,0,1,1,2,0,12,1,2,0,1,1,18,0,2,1,1,0,10,1,1,0,9,1,3,0,21,1,5,0,2,1,1,0,1,1,27,0,4,1,2,0,3,1,3,0,2,1,2,0,8,1,3,0,3,1,3,0,9,1,6,0,2,1,11,0,19,1,3,0,14,1,2,0,2,1,5,0,3,1,8,0,3,1,1,0,3,1,13,0,4,1,1,0,1,1,18,0,2,1,1,0,12,1,2,0,1,1,19,0,1,1,1,0,10,1,1,0,10,1,2,0,21,1,2,0,5,1,29,0,10,1,2,0,1,1,4,0,3,1,1,0,1,1,5,0,2,1,3,0,9,1,6,0,3,1,11,0,40,1,4,0,3,1,8,0,1,1,4,0,3,1,1,0,1,1,13,0,1,1,1,0,1,1,19,0,16,1,1,0,1,1,19,0,1,1,2,0,8,1,2,0,38,1,3,0,1,1,24,0,11,1,1,0,2,1,1,0,2,1,2,0,1,1,1,0,3,1,6,0,4,1,1,0,10,1,1,0,1,1,3,0,4,1,7,0,1,1,3,0,39,1,4,0,2,1,10,0,1,1,3,0,4,1,1,0,1,1,12,0,3,1,15,0,1,1,3,0,16,1,1,0,5,1,19,0,4,1,5,0,42,1,23,0,12,1,1,0,6,1,4,0,1,1,8,0,16,1,2,0,6,1,6,0,2,1,1,0,1,1,1,0,38,1,5,0,1,1,9,0,3,1,2,0,3,1,1,0,1,1,1,0,1,1,11,0,4,1,3,0,1,1,3,0,1,1,10,0,5,1,2,0,11,1,1,0,5,1,16,0,5,1,4,0,7,1,1,0,35,1,23,0,19,1,3,0,2,1,7,0,17,1,3,0,7,1,3,0,5,1,2,0,39,1,11,0,1,1,1,0,12,1,11,0,5,1,17,0,4,1,1,0,1,1,1,0,18,1,15,0,2,1,1,0,3,1,3,0,7,1,1,0,36,1,22,0,20,1,1,0,3,1,1,0,3,1,3,0,5,1,1,0,12,1,2,0,7,1,2,0,7,1,1,0,39,1,11,0,1,1,1,0,12,1,12,0,4,1,17,0,4,1,3,0,17,1,1,0,1,1,16,0,4,1,4,0,44,1,21,0,21,1,2,0,1,1,1,0,2,1,5,0,4,1,1,0,21,1,2,0,7,1,2,0,36,1,1,0,1,1,11,0,1,1,1,0,12,1,13,0,2,1,4,0,1,1,13,0,4,1,3,0,1,1,1,0,17,1,15,0,6,1,2,0,4,1,1,0,8,1,4,0,29,1,20,0,27,1,4,0,5,1,1,0,22,1,1,0,7,1,2,0,36,1,3,0,1,1,9,0,14,1,10,0,1,1,1,0,4,1,17,0,6,1,2,0,17,1,4,0,1,1,11,0,6,1,8,0,3,1,1,0,2,1,5,0,30,1,10,0,1,1,6,0,31,1,2,0,28,1,1,0,8,1,1,0,39,1,10,0,13,1,1,0,1,1,11,0,4,1,16,0,7,1,1,0,19,1,3,0,2,1,11,0,7,1,17,0,32,1,7,0,3,1,2,0,2,1,1,0,69,1,2,0,35,1,1,0,1,1,12,0,12,1,1,0,2,1,11,0,4,1,13,0,1,1,2,0,8,1,1,0,17,1,4,0,4,1,11,0,4,1,20,0,19,1,1,0,4,1,1,0,7,1,5,0,45,1,1,0,10,1,1,0,12,1,1,0,7,1,2,0,34,1,6,0,3,1,1,0,4,1,1,0,12,1,1,0,1,1,12,0,2,1,14,0,1,1,3,0,7,1,2,0,17,1,4,0,7,1,10,0,1,1,4,0,3,1,15,0,16,1,8,0,11,1,1,0,55,1,1,0,21,1,2,0,32,1,6,0,10,1,1,0,12,1,2,0,1,1,11,0,3,1,13,0,1,1,2,0,8,1,2,0,18,1,2,0,11,1,12,0,5,1,3,0,4,1,6,0,12,1,12,0,11,1,1,0,54,1,1,0,23,1,2,0,29,1,4,0,14,1,1,0,10,1,2,0,1,1,14,0,2,1,16,0,42,1,11,0,6,1,1,0,5,1,4,0,12,1,18,0,7,1,2,0,5,1,1,0,71,1,3,0,26,1,4,0,9,1,1,0,16,1,36,0,44,1,9,0,13,1,2,0,11,1,19,0,2,1,1,0,12,1,1,0,73,1,6,0,20,1,4,0,27,1,36,0,45,1,7,0,14,1,2,0,6,1,3,0,1,1,19,0,3,1,2,0,10,1,3,0,73,1,6,0,18,1,4,0,28,1,14,0,1,1,3,0,1,1,17,0,45,1,8,0,13,1,2,0,4,1,25,0,16,1,2,0,76,1,3,0,16,1,6,0,29,1,5,0,3,1,9,0,1,1,17,0,46,1,7,0,14,1,1,0,4,1,25,0,16,1,2,0,95,1,5,0,28,1,1,0,2,1,4,0,4,1,5,0,1,1,1,0,2,1,18,0,10,1,1,0,35,1,7,0,13,1,1,0,4,1,12,0,3,1,2,0,1,1,7,0,16,1,2,0,95,1,7,0,26,1,1,0,2,1,4,0,4,1,5,0,4,1,19,0,8,1,1,0,36,1,6,0,14,1,1,0,3,1,12,0,7,1,7,0,17,1,1,0,83,1,2,0,10,1,7,0,17,1,1,0,5,1,2,0,1,1,1,0,3,1,3,0,4,1,4,0,5,1,19,0,8,1,3,0,36,1,5,0,13,1,15,0,7,1,7,0,19,1,2,0,83,1,4,0,7,1,6,0,17,1,2,0,5,1,2,0,2,1,1,0,1,1,2,0,6,1,3,0,4,1,4,0,1,1,15,0,9,1,2,0,36,1,5,0,13,1,15,0,7,1,6,0,22,1,1,0,37,1,1,0,46,1,4,0,4,1,7,0,18,1,1,0,18,1,2,0,1,1,1,0,3,1,21,0,9,1,1,0,37,1,4,0,16,1,12,0,6,1,8,0,23,1,3,0,83,1,2,0,2,1,10,0,17,1,1,0,18,1,2,0,2,1,1,0,1,1,1,0,1,1,20,0,48,1,4,0,15,1,13,0,3,1,7,0,31,1,2,0,79,1,2,0,1,1,11,0,6,1,1,0,9,1,1,0,19,1,2,0,6,1,16,0,1,1,3,0,48,1,5,0,15,1,11,0,43,1,1,0,79,1,14,0,6,1,1,0,9,1,1,0,19,1,1,0,4,1,2,0,2,1,18,0,50,1,4,0,16,1,14,0,39,1,2,0,77,1,4,0,2,1,9,0,3,1,2,0,30,1,2,0,4,1,1,0,4,1,6,0,1,1,9,0,51,1,4,0,17,1,9,0,2,1,1,0,41,1,2,0,76,1,4,0,2,1,8,0,5,1,1,0,21,1,1,0,8,1,2,0,9,1,4,0,3,1,7,0,54,1,3,0,18,1,4,0,1,1,1,0,4,1,1,0,43,1,1,0,19,1,2,0,53,1,5,0,3,1,7,0,5,1,1,0,21,1,3,0,6,1,3,0,8,1,4,0,3,1,4,0,1,1,2,0,22,1,1,0,33,1,2,0,91,1,1,0,54,1,4,0,5,1,3,0,1,1,2,0,5,1,2,0,19,1,4,0,7,1,1,0,8,1,1,0,3,1,1,0,3,1,1,0,4,1,2,0,57,1,3,0,25,1,1,0,62,1,2,0,53,1,2,0,10,1,1,0,29,1,8,0,2,1,2,0,12,1,1,0,3,1,1,0,4,1,2,0,57,1,2,0,26,1,1,0,62,1,2,0,53,1,3,0,18,1,1,0,15,1,3,0,2,1,6,0,5,1,1,0,12,1,1,0,8,1,2,0,56,1,2,0,27,1,1,0,63,1,2,0,51,1,3,0,28,1,1,0,6,1,11,0,5,1,2,0,11,1,5,0,4,1,2,0,56,1,1,0,28,1,1,0,116,1,2,0,29,1,3,0,4,1,10,0,6,1,2,0,12,1,4,0,4,1,2,0,55,1,1,0,145,1,2,0,29,1,4,0,4,1,3,0,1,1,4,0,9,1,2,0,10,1,6,0,1,1,1,0,1,1,2,0,55,1,1,0,28,1,1,0,115,1,2,0,30,1,3,0,6,1,1,0,3,1,1,0,2,1,1,0,9,1,1,0,11,1,6,0,2,1,1,0,55,1,2,0,28,1,1,0,116,1,1,0,30,1,3,0,10,1,1,0,12,1,1,0,10,1,6,0,2,1,1,0,56,1,1,0,29,1,1,0,58,1,1,0,56,1,2,0,67,1,1,0,1,1,3,0,1,1,2,0,57,1,1,0,145,1,2,0,1,1,2,0,62,1,3,0,1,1,2,0,1,1,2,0,57,1,2,0,145,1,2,0,9,1,3,0,53,1,4,0,1,1,1,0,1,1,2,0,57,1,2,0,145,1,3,0,9,1,1,0,48,1,1,0,5,1,5,0,2,1,1,0,57,1,3,0,145,1,2,0,62,1,9,0,1,1,2,0,55,1,3,0,30,1,2,0,114,1,3,0,6,1,1,0,10,1,1,0,21,1,1,0,18,1,11,0,3,1,1,0,55,1,3,0,29,1,2,0,115,1,3,0,19,1,1,0,19,1,1,0,18,1,13,0,1,1,1,0,54,1,3,0,29,1,3,0,115,1,2,0,20,1,4,0,16,1,1,0,18,1,13,0,55,1,3,0,28,1,3,0,117,1,2,0,21,1,3,0,36,1,11,0,56,1,2,0,28,1,3,0,64,1,2,0,51,1,3,0,21,1,4,0,37,1,8,0,57,1,2,0,28,1,1,0,66,1,2,0,50,1,4,0,23,1,1,0,15,1,1,0,14,1,5,0,6,1,5,0,57,1,1,0,29,1,1,0,66,1,2,0,48,1,6,0,46,1,1,0,2,1,4,0,1,1,5,0,4,1,1,0,1,1,4,0,50,1,1,0,5,1,1,0,31,1,2,0,65,1,3,0,45,1,8,0,45,1,6,0,12,1,6,0,50,1,1,0,38,1,1,0,66,1,3,0,43,1,3,0,5,1,1,0,43,1,6,0,13,1,7,0,50,1,1,0,38,1,2,0,64,1,4,0,42,1,2,0,50,1,7,0,11,1,9,0,50,1,2,0,37,1,2,0,65,1,3,0,41,1,2,0,51,1,6,0,11,1,10,0,50,1,4,0,2,1,1,0,35,1,2,0,62,1,3,0,40,1,2,0,47,1,2,0,3,1,6,0,11,1,8,0,1,1,2,0,49,1,4,0,2,1,2,0,34,1,2,0,64,1,2,0,38,1,2,0,48,1,3,0,2,1,4,0,15,1,1,0,6,1,1,0,50,1,7,0,36,1,3,0,63,1,1,0,37,1,2,0,41,1,2,0,1,1,2,0,5,1,5,0,75,1,7,0,35,1,4,0,62,1,3,0,9,1,1,0,26,1,2,0,80,1,1,0,38,1,1,0,4,1,1,0,5,1,8,0,35,1,4,0,62,1,2,0,37,1,1,0,77,1,3,0,40,1,1,0,3,1,3,0,4,1,7,0,36,1,4,0,61,1,3,0,36,1,2,0,76,1,3,0,40,1,3,0,1,1,3,0,2,1,1,0,1,1,7,0,37,1,3,0,62,1,3,0,36,1,2,0,76,1,2,0,40,1,9,0,1,1,9,0,37,1,3,0,61,1,4,0,7,1,1,0,28,1,2,0,76,1,1,0,41,1,15,0,1,1,1,0,40,1,2,0,61,1,4,0,6,1,2,0,27,1,2,0,76,1,1,0,42,1,13,0,44,1,2,0,19,1,1,0,39,1,10,0,25,1,1,0,3,1,4,0,76,1,1,0,32,1,1,0,10,1,12,0,44,1,2,0,58,1,12,0,6,1,1,0,19,1,5,0,107,1,1,0,1,1,4,0,4,1,1,0,3,1,3,0,1,1,7,0,106,1,11,0,5,1,2,0,17,1,8,0,105,1,14,0,1,1,10,0,107,1,11,0,5,1,3,0,7,1,1,0,7,1,3,0,1,1,5,0,101,1,22,0,1,1,8,0,110,1,1,0,1,1,4,0,14,1,2,0,7,1,4,0,2,1,3,0,101,1,32,0,109,1,6,0,23,1,5,0,4,1,1,0,41,1,1,0,33,1,1,0,25,1,26,0,1,1,5,0,108,1,4,0,25,1,4,0,5,1,2,0,74,1,1,0,25,1,26,0,1,1,1,0,1,1,4,0,59,1,1,0,43,1,3,0,1,1,5,0,24,1,2,0,1,1,2,0,80,1,1,0,25,1,27,0,1,1,2,0,1,1,6,0,77,1,1,0,19,1,10,0,25,1,2,0,83,1,1,0,26,1,25,0,1,1,2,0,2,1,6,0,77,1,1,0,18,1,4,0,2,1,3,0,27,1,2,0,80,1,1,0,1,1,1,0,27,1,27,0,4,1,6,0,19,1,1,0,1,1,1,0,71,1,2,0,36,1,1,0,49,1,2,0,31,1,1,0,28,1,27,0,6,1,4,0,93,1,2,0,36,1,1,0,48,1,3,0,60,1,27,0,6,1,4,0,21,1,2,0,70,1,1,0,86,1,4,0,59,1,27,0,7,1,3,0,21,1,3,0,69,1,1,0,38,1,1,0,48,1,1,0,61,1,27,0,7,1,3,0,93,1,3,0,146,1,4,0,1,1,23,0,7,1,2,0,95,1,2,0,83,1,1,0,62,1,3,0,5,1,19,0,7,1,3,0,15,1,1,0,79,1,4,0,80,1,5,0,59,1,3,0,5,1,19,0,7,1,3,0,13,1,1,0,1,1,1,0,79,1,5,0,79,1,6,0,11,1,5,0,15,1,1,0,26,1,3,0,6,1,4,0,2,1,12,0,7,1,2,0,97,1,5,0,78,1,6,0,8,1,9,0,14,1,1,0,26,1,2,0,8,1,2,0,3,1,11,0,8,1,2,0,97,1,5,0,80,1,4,0,3,1,8,0,5,1,3,0,13,1,1,0,25,1,2,0,13,1,11,0,8,1,2,0,98,1,5,0,78,1,5,0,2,1,3,0,13,1,3,0,11,1,1,0,24,1,3,0,14,1,10,0,8,1,3,0,3,1,2,0,91,1,7,0,77,1,3,0,1,1,5,0,15,1,5,0,33,1,3,0,14,1,10,0,9,1,7,0,91,1,9,0,77,1,1,0,1,1,4,0,17,1,4,0,32,1,4,0,14,1,5,0,15,1,7,0,90,1,9,0,80,1,4,0,17,1,3,0,30,1,6,0,16,1,1,0,16,1,8,0,82,1,1,0,5,1,10,0,81,1,4,0,18,1,2,0,29,1,7,0,33,1,9,0,80,1,2,0,3,1,11,0,82,1,3,0,19,1,2,0,29,1,5,0,34,1,10,0,79,1,3,0,3,1,11,0,82,1,3,0,19,1,2,0,27,1,6,0,35,1,10,0,79,1,3,0,3,1,11,0,82,1,2,0,20,1,3,0,24,1,7,0,33,1,2,0,1,1,10,0,80,1,2,0,3,1,11,0,81,1,3,0,21,1,2,0,23,1,9,0,31,1,16,0,79,1,1,0,3,1,11,0,82,1,2,0,21,1,3,0,23,1,7,0,31,1,19,0,1,1,8,0,67,1,1,0,4,1,11,0,81,1,2,0,21,1,4,0,22,1,8,0,31,1,29,0,66,1,1,0,4,1,11,0,81,1,2,0,22,1,3,0,21,1,4,0,2,1,4,0,30,1,29,0,72,1,7,0,1,1,2,0,80,1,3,0,23,1,2,0,21,1,3,0,4,1,3,0,30,1,28,0,74,1,6,0,1,1,4,0,77,1,3,0,24,1,2,0,20,1,3,0,6,1,1,0,31,1,31,0,71,1,6,0,2,1,3,0,76,1,3,0,25,1,1,0,21,1,2,0,38,1,32,0,72,1,5,0,2,1,3,0,73,1,6,0,24,1,2,0,20,1,2,0,39,1,33,0,3,1,2,0,68,1,2,0,3,1,3,0,54,1,1,0,14,1,9,0,26,1,1,0,18,1,4,0,38,1,34,0,2,1,3,0,74,1,3,0,51,1,3,0,12,1,9,0,28,1,1,0,4,1,2,0,1,1,3,0,7,1,4,0,35,1,44,0,73,1,3,0,51,1,2,0,13,1,10,0,26,1,2,0,4,1,5,0,7,1,4,0,37,1,43,0,73,1,2,0,52,1,2,0,11,1,12,0,26,1,2,0,1,1,1,0,5,1,2,0,6,1,5,0,38,1,42,0,1,1,1,0,3,1,2,0,67,1,1,0,52,1,2,0,10,1,14,0,25,1,2,0,8,1,1,0,2,1,2,0,1,1,4,0,41,1,43,0,3,1,3,0,65,1,3,0,50,1,3,0,7,1,2,0,1,1,15,0,25,1,2,0,7,1,2,0,1,1,5,0,16,1,1,0,25,1,50,0,32,1,1,0,31,1,3,0,51,1,2,0,9,1,17,0,8,1,1,0,16,1,2,0,9,1,4,0,2,1,2,0,41,1,49,0,2,1,1,0,114,1,3,0,9,1,1,0,1,1,15,0,25,1,2,0,10,1,2,0,23,1,3,0,20,1,52,0,57,1,1,0,56,1,3,0,11,1,24,0,15,1,4,0,30,1,1,0,2,1,5,0,19,1,52,0,56,1,2,0,56,1,2,0,12,1,26,0,13,1,4,0,33,1,6,0,19,1,51,0,55,1,1,0,50,1,1,0,6,1,3,0,12,1,1,0,1,1,15,0,1,1,9,0,12,1,6,0,20,1,1,0,9,1,7,0,19,1,52,0,52,1,2,0,58,1,2,0,13,1,1,0,3,1,11,0,5,1,10,0,9,1,6,0,19,1,4,0,9,1,5,0,19,1,53,0,49,1,3,0,59,1,2,0,19,1,8,0,6,1,11,0,7,1,7,0,20,1,4,0,4,1,3,0,1,1,6,0,17,1,53,0,49,1,4,0,59,1,3,0,20,1,2,0,12,1,11,0,4,1,8,0,17,1,1,0,2,1,4,0,4,1,2,0,2,1,8,0,1,1,2,0,3,1,1,0,1,1,1,0,5,1,55,0,48,1,2,0,61,1,3,0,34,1,1,0,1,1,9,0,4,1,8,0,20,1,4,0,4,1,21,0,4,1,57,0,45,1,2,0,59,1,1,0,3,1,3,0,13,1,1,0,22,1,10,0,1,1,2,0,1,1,7,0,22,1,27,0,1,1,2,0,1,1,58,0,42,1,4,0,62,1,4,0,13,1,1,0,23,1,13,0,1,1,6,0,19,1,92,0,39,1,6,0,60,1,1,0,2,1,4,0,12,1,2,0,23,1,20,0,19,1,93,0,37,1,7,0,62,1,4,0,15,1,2,0,22,1,2,0,3,1,13,0,14,1,1,0,6,1,92,0,37,1,6,0,3,1,2,0,57,1,5,0,11,1,1,0,2,1,1,0,24,1,1,0,1,1,2,0,4,1,11,0,12,1,18,0,2,1,1,0,3,1,76,0,36,1,8,0,2,1,4,0,55,1,4,0,12,1,4,0,28,1,1,0,2,1,1,0,4,1,7,0,11,1,19,0,1,1,2,0,1,1,1,0,3,1,76,0,34,1,9,0,1,1,4,0,55,1,4,0,13,1,2,0,27,1,1,0,4,1,3,0,1,1,1,0,1,1,5,0,11,1,9,0,1,1,1,0,3,1,9,0,5,1,74,0,2,1,4,0,30,1,15,0,54,1,3,0,13,1,3,0,5,1,1,0,21,1,1,0,5,1,4,0,2,1,5,0,7,1,11,0,1,1,12,0,1,1,1,0,8,1,70,0,5,1,3,0,28,1,15,0,10,1,1,0,44,1,4,0,12,1,3,0,27,1,2,0,3,1,6,0,1,1,5,0,5,1,30,0,5,1,8,0,1,1,62,0,6,1,2,0,28,1,13,0,1,1,1,0,9,1,1,0,26,1,1,0,18,1,3,0,13,1,3,0,28,1,2,0,2,1,5,0,1,1,5,0,1,1,3,0,1,1,30,0,1,1,1,0,7,1,42,0,1,1,23,0,8,1,3,0,27,1,13,0,1,1,1,0,9,1,1,0,26,1,1,0,13,1,2,0,3,1,4,0,12,1,3,0,13,1,1,0,1,1,1,0,15,1,1,0,1,1,27,0,1,1,18,0,1,1,1,0,1,1,2,0,3,1,67,0,6,1,4,0,27,1,13,0,2,1,1,0,8,1,1,0,25,1,1,0,1,1,1,0,13,1,1,0,3,1,3,0,13,1,1,0,1,1,1,0,13,1,3,0,15,1,1,0,1,1,40,0,1,1,4,0,1,1,2,0,1,1,2,0,2,1,68,0,4,1,7,0,9,1,1,0,15,1,17,0,8,1,1,0,1,1,1,0,2,1,1,0,22,1,1,0,15,1,5,0,13,1,1,0,8,1,1,0,6,1,3,0,14,1,50,0,1,1,3,0,4,1,62,0,1,1,2,0,4,1,9,0,8,1,1,0,15,1,16,0,9,1,1,0,1,1,1,0,2,1,1,0,37,1,9,0,17,1,3,0,5,1,5,0,13,1,7,0,1,1,42,0,1,1,3,0,4,1,67,0,1,1,10,0,8,1,1,0,14,1,18,0,1,1,1,0,6,1,7,0,36,1,10,0,12,1,2,0,1,1,3,0,6,1,4,0,14,1,55,0,1,1,81,0,7,1,2,0,13,1,20,0,7,1,7,0,35,1,12,0,7,1,2,0,1,1,6,0,6,1,4,0,13,1,54,0,1,1,1,0,1,1,65,0,2,1,16,0,2,1,1,0,1,1,4,0,12,1,20,0,7,1,7,0,20,1,1,0,13,1,1,0,1,1,8,0,2,1,1,0,7,1,2,0,1,1,2,0,1,1,5,0,4,1,4,0,9,1,1,0,3,1,53,0,1,1,67,0,3,1,16,0,4,1,3,0,12,1,20,0,8,1,4,0,1,1,2,0,20,1,1,0,1,1,1,0,12,1,8,0,2,1,2,0,7,1,11,0,3,1,5,0,10,1,124,0,3,1,25,0,8,1,22,0,7,1,5,0,10,1,5,0,11,1,1,0,4,1,1,0,6,1,8,0,1,1,3,0,7,1,11,0,1,1,7,0,10,1,151,0,8,1,24,0,5,1,6,0,5,1,1,0,3,1,7,0,9,1,2,0,6,1,1,0,3,1,13,0,2,1,1,0,2,1,1,0,1,1,19,0,9,1,153,0,4,1,27,0,4,1,7,0,5,1,12,0,3,1,1,0,4,1,3,0,9,1,7,0,3,1,2,0,3,1,26,0,5,1,155,0,1,1,1,0,2,1,29,0,4,1,4,0,6,1,17,0,2,1,5,0,5,1,2,0,1,1,6,0,1,1,1,0,3,1,30,0,5,1,156,0,2,1,31,0,3,1,4,0,6,1,17,0,1,1,7,0,4,1,10,0,5,1,30,0,4,1,156,0,1,1,33,0,1,1,3,0,1,1,1,0,3,1,12,0,1,1,16,0,3,1,11,0,2,1,33,0,2,1,191,0,1,1,3,0,1,1,2,0,2,1,12,0,1,1,17,0,1,1,45,0,1,1,199,0,3,1,144,0,1,1,129,0,1,1,1,0,2,1,277,0,4,1,144,0,1,1,133,0,1,1,563,0,1,1,941],"realmColors":{"0":"#c83d3d","1":"#50ce75","2":"#a463d3","19":"#81ca43","24":"#cbcc4a","49":"#663dc8","56":"#3dc86c","58":"#d3cb63","60":"#d15d96","67":"#5d91d1","70":"#783dc8","74":"#8cd15d","80":"#4a9fcc","85":"#50ceb5","87":"#99cc4a","122":"#4a7ecc","124":"#43ca5c","132":"#56cf95","142":"#a2d363","149":"#d3639d","151":"#645dd1","154":"#bf3dc8","156":"#6399d3","158":"#5dd169","161":"#3dc8c5","162":"#ce50ac","166":"#43ca7e","168":"#c5c83d","170":"#d3638f","172":"#735dd1","174":"#56cfb4","175":"#c83dbf","176":"#a1ce50"},"cities":[{"x":235,"y":46,"f":2,"r":-1,"cap":1,"pc":0,"s":0,"n":"Dekawu"},{"x":132,"y":15,"f":3,"r":-1,"cap":1,"pc":0,"s":1,"n":"Mogmu"},{"x":75,"y":122,"f":6,"r":74,"cap":1,"pc":0,"s":2,"n":"Mopama"},{"x":207,"y":0,"f":10,"r":-1,"cap":1,"pc":0,"s":3,"n":"Kekez"},{"x":166,"y":114,"f":15,"r":-1,"cap":1,"pc":0,"s":4,"n":"Tiinene"},{"x":103,"y":133,"f":22,"r":-1,"cap":1,"pc":0,"s":5,"n":"Hiwobin"},{"x":63,"y":117,"f":25,"r":-1,"cap":1,"pc":0,"s":6,"n":"Saskexu"},{"x":87,"y":145,"f":38,"r":-1,"cap":1,"pc":0,"s":7,"n":"Lyimaeth"},{"x":87,"y":128,"f":43,"r":-1,"cap":1,"pc":0,"s":8,"n":"Lyosonio"},{"x":131,"y":17,"f":47,"r":-1,"cap":1,"pc":0,"s":9,"n":"Degi"},{"x":249,"y":88,"f":53,"r":-1,"cap":1,"pc":0,"s":10,"n":"Buto"},{"x":75,"y":123,"f":71,"r":-1,"cap":1,"pc":0,"s":11,"n":"Doro"},{"x":237,"y":46,"f":76,"r":-1,"cap":0,"pc":0,"s":0,"n":"Kibe"},{"x":64,"y":127,"f":85,"r":-1,"cap":1,"pc":0,"s":13,"n":"Gromgor"},{"x":20,"y":47,"f":103,"r":-1,"cap":1,"pc":0,"s":14,"n":"Rikne"},{"x":64,"y":124,"f":111,"r":-1,"cap":1,"pc":0,"s":15,"n":"Khazdu"},{"x":186,"y":159,"f":117,"r":-1,"cap":1,"pc":0,"s":16,"n":"Gotu"},{"x":235,"y":45,"f":198,"r":-1,"cap":0,"pc":0,"s":0,"n":"Gizwit"},{"x":184,"y":18,"f":234,"r":-1,"cap":1,"pc":0,"s":18,"n":"Lyeno"},{"x":85,"y":12,"f":237,"r":-1,"cap":1,"pc":0,"s":19,"n":"Zeptutdo"},{"x":150,"y":136,"f":239,"r":-1,"cap":1,"pc":0,"s":20,"n":"Thurguhu"},{"x":87,"y":127,"f":253,"r":-1,"cap":1,"pc":0,"s":21,"n":"Tatikat"},{"x":277,"y":1,"f":253,"r":-1,"cap":1,"pc":0,"s":22,"n":"Bohu"},{"x":94,"y":131,"f":314,"r":-1,"cap":1,"pc":0,"s":23,"n":"Sisiio"},{"x":81,"y":125,"f":318,"r":-1,"cap":1,"pc":0,"s":24,"n":"Ilyso"},{"x":38,"y":97,"f":320,"r":-1,"cap":1,"pc":0,"s":25,"n":"Elelyi"},{"x":63,"y":140,"f":324,"r":-1,"cap":1,"pc":0,"s":26,"n":"Siaelyo"},{"x":6,"y":40,"f":333,"r":-1,"cap":1,"pc":0,"s":27,"n":"Kedik"},{"x":87,"y":128,"f":352,"r":-1,"cap":0,"pc":0,"s":21,"n":"Dugahou"},{"x":13,"y":29,"f":354,"r":-1,"cap":1,"pc":0,"s":29,"n":"Tudomu"},{"x":165,"y":159,"f":360,"r":-1,"cap":1,"pc":0,"s":30,"n":"Boroo"},{"x":108,"y":134,"f":377,"r":-1,"cap":1,"pc":0,"s":31,"n":"Aeraeelo"},{"x":11,"y":164,"f":378,"r":-1,"cap":1,"pc":0,"s":32,"n":"Broghago"},{"x":87,"y":147,"f":412,"r":-1,"cap":1,"pc":0,"s":33,"n":"Aerni"},{"x":1,"y":17,"f":421,"r":-1,"cap":1,"pc":0,"s":34,"n":"Dadukfik"},{"x":274,"y":110,"f":430,"r":-1,"cap":1,"pc":0,"s":35,"n":"Moggomu"},{"x":104,"y":134,"f":435,"r":-1,"cap":1,"pc":0,"s":36,"n":"Gromdamu"},{"x":0,"y":147,"f":456,"r":-1,"cap":1,"pc":0,"s":37,"n":"Lavi"},{"x":41,"y":10,"f":457,"r":-1,"cap":1,"pc":0,"s":38,"n":"Boda"},{"x":216,"y":154,"f":466,"r":-1,"cap":1,"pc":0,"s":39,"n":"Goroldar"},{"x":86,"y":146,"f":493,"r":-1,"cap":1,"pc":0,"s":40,"n":"Fenfez"},{"x":251,"y":149,"f":495,"r":-1,"cap":1,"pc":0,"s":41,"n":"Fenbupi"},{"x":89,"y":145,"f":500,"r":-1,"cap":1,"pc":0,"s":42,"n":"Eloverne"},{"x":44,"y":160,"f":502,"r":-1,"cap":1,"pc":0,"s":43,"n":"Mogbombu"},{"x":231,"y":164,"f":509,"r":-1,"cap":1,"pc":0,"s":44,"n":"Zepfon"},{"x":4,"y":74,"f":526,"r":-1,"cap":1,"pc":0,"s":45,"n":"Elension"},{"x":73,"y":141,"f":529,"r":-1,"cap":1,"pc":0,"s":46,"n":"Thoaeana"},{"x":125,"y":8,"f":530,"r":-1,"cap":1,"pc":0,"s":47,"n":"Naaeosvio"},{"x":2,"y":144,"f":535,"r":-1,"cap":1,"pc":0,"s":48,"n":"Fenpa"},{"x":82,"y":150,"f":537,"r":-1,"cap":1,"pc":0,"s":49,"n":"Matho"},{"x":76,"y":129,"f":548,"r":-1,"cap":1,"pc":0,"s":50,"n":"Liosaraee"},{"x":30,"y":146,"f":592,"r":-1,"cap":1,"pc":0,"s":51,"n":"Tadato"},{"x":86,"y":127,"f":627,"r":-1,"cap":0,"pc":0,"s":124,"n":"Widzuk"},{"x":104,"y":131,"f":629,"r":-1,"cap":1,"pc":0,"s":53,"n":"Leaeia"},{"x":239,"y":4,"f":646,"r":-1,"cap":1,"pc":0,"s":54,"n":"Aerloaeia"},{"x":124,"y":31,"f":655,"r":-1,"cap":1,"pc":0,"s":55,"n":"Widfe"},{"x":72,"y":137,"f":671,"r":-1,"cap":1,"pc":0,"s":56,"n":"Kopiz"},{"x":20,"y":35,"f":684,"r":-1,"cap":1,"pc":0,"s":57,"n":"Aeraeia"},{"x":43,"y":90,"f":685,"r":-1,"cap":1,"pc":0,"s":58,"n":"Mogmumo"},{"x":113,"y":37,"f":708,"r":-1,"cap":1,"pc":0,"s":59,"n":"Widu"},{"x":3,"y":84,"f":729,"r":-1,"cap":1,"pc":0,"s":60,"n":"Lelamia"},{"x":273,"y":136,"f":766,"r":-1,"cap":1,"pc":0,"s":61,"n":"Tudum"},{"x":207,"y":89,"f":768,"r":-1,"cap":1,"pc":0,"s":62,"n":"Thelial"},{"x":21,"y":12,"f":773,"r":-1,"cap":1,"pc":0,"s":63,"n":"Drumhum"},{"x":278,"y":0,"f":814,"r":-1,"cap":1,"pc":0,"s":64,"n":"Piwu"},{"x":275,"y":40,"f":827,"r":-1,"cap":1,"pc":0,"s":65,"n":"Zobuz"},{"x":73,"y":135,"f":830,"r":-1,"cap":0,"pc":0,"s":56,"n":"Aertavo"},{"x":2,"y":145,"f":834,"r":-1,"cap":1,"pc":0,"s":67,"n":"Lyialyeth"},{"x":84,"y":135,"f":862,"r":-1,"cap":1,"pc":0,"s":68,"n":"Guzapa"},{"x":85,"y":126,"f":865,"r":-1,"cap":0,"pc":0,"s":24,"n":"Tholyani"},{"x":108,"y":135,"f":878,"r":-1,"cap":1,"pc":0,"s":70,"n":"Aerso"},{"x":22,"y":14,"f":880,"r":-1,"cap":1,"pc":0,"s":71,"n":"Brogmur"},{"x":11,"y":45,"f":894,"r":-1,"cap":1,"pc":0,"s":72,"n":"Widzo"},{"x":141,"y":15,"f":917,"r":-1,"cap":1,"pc":0,"s":73,"n":"Towezzak"},{"x":30,"y":146,"f":944,"r":-1,"cap":1,"pc":0,"s":74,"n":"Zepzi"},{"x":73,"y":140,"f":951,"r":-1,"cap":0,"pc":0,"s":56,"n":"Pupazu"},{"x":12,"y":40,"f":967,"r":-1,"cap":1,"pc":0,"s":76,"n":"Elenlolyi"},{"x":45,"y":0,"f":970,"r":-1,"cap":1,"pc":0,"s":77,"n":"Zepbuk"},{"x":136,"y":25,"f":990,"r":-1,"cap":1,"pc":0,"s":78,"n":"Brogba"},{"x":89,"y":123,"f":1030,"r":-1,"cap":1,"pc":0,"s":79,"n":"Bigikez"},{"x":49,"y":30,"f":1031,"r":-1,"cap":1,"pc":0,"s":80,"n":"Naaeiathe"},{"x":75,"y":130,"f":1039,"r":-1,"cap":1,"pc":0,"s":81,"n":"Bara"},{"x":16,"y":7,"f":1058,"r":-1,"cap":1,"pc":0,"s":82,"n":"Broghumu"},{"x":248,"y":162,"f":1061,"r":-1,"cap":1,"pc":0,"s":83,"n":"Moggu"},{"x":172,"y":10,"f":1068,"r":-1,"cap":1,"pc":0,"s":84,"n":"Sylvye"},{"x":160,"y":116,"f":1080,"r":-1,"cap":1,"pc":0,"s":85,"n":"Naevelo"},{"x":191,"y":1,"f":1081,"r":-1,"cap":1,"pc":0,"s":86,"n":"Dude"},{"x":216,"y":12,"f":1111,"r":-1,"cap":1,"pc":0,"s":87,"n":"Brogta"},{"x":259,"y":2,"f":1174,"r":-1,"cap":1,"pc":0,"s":88,"n":"Giztodan"},{"x":233,"y":166,"f":1219,"r":-1,"cap":1,"pc":0,"s":89,"n":"Moghu"},{"x":258,"y":74,"f":1224,"r":-1,"cap":1,"pc":0,"s":90,"n":"Elensothi"},{"x":265,"y":136,"f":1302,"r":-1,"cap":1,"pc":0,"s":91,"n":"Mooduma"},{"x":137,"y":23,"f":1310,"r":-1,"cap":1,"pc":0,"s":92,"n":"Ruga"},{"x":269,"y":165,"f":1412,"r":-1,"cap":1,"pc":0,"s":93,"n":"Gozo"},{"x":85,"y":145,"f":1483,"r":-1,"cap":1,"pc":0,"s":163,"n":"Ilyelivi"},{"x":84,"y":23,"f":1495,"r":1946,"cap":0,"pc":0,"s":99,"n":"Tikpopde"},{"x":272,"y":11,"f":1498,"r":-1,"cap":1,"pc":0,"s":94,"n":"Tututu"},{"x":279,"y":147,"f":1517,"r":-1,"cap":0,"pc":0,"s":67,"n":"Thanermil"},{"x":35,"y":146,"f":1517,"r":-1,"cap":1,"pc":0,"s":95,"n":"Gufezin"},{"x":144,"y":12,"f":1546,"r":-1,"cap":1,"pc":0,"s":96,"n":"Aersiothi"},{"x":85,"y":148,"f":1548,"r":-1,"cap":0,"pc":1,"s":166,"n":"Sieaeo"},{"x":84,"y":135,"f":1561,"r":1892,"cap":0,"pc":0,"s":117,"n":"Vaminial"},{"x":103,"y":131,"f":1562,"r":-1,"cap":0,"pc":0,"s":70,"n":"Sylvalyas"},{"x":279,"y":21,"f":1574,"r":-1,"cap":1,"pc":0,"s":97,"n":"Widzoge"},{"x":0,"y":153,"f":1590,"r":-1,"cap":0,"pc":1,"s":67,"n":"Ilylyo"},{"x":32,"y":139,"f":1599,"r":-1,"cap":1,"pc":0,"s":147,"n":"Towu"},{"x":90,"y":16,"f":1602,"r":-1,"cap":1,"pc":1,"s":99,"n":"Wifebaz"},{"x":87,"y":132,"f":1610,"r":-1,"cap":0,"pc":1,"s":124,"n":"Sylviar"},{"x":31,"y":145,"f":1618,"r":-1,"cap":0,"pc":0,"s":74,"n":"Kiwapa"},{"x":103,"y":136,"f":1625,"r":-1,"cap":0,"pc":0,"s":70,"n":"Ilysiosa"},{"x":167,"y":114,"f":1628,"r":-1,"cap":1,"pc":0,"s":111,"n":"Lialasto"},{"x":160,"y":114,"f":1632,"r":-1,"cap":0,"pc":0,"s":85,"n":"Aerelio"},{"x":36,"y":84,"f":1637,"r":-1,"cap":1,"pc":0,"s":101,"n":"Ilysaesii"},{"x":83,"y":13,"f":1639,"r":-1,"cap":0,"pc":0,"s":19,"n":"Zepka"},{"x":83,"y":11,"f":1640,"r":-1,"cap":0,"pc":1,"s":19,"n":"Wupun"},{"x":5,"y":150,"f":1654,"r":-1,"cap":0,"pc":0,"s":67,"n":"Thive"},{"x":107,"y":132,"f":1664,"r":-1,"cap":0,"pc":1,"s":70,"n":"Elentio"},{"x":270,"y":12,"f":1665,"r":-1,"cap":1,"pc":0,"s":102,"n":"Tikditde"},{"x":82,"y":129,"f":1669,"r":-1,"cap":0,"pc":1,"s":24,"n":"Namamae"},{"x":88,"y":143,"f":1673,"r":-1,"cap":1,"pc":1,"s":160,"n":"Lyiamali"},{"x":75,"y":128,"f":1677,"r":2072,"cap":0,"pc":1,"s":139,"n":"Kaga"},{"x":85,"y":130,"f":1680,"r":1819,"cap":0,"pc":0,"s":117,"n":"Siaelel"},{"x":274,"y":148,"f":1681,"r":-1,"cap":1,"pc":0,"s":104,"n":"Thurduld"},{"x":83,"y":23,"f":1681,"r":-1,"cap":0,"pc":0,"s":103,"n":"Pefu"},{"x":90,"y":12,"f":1688,"r":-1,"cap":1,"pc":0,"s":105,"n":"Widgofi"},{"x":102,"y":133,"f":1699,"r":-1,"cap":0,"pc":1,"s":114,"n":"Lyanelio"},{"x":85,"y":133,"f":1707,"r":-1,"cap":0,"pc":1,"s":124,"n":"Viasiosii"},{"x":53,"y":138,"f":1714,"r":-1,"cap":1,"pc":0,"s":106,"n":"Sylvaelyi"},{"x":74,"y":132,"f":1714,"r":-1,"cap":0,"pc":0,"s":56,"n":"Fagendat"},{"x":166,"y":106,"f":1717,"r":-1,"cap":0,"pc":1,"s":113,"n":"Aeelyio"},{"x":175,"y":6,"f":1720,"r":-1,"cap":1,"pc":0,"s":107,"n":"Gumumog"},{"x":256,"y":127,"f":1726,"r":-1,"cap":1,"pc":0,"s":108,"n":"Wekiwup"},{"x":241,"y":1,"f":1730,"r":-1,"cap":1,"pc":0,"s":109,"n":"Gromdar"},{"x":28,"y":149,"f":1733,"r":-1,"cap":0,"pc":1,"s":74,"n":"Fenwop"},{"x":83,"y":127,"f":1735,"r":-1,"cap":0,"pc":1,"s":24,"n":"Elesiaela"},{"x":19,"y":31,"f":1748,"r":-1,"cap":1,"pc":0,"s":110,"n":"Moelil"},{"x":105,"y":132,"f":1748,"r":-1,"cap":0,"pc":1,"s":70,"n":"Lithasith"},{"x":165,"y":112,"f":1753,"r":-1,"cap":0,"pc":0,"s":113,"n":"Lyemo"},{"x":82,"y":147,"f":1754,"r":-1,"cap":0,"pc":0,"s":49,"n":"Elenne"},{"x":165,"y":115,"f":1758,"r":-1,"cap":0,"pc":0,"s":113,"n":"Aeithimi"},{"x":165,"y":114,"f":1761,"r":-1,"cap":1,"pc":1,"s":113,"n":"Ilylya"},{"x":8,"y":2,"f":1762,"r":-1,"cap":1,"pc":0,"s":112,"n":"Burur"},{"x":81,"y":127,"f":1770,"r":-1,"cap":0,"pc":0,"s":24,"n":"Siathieli"},{"x":75,"y":130,"f":1771,"r":-1,"cap":1,"pc":0,"s":142,"n":"Fenfekiz"},{"x":27,"y":140,"f":1787,"r":2169,"cap":0,"pc":1,"s":147,"n":"Wetobup"},{"x":85,"y":118,"f":1789,"r":-1,"cap":0,"pc":0,"s":118,"n":"Elenna"},{"x":163,"y":118,"f":1790,"r":-1,"cap":0,"pc":1,"s":85,"n":"Thima"},{"x":72,"y":133,"f":1794,"r":-1,"cap":0,"pc":1,"s":56,"n":"Dowato"},{"x":151,"y":160,"f":1797,"r":-1,"cap":1,"pc":0,"s":115,"n":"Elensii"},{"x":76,"y":151,"f":1799,"r":-1,"cap":0,"pc":0,"s":163,"n":"Siioaeel"},{"x":161,"y":12,"f":1807,"r":-1,"cap":1,"pc":0,"s":116,"n":"Drumtom"},{"x":102,"y":133,"f":1823,"r":-1,"cap":0,"pc":0,"s":70,"n":"Elioelove"},{"x":76,"y":129,"f":1826,"r":-1,"cap":0,"pc":0,"s":142,"n":"Gizziz"},{"x":24,"y":143,"f":1828,"r":2170,"cap":0,"pc":0,"s":147,"n":"Gizdapzo"},{"x":85,"y":131,"f":1829,"r":1893,"cap":0,"pc":1,"s":121,"n":"Ilymio"},{"x":258,"y":4,"f":1841,"r":-1,"cap":1,"pc":0,"s":119,"n":"Bugin"},{"x":32,"y":148,"f":1858,"r":-1,"cap":0,"pc":0,"s":74,"n":"Wotokzin"},{"x":3,"y":13,"f":1859,"r":-1,"cap":1,"pc":0,"s":120,"n":"Pite"},{"x":72,"y":144,"f":1860,"r":-1,"cap":0,"pc":1,"s":141,"n":"Wifukfi"},{"x":85,"y":129,"f":1863,"r":-1,"cap":0,"pc":1,"s":24,"n":"Aeimiothi"},{"x":126,"y":32,"f":1883,"r":-1,"cap":1,"pc":0,"s":122,"n":"Elenleser"},{"x":86,"y":128,"f":1883,"r":-1,"cap":1,"pc":1,"s":124,"n":"Thova"},{"x":36,"y":145,"f":1890,"r":-1,"cap":0,"pc":1,"s":147,"n":"Widpak"},{"x":90,"y":147,"f":1893,"r":-1,"cap":0,"pc":0,"s":160,"n":"Aeisiisti"},{"x":106,"y":131,"f":1894,"r":-1,"cap":1,"pc":0,"s":123,"n":"Tikte"},{"x":86,"y":131,"f":1895,"r":-1,"cap":0,"pc":0,"s":24,"n":"Sialo"},{"x":87,"y":130,"f":1901,"r":-1,"cap":0,"pc":0,"s":117,"n":"Lalyon"},{"x":84,"y":150,"f":1911,"r":-1,"cap":0,"pc":0,"s":49,"n":"Elento"},{"x":87,"y":127,"f":1916,"r":1920,"cap":0,"pc":0,"s":117,"n":"Voaeesne"},{"x":74,"y":121,"f":1922,"r":-1,"cap":1,"pc":0,"s":125,"n":"Levia"},{"x":84,"y":134,"f":1922,"r":-1,"cap":0,"pc":0,"s":142,"n":"Aermelye"},{"x":75,"y":123,"f":1925,"r":-1,"cap":1,"pc":0,"s":139,"n":"Pugezo"},{"x":7,"y":65,"f":1926,"r":-1,"cap":0,"pc":0,"s":158,"n":"Thosa"},{"x":28,"y":147,"f":1932,"r":-1,"cap":0,"pc":1,"s":74,"n":"Bogupko"},{"x":88,"y":127,"f":1937,"r":-1,"cap":0,"pc":0,"s":117,"n":"Elennoeli"},{"x":167,"y":22,"f":1943,"r":-1,"cap":1,"pc":0,"s":126,"n":"Gamu"},{"x":273,"y":144,"f":1945,"r":-1,"cap":1,"pc":0,"s":127,"n":"Aersi"},{"x":77,"y":120,"f":1952,"r":-1,"cap":0,"pc":0,"s":139,"n":"Fenpuz"},{"x":146,"y":147,"f":1953,"r":-1,"cap":1,"pc":0,"s":128,"n":"Mogta"},{"x":27,"y":144,"f":1977,"r":-1,"cap":0,"pc":1,"s":74,"n":"Bizon"},{"x":74,"y":121,"f":1980,"r":-1,"cap":0,"pc":0,"s":139,"n":"Gugeget"},{"x":86,"y":130,"f":1981,"r":-1,"cap":0,"pc":0,"s":117,"n":"Thoeli"},{"x":89,"y":145,"f":1991,"r":-1,"cap":0,"pc":0,"s":160,"n":"Vaelath"},{"x":64,"y":126,"f":1996,"r":-1,"cap":1,"pc":0,"s":129,"n":"Guholdu"},{"x":82,"y":126,"f":1999,"r":-1,"cap":0,"pc":0,"s":117,"n":"Zepdop"},{"x":91,"y":141,"f":2015,"r":-1,"cap":0,"pc":1,"s":160,"n":"Lenolio"},{"x":37,"y":132,"f":2017,"r":-1,"cap":1,"pc":0,"s":149,"n":"Kopopgi"},{"x":0,"y":145,"f":2019,"r":-1,"cap":1,"pc":0,"s":131,"n":"Nava"},{"x":2,"y":73,"f":2024,"r":-1,"cap":0,"pc":0,"s":60,"n":"Ilythian"},{"x":204,"y":15,"f":2027,"r":-1,"cap":1,"pc":0,"s":132,"n":"Maaeeme"},{"x":71,"y":139,"f":2028,"r":-1,"cap":0,"pc":1,"s":56,"n":"Fentiba"},{"x":217,"y":70,"f":2034,"r":-1,"cap":1,"pc":0,"s":133,"n":"Ziziz"},{"x":42,"y":4,"f":2037,"r":-1,"cap":1,"pc":0,"s":134,"n":"Gizdikko"},{"x":70,"y":128,"f":2047,"r":-1,"cap":0,"pc":0,"s":141,"n":"Fentaki"},{"x":88,"y":123,"f":2047,"r":-1,"cap":1,"pc":1,"s":154,"n":"Siase"},{"x":87,"y":147,"f":2049,"r":-1,"cap":0,"pc":0,"s":163,"n":"Elithe"},{"x":65,"y":126,"f":2050,"r":-1,"cap":1,"pc":0,"s":135,"n":"Brogmamu"},{"x":264,"y":157,"f":2050,"r":-1,"cap":1,"pc":0,"s":136,"n":"Gabata"},{"x":274,"y":151,"f":2054,"r":-1,"cap":1,"pc":0,"s":137,"n":"Grombold"},{"x":25,"y":141,"f":2056,"r":-1,"cap":1,"pc":0,"s":151,"n":"Wupafo"},{"x":279,"y":0,"f":2059,"r":-1,"cap":1,"pc":0,"s":138,"n":"Mogdoold"},{"x":69,"y":127,"f":2070,"r":-1,"cap":0,"pc":1,"s":139,"n":"Gizteku"},{"x":127,"y":34,"f":2072,"r":-1,"cap":1,"pc":0,"s":140,"n":"Sylvaei"},{"x":80,"y":129,"f":2075,"r":-1,"cap":1,"pc":1,"s":164,"n":"Pedatfo"},{"x":79,"y":120,"f":2083,"r":2262,"cap":0,"pc":1,"s":152,"n":"Aersolyae"},{"x":40,"y":138,"f":2091,"r":-1,"cap":0,"pc":1,"s":149,"n":"Gizdefoz"},{"x":87,"y":145,"f":2100,"r":-1,"cap":0,"pc":1,"s":163,"n":"Aervia"},{"x":31,"y":149,"f":2102,"r":-1,"cap":1,"pc":0,"s":143,"n":"Wepa"},{"x":9,"y":72,"f":2107,"r":-1,"cap":0,"pc":0,"s":60,"n":"Lonelyi"},{"x":146,"y":160,"f":2110,"r":-1,"cap":1,"pc":0,"s":144,"n":"Diki"},{"x":82,"y":129,"f":2114,"r":2582,"cap":0,"pc":1,"s":170,"n":"Ilymi"},{"x":94,"y":130,"f":2124,"r":-1,"cap":1,"pc":0,"s":145,"n":"Humagmum"},{"x":203,"y":167,"f":2129,"r":-1,"cap":1,"pc":0,"s":146,"n":"Drumro"},{"x":80,"y":149,"f":2135,"r":-1,"cap":0,"pc":0,"s":49,"n":"Laelith"},{"x":31,"y":147,"f":2136,"r":-1,"cap":0,"pc":0,"s":74,"n":"Zepkaz"},{"x":85,"y":127,"f":2144,"r":-1,"cap":0,"pc":0,"s":117,"n":"Aeive"},{"x":76,"y":129,"f":2155,"r":-1,"cap":0,"pc":0,"s":164,"n":"Pudazfop"},{"x":26,"y":141,"f":2155,"r":2176,"cap":0,"pc":0,"s":147,"n":"Ziwuko"},{"x":78,"y":143,"f":2157,"r":-1,"cap":1,"pc":1,"s":162,"n":"Elenlaevi"},{"x":33,"y":132,"f":2182,"r":-1,"cap":0,"pc":1,"s":147,"n":"Fenta"},{"x":35,"y":146,"f":2183,"r":2193,"cap":0,"pc":0,"s":150,"n":"Tikkopze"},{"x":124,"y":30,"f":2187,"r":-1,"cap":0,"pc":0,"s":122,"n":"Liaaeielo"},{"x":83,"y":148,"f":2188,"r":-1,"cap":0,"pc":0,"s":49,"n":"Solo"},{"x":35,"y":146,"f":2193,"r":-1,"cap":0,"pc":0,"s":74,"n":"Tiktakot"},{"x":85,"y":116,"f":2194,"r":-1,"cap":0,"pc":0,"s":175,"n":"Mioses"},{"x":72,"y":134,"f":2208,"r":-1,"cap":1,"pc":0,"s":161,"n":"Fenpu"},{"x":85,"y":133,"f":2212,"r":2589,"cap":0,"pc":1,"s":170,"n":"Milyalyio"},{"x":219,"y":135,"f":2213,"r":-1,"cap":1,"pc":0,"s":153,"n":"Aerno"},{"x":11,"y":54,"f":2219,"r":-1,"cap":0,"pc":1,"s":156,"n":"Miso"},{"x":83,"y":152,"f":2221,"r":-1,"cap":0,"pc":1,"s":49,"n":"Saelael"},{"x":85,"y":124,"f":2223,"r":-1,"cap":0,"pc":1,"s":117,"n":"Elensie"},{"x":90,"y":123,"f":2236,"r":2255,"cap":0,"pc":1,"s":155,"n":"Nothes"},{"x":82,"y":129,"f":2240,"r":-1,"cap":0,"pc":1,"s":124,"n":"Aeioaeil"},{"x":73,"y":132,"f":2241,"r":-1,"cap":0,"pc":1,"s":161,"n":"Gizzot"},{"x":133,"y":30,"f":2254,"r":-1,"cap":0,"pc":1,"s":122,"n":"Aeaela"},{"x":7,"y":79,"f":2272,"r":-1,"cap":0,"pc":0,"s":60,"n":"Miathieli"},{"x":81,"y":159,"f":2274,"r":-1,"cap":0,"pc":1,"s":162,"n":"Nalialela"},{"x":74,"y":113,"f":2276,"r":-1,"cap":0,"pc":1,"s":165,"n":"Dopot"},{"x":89,"y":149,"f":2284,"r":-1,"cap":1,"pc":0,"s":157,"n":"Aeoliaei"},{"x":88,"y":146,"f":2301,"r":2354,"cap":0,"pc":1,"s":160,"n":"Niovali"},{"x":6,"y":75,"f":2313,"r":-1,"cap":0,"pc":0,"s":60,"n":"Nilaeli"},{"x":127,"y":34,"f":2313,"r":-1,"cap":1,"pc":0,"s":159,"n":"Lyomoaeo"},{"x":83,"y":123,"f":2318,"r":-1,"cap":0,"pc":1,"s":164,"n":"Wawobiz"},{"x":86,"y":143,"f":2321,"r":-1,"cap":0,"pc":1,"s":163,"n":"Siiathe"},{"x":125,"y":32,"f":2323,"r":-1,"cap":0,"pc":0,"s":122,"n":"Sylvyosi"},{"x":70,"y":128,"f":2323,"r":-1,"cap":0,"pc":1,"s":142,"n":"Zetokgo"},{"x":84,"y":126,"f":2346,"r":-1,"cap":0,"pc":0,"s":161,"n":"Tikbotto"},{"x":76,"y":153,"f":2357,"r":-1,"cap":0,"pc":0,"s":162,"n":"Vemon"},{"x":74,"y":114,"f":2366,"r":-1,"cap":0,"pc":0,"s":168,"n":"Widtunbu"},{"x":76,"y":124,"f":2367,"r":-1,"cap":0,"pc":0,"s":139,"n":"Babatet"},{"x":76,"y":122,"f":2368,"r":-1,"cap":0,"pc":1,"s":139,"n":"Widpewot"},{"x":195,"y":19,"f":2376,"r":-1,"cap":0,"pc":0,"s":132,"n":"Ilymo"},{"x":8,"y":64,"f":2376,"r":-1,"cap":0,"pc":0,"s":156,"n":"Leme"},{"x":26,"y":145,"f":2393,"r":-1,"cap":0,"pc":0,"s":151,"n":"Kikokwon"},{"x":127,"y":23,"f":2401,"r":-1,"cap":0,"pc":0,"s":122,"n":"Sylvia"},{"x":65,"y":135,"f":2404,"r":-1,"cap":0,"pc":0,"s":142,"n":"Wodiz"},{"x":36,"y":145,"f":2420,"r":-1,"cap":0,"pc":0,"s":149,"n":"Gizzan"},{"x":75,"y":119,"f":2425,"r":-1,"cap":0,"pc":0,"s":139,"n":"Difoz"},{"x":82,"y":123,"f":2431,"r":-1,"cap":1,"pc":1,"s":165,"n":"Wazu"},{"x":8,"y":49,"f":2442,"r":-1,"cap":0,"pc":1,"s":156,"n":"Maemo"},{"x":200,"y":18,"f":2453,"r":-1,"cap":0,"pc":0,"s":132,"n":"Viasiosas"},{"x":9,"y":74,"f":2471,"r":-1,"cap":0,"pc":0,"s":158,"n":"Aerlyivol"},{"x":83,"y":126,"f":2485,"r":-1,"cap":0,"pc":1,"s":142,"n":"Biwek"},{"x":134,"y":22,"f":2489,"r":2556,"cap":0,"pc":0,"s":169,"n":"Elenlyir"},{"x":6,"y":43,"f":2503,"r":-1,"cap":0,"pc":0,"s":156,"n":"Mesie"},{"x":30,"y":146,"f":2511,"r":-1,"cap":0,"pc":1,"s":151,"n":"Fenwop"},{"x":74,"y":112,"f":2523,"r":-1,"cap":0,"pc":0,"s":168,"n":"Gizde"},{"x":10,"y":59,"f":2528,"r":-1,"cap":0,"pc":0,"s":156,"n":"Eliose"},{"x":30,"y":142,"f":2531,"r":-1,"cap":0,"pc":1,"s":149,"n":"Tikkatte"},{"x":85,"y":145,"f":2534,"r":-1,"cap":1,"pc":0,"s":166,"n":"Mothisa"},{"x":133,"y":30,"f":2542,"r":-1,"cap":0,"pc":0,"s":122,"n":"Neela"},{"x":125,"y":31,"f":2544,"r":-1,"cap":0,"pc":0,"s":122,"n":"Elensa"},{"x":2,"y":67,"f":2548,"r":-1,"cap":0,"pc":0,"s":158,"n":"Aernanaes"},{"x":202,"y":25,"f":2555,"r":-1,"cap":0,"pc":1,"s":132,"n":"Sielive"},{"x":11,"y":47,"f":2555,"r":-1,"cap":0,"pc":1,"s":156,"n":"Elenvelni"},{"x":31,"y":138,"f":2579,"r":-1,"cap":0,"pc":1,"s":149,"n":"Pagipe"},{"x":86,"y":131,"f":2580,"r":2648,"cap":0,"pc":1,"s":172,"n":"Aerlae"},{"x":94,"y":128,"f":2581,"r":-1,"cap":0,"pc":0,"s":142,"n":"Elensies"},{"x":7,"y":46,"f":2593,"r":-1,"cap":0,"pc":0,"s":156,"n":"Thesosiae"},{"x":84,"y":133,"f":2601,"r":-1,"cap":0,"pc":0,"s":142,"n":"Gote"},{"x":31,"y":148,"f":2603,"r":-1,"cap":0,"pc":0,"s":149,"n":"Pugepfi"},{"x":80,"y":137,"f":2613,"r":-1,"cap":0,"pc":0,"s":142,"n":"Lyethiath"},{"x":86,"y":127,"f":2634,"r":2640,"cap":0,"pc":0,"s":154,"n":"Saaeiaeon"},{"x":196,"y":28,"f":2637,"r":-1,"cap":1,"pc":1,"s":176,"n":"Ilysiomi"},{"x":92,"y":127,"f":2637,"r":-1,"cap":1,"pc":0,"s":175,"n":"Veniaele"},{"x":65,"y":140,"f":2645,"r":-1,"cap":0,"pc":1,"s":161,"n":"Didi"},{"x":90,"y":124,"f":2646,"r":-1,"cap":0,"pc":1,"s":154,"n":"Loleeli"},{"x":89,"y":121,"f":2649,"r":-1,"cap":0,"pc":0,"s":154,"n":"Vena"},{"x":131,"y":16,"f":2653,"r":-1,"cap":0,"pc":1,"s":122,"n":"Silyaen"},{"x":87,"y":128,"f":2658,"r":-1,"cap":0,"pc":0,"s":142,"n":"Tikfutin"},{"x":9,"y":38,"f":2671,"r":-1,"cap":0,"pc":1,"s":156,"n":"Thisia"},{"x":80,"y":138,"f":2675,"r":-1,"cap":0,"pc":0,"s":142,"n":"Nelyiosi"},{"x":30,"y":147,"f":2687,"r":-1,"cap":0,"pc":0,"s":151,"n":"Tudidut"},{"x":77,"y":7,"f":2693,"r":-1,"cap":1,"pc":0,"s":173,"n":"Tuzo"},{"x":73,"y":142,"f":2697,"r":-1,"cap":0,"pc":0,"s":161,"n":"Zagogez"},{"x":130,"y":19,"f":2701,"r":-1,"cap":0,"pc":1,"s":122,"n":"Sylvo"},{"x":197,"y":15,"f":2704,"r":-1,"cap":0,"pc":1,"s":132,"n":"Maeela"},{"x":29,"y":147,"f":2709,"r":-1,"cap":0,"pc":1,"s":149,"n":"Wabupek"},{"x":12,"y":40,"f":2712,"r":-1,"cap":0,"pc":0,"s":156,"n":"Eliasii"},{"x":26,"y":145,"f":2722,"r":-1,"cap":0,"pc":1,"s":149,"n":"Fenwit"},{"x":79,"y":151,"f":2726,"r":-1,"cap":0,"pc":0,"s":166,"n":"Sylviath"},{"x":28,"y":149,"f":2735,"r":-1,"cap":0,"pc":1,"s":151,"n":"Fenwat"},{"x":2,"y":73,"f":2735,"r":-1,"cap":0,"pc":1,"s":158,"n":"Sylvaele"},{"x":9,"y":41,"f":2737,"r":-1,"cap":0,"pc":1,"s":156,"n":"Semo"},{"x":132,"y":11,"f":2738,"r":-1,"cap":0,"pc":1,"s":122,"n":"Siaelye"},{"x":73,"y":138,"f":2739,"r":-1,"cap":0,"pc":0,"s":161,"n":"Tikkuz"},{"x":173,"y":32,"f":2751,"r":-1,"cap":1,"pc":0,"s":174,"n":"Siaeaea"},{"x":9,"y":32,"f":2754,"r":-1,"cap":0,"pc":1,"s":156,"n":"Liame"},{"x":3,"y":63,"f":2761,"r":-1,"cap":0,"pc":0,"s":158,"n":"Nisielaen"},{"x":194,"y":25,"f":2762,"r":-1,"cap":0,"pc":1,"s":176,"n":"Sathia"},{"x":71,"y":144,"f":2776,"r":-1,"cap":0,"pc":0,"s":161,"n":"Tikfe"},{"x":135,"y":10,"f":2781,"r":-1,"cap":0,"pc":0,"s":122,"n":"Siosas"},{"x":10,"y":40,"f":2788,"r":-1,"cap":0,"pc":1,"s":156,"n":"Sylveelia"},{"x":75,"y":121,"f":2789,"r":-1,"cap":0,"pc":0,"s":142,"n":"Pidefi"},{"x":85,"y":117,"f":2793,"r":-1,"cap":0,"pc":0,"s":142,"n":"Gaba"},{"x":200,"y":15,"f":2798,"r":-1,"cap":0,"pc":0,"s":132,"n":"Ilylor"},{"x":203,"y":17,"f":2799,"r":-1,"cap":0,"pc":1,"s":132,"n":"Elinaela"}],"frames":[{"y":0,"rle":[-1,47040]},{"y":6,"rle":[-1,4332,1,1,-1,8782,0,1,-1,21119,2,1,-1,12804]},{"y":1389,"rle":[-1,2606,19,1,-1,276,19,1,-1,1,19,3,-1,275,19,3,-1,1,19,1,-1,275,19,3,-1,1,19,2,-1,126,87,2,-1,1,87,1,-1,143,19,3,-1,3,19,1,-1,127,87,3,-1,141,19,4,-1,4,19,1,-1,129,87,2,-1,141,19,1,-1,1,19,1,-1,134,87,2,-1,141,19,3,-1,135,87,1,-1,142,19,2,-1,278,19,2,-1,278,19,2,-1,278,19,2,-1,279,19,1,-1,278,19,3,-1,278,19,2,-1,803,80,1,-1,2,80,1,-1,276,80,4,-1,277,80,3,-1,277,80,2,-1,277,80,4,-1,277,80,3,-1,276,80,4,-1,276,80,4,-1,277,80,2,-1,12554,60,1,-1,279,60,2,-1,277,60,2,-1,278,60,1,-1,278,60,1,-1,279,60,1,-1,1161,58,1,-1,278,58,1,-1,278,58,2,-1,278,58,3,-1,277,58,3,-1,277,58,2,-1,5437,85,5,-1,275,85,1,-1,1,85,1,-1,277,85,2,-1,1,85,2,-1,272,85,4,-1,277,85,1,-1,1,85,2,-1,278,85,2,-1,1880,24,2,-1,275,24,4,-1,276,24,7,-1,273,24,7,-1,274,24,7,-1,273,24,5,-1,278,24,2,-1,277,24,3,-1,17,70,3,-1,246,56,2,-1,10,24,3,-1,15,70,2,-1,2,70,1,-1,244,56,3,-1,10,24,2,-1,14,70,3,-1,1,70,4,-1,243,56,3,-1,11,24,1,-1,15,70,2,-1,4,70,2,-1,241,56,3,-1,33,70,2,-1,242,56,3,-1,277,56,3,-1,277,56,3,-1,277,56,3,-1,278,56,3,-1,237,74,1,-1,38,56,3,-1,238,74,1,-1,39,56,2,-1,238,74,2,-1,246,67,3,-1,1,67,1,-1,28,74,1,-1,246,67,3,-1,1,67,1,-1,27,74,1,-1,51,49,1,-1,196,67,4,-1,25,74,4,-1,50,49,1,-1,195,67,4,-1,24,74,4,-1,50,49,4,-1,193,67,2,-1,1,67,3,-1,23,74,5,-1,47,49,6,-1,193,67,2,-1,1,67,2,-1,24,74,2,-1,50,49,5,-1,194,67,1,-1,3,67,2,-1,76,49,4,-1,194,67,1,-1,3,67,1,-1,4756]},{"y":2643,"rle":[-1,4116,132,2,-1,278,132,6,-1,2,132,1,-1,271,132,10,-1,203,122,3,-1,63,132,9,-1,205,122,3,-1,64,132,5,-1,209,122,4,-1,61,132,2,-1,3,132,2,-1,208,122,4,-1,61,132,1,-1,4,132,3,-1,207,122,1,-1,2,122,2,-1,60,132,1,-1,4,132,3,-1,210,122,2,-1,65,132,1,-1,1,132,1,-1,201,122,1,-1,2,122,1,-1,4,122,1,-1,1,122,1,-1,64,132,4,-1,202,122,2,-1,1,122,2,-1,1,122,2,-1,66,132,1,-1,1,132,3,-1,200,122,1,-1,1,122,3,-1,3,122,2,-1,64,132,2,-1,2,132,1,-1,200,122,3,-1,1,122,3,-1,1,122,3,-1,64,132,1,-1,199,122,1,-1,5,122,6,-1,1,122,1,-1,3,122,3,-1,58,132,2,-1,201,122,13,-1,1,122,5,-1,58,132,2,-1,202,122,1,-1,2,122,5,-1,2,122,3,-1,2,122,2,-1,60,132,1,-1,205,122,4,-1,3,122,2,-1,1,122,2,-1,268,122,5,-1,4,122,1,-1,270,122,5,-1,279,122,1,-1,279,122,1,-1,279,122,1,-1,1277,156,1,-1,4,156,2,-1,272,156,1,-1,4,156,1,-1,274,156,2,-1,4,156,1,-1,273,156,3,-1,2,156,2,-1,273,156,1,-1,2,156,4,-1,273,156,1,-1,1,156,2,-1,277,156,1,-1,1,156,1,-1,1,156,1,-1,275,156,1,-1,1,156,5,-1,274,156,1,-1,2,156,1,-1,276,156,1,-1,1,156,1,-1,276,156,2,-1,1,156,1,-1,279,156,1,-1,279,156,1,-1,279,156,1,-1,279,156,5,-1,276,156,4,-1,275,156,6,-1,275,156,2,-1,278,156,3,-1,278,156,2,-1,278,156,1,-1,277,156,2,-1,278,156,1,-1,275,156,1,-1,1,156,4,-1,275,156,6,-1,269,158,1,-1,3,156,2,158,2,156,1,158,1,156,1,-1,270,158,2,156,2,158,3,156,1,158,2,156,1,-1,270,158,9,-1,273,158,7,-1,276,158,2,-1,279,158,1,-1,276,158,3,-1,275,158,4,-1,1,158,2,-1,272,158,4,-1,2,158,2,-1,274,158,2,-1,3,158,1,-1,10703,168,2,-1,278,168,2,-1,278,168,4,-1,275,168,2,-1,1,168,2,-1,288,172,1,-1,279,172,2,-1,1,154,1,-1,276,154,2,-1,1,154,1,-1,275,154,2,-1,1,154,2,-1,270,172,4,142,3,154,3,-1,4,154,1,-1,265,172,1,142,2,172,1,142,1,-1,4,154,5,-1,266,172,1,-1,1,142,1,-1,2,142,1,-1,4,154,3,-1,268,142,4,-1,4,154,5,-1,266,142,7,-1,2,154,3,-1,1,154,1,-1,266,142,4,-1,1,142,1,-1,3,154,6,-1,265,142,1,-1,1,142,4,-1,2,142,1,-1,3,154,1,-1,2,172,1,-1,254,142,7,-1,1,142,1,-1,1,142,6,-1,1,142,2,154,1,-1,3,154,1,172,1,-1,256,142,1,-1,1,142,7,-1,1,142,1,-1,1,142,6,154,1,-1,5,124,3,-1,251,142,4,-1,1,142,4,-1,1,142,3,-1,1,142,2,172,1,142,1,172,1,-1,1,154,2,172,1,-1,4,124,1,-1,217,149,2,-1,33,142,1,-1,1,142,2,-1,1,142,5,-1,5,142,2,172,4,-1,5,124,1,-1,1,124,1,-1,216,149,1,-1,1,149,2,-1,26,142,2,-1,1,142,1,-1,1,142,1,-1,3,161,1,142,3,161,3,-1,2,142,5,172,1,-1,1,172,1,-1,5,124,2,-1,217,149,1,-1,3,149,1,-1,25,142,2,-1,1,142,1,-1,1,142,1,-1,2,161,1,-1,1,142,5,-1,2,142,6,172,2,-1,1,172,1,-1,5,124,2,-1,215,149,1,-1,1,149,5,-1,23,142,1,-1,1,142,1,-1,1,142,2,-1,1,161,4,142,2,-1,2,142,1,-1,1,142,7,172,1,-1,8,124,1,-1,217,149,2,-1,2,149,1,-1,25,142,5,-1,2,161,4,142,1,-1,3,142,1,-1,2,142,1,-1,2,142,2,172,1,-1,9,124,2,-1,217,149,5,-1,23,142,3,-1,4,161,4,-1,10,172,2,-1,9,124,5,-1,213,151,1,-1,1,149,1,-1,1,149,4,-1,24,142,1,-1,6,161,3,-1,2,170,1,-1,2,170,1,-1,3,172,2,-1,5,162,1,-1,3,124,3,-1,212,151,1,-1,1,151,1,-1,2,149,6,-1,30,161,1,-1,1,161,1,-1,2,170,6,-1,2,172,1,-1,6,162,2,-1,2,124,2,-1,209,151,1,-1,3,151,4,-1,6,149,1,-1,31,161,2,-1,2,170,2,-1,2,170,1,-1,1,170,1,172,3,-1,219,151,2,-1,2,151,1,-1,2,151,1,-1,38,161,4,-1,2,170,1,-1,2,170,2,-1,2,172,2,-1,219,151,1,-1,1,151,3,-1,1,149,2,-1,32,161,2,-1,4,161,1,-1,1,161,1,-1,7,170,1,-1,222,151,5,-1,1,149,2,-1,32,161,1,-1,1,161,1,-1,1,161,2,-1,1,161,2,-1,231,151,2,-1,2,151,2,149,1,-1,1,149,1,-1,34,161,2,-1,1,161,1,-1,2,161,1,-1,13,166,1,-1,215,151,6,-1,1,149,1,-1,3,149,1,-1,32,161,1,-1,2,161,1,-1,1,161,1,-1,5,162,1,-1,7,166,1,-1,1,166,3,-1,214,151,1,-1,1,151,2,-1,2,149,3,-1,1,149,1,-1,35,161,3,-1,4,162,1,-1,8,166,2,-1,215,151,3,-1,1,151,2,-1,3,149,2,-1,1,149,1,-1,40,162,1,-1,7,166,1,-1,1,166,2,-1,217,151,1,-1,1,151,1,-1,1,151,2,149,2,-1,2,149,1,-1,40,162,2,-1,5,166,1,-1,1,166,2,-1,216,149,1,-1,3,151,4,-1,1,149,3,-1,40,162,1,-1,8,166,1,-1,1,166,1,-1,220,151,2,-1,1,149,3,-1,44,166,1,-1,228,151,2,-1,4,149,1,-1,274,151,1,-1,49,166,1,-1,7,166,1,-1,3,162,1,-1,267,166,2,-1,5,166,2,-1,3,162,1,-1,545,162,3,-1,1,166,2,-1,5,162,2,-1,274,166,2,-1,1,162,1,-1,2,162,1,-1,267,162,2,-1,7,162,1,-1,1,162,1,-1,269,162,3,-1,278,162,1,-1,1,162,2,-1,1,162,1,-1,276,162,1,-1,2,162,1,-1,275,162,2,-1,2438]},{"y":2800,"rle":[-1,2373,122,2,-1,278,122,1,-1,279,122,3,-1,276,122,1,-1,1,122,1,-1,276,122,3,-1,277,122,3,-1,276,122,2,-1,64,132,2,-1,212,122,3,-1,63,132,6,-1,2,132,1,-1,206,122,1,-1,64,132,10,-1,203,122,3,-1,63,132,9,-1,205,122,3,-1,64,132,5,-1,209,122,5,-1,60,132,2,-1,3,132,2,-1,208,122,4,-1,58,176,2,-1,1,132,1,-1,4,132,3,-1,207,122,1,-1,2,122,2,-1,57,176,2,-1,1,176,1,-1,1,132,1,-1,2,132,3,-1,210,122,2,-1,57,176,1,-1,1,176,2,132,3,-1,1,132,3,-1,201,122,1,-1,2,122,1,-1,4,122,1,-1,1,122,1,-1,57,176,5,-1,1,132,5,-1,202,122,2,-1,1,122,2,-1,1,122,2,-1,60,176,1,-1,2,176,2,-1,1,132,1,-1,1,132,3,-1,200,122,1,-1,1,122,3,-1,3,122,2,-1,60,176,6,-1,2,132,1,-1,200,122,3,-1,1,122,3,-1,1,122,3,-1,62,176,3,-1,199,122,1,-1,5,122,6,-1,1,122,1,-1,3,122,3,-1,58,176,2,-1,201,122,13,-1,1,122,5,-1,58,176,2,-1,202,122,1,-1,2,122,5,-1,2,122,3,-1,2,122,2,-1,60,176,1,-1,205,122,4,-1,3,122,2,-1,1,122,2,-1,38,174,1,-1,23,176,1,-1,90,156,1,-1,114,122,5,-1,4,122,1,-1,40,174,2,-1,114,156,1,-1,113,122,5,-1,45,174,2,-1,114,156,1,-1,117,122,1,-1,161,156,1,-1,117,122,1,-1,159,156,2,-1,118,122,1,-1,159,156,1,-1,279,156,2,-1,3,156,1,-1,275,156,2,-1,2,156,1,-1,274,156,3,-1,1,156,1,-1,273,156,2,-1,3,156,3,-1,271,156,1,-1,1,156,1,-1,2,156,1,-1,2,156,1,-1,271,156,2,-1,3,156,2,-1,273,156,3,-1,2,156,2,-1,273,156,1,-1,1,156,5,-1,273,156,1,-1,1,156,2,-1,3,156,3,-1,271,156,1,-1,1,156,1,-1,1,156,1,-1,2,156,3,-1,270,156,1,-1,1,156,5,-1,2,156,1,-1,271,156,1,-1,2,156,1,-1,275,156,2,-1,1,156,1,-1,276,156,2,-1,1,156,1,-1,279,156,1,-1,279,156,1,-1,279,156,1,-1,279,156,5,-1,276,156,4,-1,275,156,6,-1,275,156,2,-1,278,156,3,-1,278,156,2,-1,278,156,1,-1,277,156,2,-1,278,156,1,-1,274,158,1,156,1,-1,1,156,4,-1,271,158,4,156,6,-1,269,158,4,156,2,158,2,156,1,158,1,156,1,-1,270,158,2,156,2,158,3,156,1,158,2,156,1,-1,269,158,10,-1,273,158,7,-1,275,158,4,-1,274,158,1,-1,1,158,3,-1,275,158,4,-1,275,158,4,-1,1,158,2,-1,272,158,4,-1,2,158,2,-1,271,158,5,-1,3,158,1,-1,10703,168,2,-1,278,168,2,-1,278,168,6,-1,273,168,2,-1,1,168,2,-1,277,168,2,-1,9,142,1,-1,266,168,3,-1,10,142,2,-1,1,154,1,-1,263,168,1,-1,2,168,1,-1,9,142,2,-1,1,154,1,-1,263,168,3,-1,1,142,2,-1,6,142,2,-1,1,154,2,-1,264,168,1,-1,2,142,2,-1,1,142,9,154,1,-1,4,154,1,-1,259,168,2,142,1,-1,2,142,6,-1,4,154,5,-1,260,168,2,142,1,-1,3,142,1,-1,1,142,1,-1,2,142,1,-1,4,154,3,-1,262,142,2,-1,4,142,4,-1,4,154,5,-1,262,142,2,-1,2,142,7,-1,2,154,3,-1,1,154,1,-1,260,142,1,-1,2,142,1,-1,2,142,4,-1,1,142,1,-1,3,154,4,124,2,-1,259,142,1,-1,3,142,1,-1,1,142,1,-1,1,142,4,-1,2,142,1,-1,3,154,1,-1,2,124,1,-1,254,142,7,-1,1,142,1,-1,1,142,6,-1,1,142,3,-1,3,124,3,-1,255,142,1,-1,1,142,7,-1,1,142,1,-1,1,142,8,-1,4,124,3,-1,251,142,4,-1,1,142,4,-1,1,142,3,-1,1,142,5,-1,1,142,3,-1,4,124,1,-1,217,149,2,-1,33,142,1,-1,1,142,2,-1,1,142,5,-1,5,142,6,-1,5,124,1,-1,1,124,1,-1,215,149,2,-1,1,149,2,-1,26,142,2,-1,1,142,1,-1,1,142,1,-1,3,161,1,142,3,161,3,-1,2,142,8,-1,5,124,2,-1,5,124,5,-1,207,149,1,-1,3,149,1,-1,25,142,2,-1,1,142,1,-1,1,142,1,-1,2,161,1,-1,1,142,5,-1,2,142,8,-1,1,142,1,-1,5,124,2,-1,6,124,2,-1,207,149,1,-1,1,149,5,-1,2,149,2,-1,19,142,1,-1,1,142,1,-1,1,142,2,-1,1,161,4,142,2,-1,2,142,1,-1,1,142,8,-1,2,142,3,-1,3,124,1,-1,5,124,8,-1,200,151,3,-1,1,149,2,-1,2,149,1,-1,4,149,4,-1,17,142,5,-1,2,161,4,142,1,-1,3,142,1,-1,2,142,1,-1,2,142,3,-1,1,142,3,-1,1,175,1,-1,3,124,2,-1,4,124,1,-1,6,124,1,-1,195,151,4,-1,4,149,1,-1,1,149,5,-1,1,149,4,-1,18,142,3,-1,4,161,4,-1,10,142,2,-1,2,175,1,-1,1,142,1,-1,4,124,7,-1,7,124,1,-1,198,151,2,-1,2,149,2,-1,1,149,1,-1,1,149,4,-1,1,149,2,-1,1,149,1,-1,19,142,1,-1,5,161,4,-1,5,142,1,-1,3,142,2,-1,5,175,1,-1,3,124,3,-1,208,151,3,-1,1,151,1,-1,1,149,1,-1,2,149,9,-1,22,161,1,-1,4,161,3,-1,5,142,3,-1,2,142,2,-1,4,175,3,-1,2,124,2,-1,209,151,2,-1,2,151,1,149,3,-1,5,149,2,-1,24,161,3,-1,3,161,3,-1,6,142,1,-1,1,142,4,-1,4,175,1,-1,2,175,1,-1,211,151,2,-1,2,151,1,-1,2,149,1,-1,3,149,3,-1,25,161,5,-1,2,161,4,-1,6,142,1,-1,2,142,2,-1,3,175,2,-1,1,175,1,-1,212,151,1,-1,1,151,1,149,2,-1,1,149,2,-1,5,149,2,-1,23,161,5,-1,3,161,4,-1,6,142,1,-1,222,151,3,149,5,-1,31,161,4,-1,1,161,2,-1,1,161,3,-1,230,151,2,-1,2,149,3,-1,1,149,1,-1,31,161,1,-1,2,161,2,-1,1,161,1,-1,2,161,1,-1,13,166,1,-1,1,166,1,-1,213,151,4,149,2,-1,1,149,2,-1,2,149,1,-1,29,161,1,-1,2,161,1,-1,2,161,1,-1,1,161,1,-1,5,162,1,-1,7,166,1,-1,1,166,3,-1,213,149,3,151,1,149,2,-1,1,149,3,-1,1,149,1,-1,29,161,1,-1,5,161,3,-1,4,162,1,-1,8,166,2,-1,215,149,3,-1,1,151,2,149,1,-1,2,149,2,-1,1,149,1,-1,27,161,1,-1,6,161,1,-1,5,162,1,-1,6,166,2,-1,1,166,2,-1,216,149,2,-1,1,151,1,-1,1,149,4,-1,2,149,1,-1,40,162,2,-1,5,166,1,-1,1,166,2,-1,216,149,1,-1,3,151,1,149,3,-1,1,149,3,-1,40,162,1,-1,6,166,1,-1,1,166,1,-1,1,166,1,-1,220,151,1,149,5,-1,43,162,2,-1,2,166,1,-1,1,166,1,-1,222,151,3,149,1,-1,3,149,1,-1,47,166,2,-1,1,166,1,-1,223,151,1,-1,49,166,2,-1,1,166,4,-1,1,166,1,-1,3,162,1,-1,267,166,2,-1,5,166,2,-1,3,162,1,-1,545,162,3,-1,1,166,2,-1,5,162,2,-1,274,166,2,-1,1,162,1,-1,2,162,1,-1,267,162,2,-1,6,162,2,-1,1,162,1,-1,269,162,5,-1,276,162,1,-1,1,162,2,-1,1,162,1,-1,276,162,1,-1,2,162,1,-1,275,162,2,-1,2438]}]}}</script>
+<script>
+"use strict";
+// ===================== bilingual layer (EN / RU) =====================
+let LANG = "en";
+const I18N = {
+  en:{ eyebrow:"A Worldforge Chronicle", chronicleOf:"The Chronicle of", seedWord:"Seed",
+    unnamed:"an Unnamed World",
+    sub:"An age-by-age reading of one deterministic world: its legends, the places that remember them, and the dark hosts that marched against the realms.",
+    open:"Open a chronicle.json", reload:"Reload sample world", drop:"or drag a chronicle.json onto the page",
+    ages:"The Ages", langBtn:"RU",
+    cYears:"years", cLegends:"legends", cPlaces:"places", cThreats:"threats", cEvents:"recorded events", dirBy:"Paced by the Director:",
+    age:"Age", darkWars:"The dark wars", legendsOfAge:"Legends of the age", placesRemember:"Places that remember",
+    toll:"The toll of catastrophe", faiths:"Faiths of the world", annalsTitle:"Chronicles of the age",
+    marched:"Marched", brokenBy:"broken by the alliance", neverV:"never vanquished",
+    realmsFell:"realms fell", noRealm:"No realm fell.", slain:"slain", hostOf:"Host of", destroyed:"destroyed",
+    lieuts:"lieutenants cut down", allianceFell:"of the alliance fell", layers:"layers of history", layer:"layer of history",
+    sealed:"the chronicle was sealed",
+    footer:(s)=>`Reading ${s}. Generate your own with`, footer2:", then open it above. All history here is emergent — no two seeds tell the same tale.",
+    srcSample:"the sample world",
+    atlasTitle:"The Shifting Realms", atlasSub:"Watch the borders of the realms rise and fall across the ages.",
+    atlasNoData:"This chronicle carries no map. Re-export it with the current build to see the realms move.",
+    atlasPlay:"Play", atlasPause:"Pause", atlasYear:"Year", atlasCities:"Cities", atlasUnclaimed:"unclaimed land",
+    simulating:(y)=>`Simulating ${y} years…`,
+    tollLine:(d,r,l,ru)=>`${d} souls lost to disaster and dark hosts · ${r} fled as refugees · ${l} lands scorched · ${ru} ruins resettled` },
+  ru:{ eyebrow:"Хроника Worldforge", chronicleOf:"Хроника", seedWord:"семя",
+    unnamed:"безымянного мира",
+    sub:"Чтение одного детерминированного мира по эпохам: его легенды, места, что их помнят, и тёмные воинства, шедшие войной на державы.",
+    open:"Открыть chronicle.json", reload:"Загрузить пример мира", drop:"или перетащите chronicle.json на страницу",
+    ages:"Эпохи", langBtn:"EN",
+    cYears:"лет", cLegends:"легенд", cPlaces:"мест", cThreats:"угроз", cEvents:"событий записано", dirBy:"Ритм задавал Режиссёр:",
+    age:"Эпоха", darkWars:"Тёмные войны", legendsOfAge:"Легенды эпохи", placesRemember:"Места, что помнят",
+    toll:"Цена катастроф", faiths:"Веры мира", annalsTitle:"Летописи эпохи",
+    marched:"Шло", brokenBy:"сломлено союзом", neverV:"не побеждено",
+    realmsFell:"держав пало", noRealm:"Ни одна держава не пала.", slain:"перебито", hostOf:"Воинство в", destroyed:"уничтожено",
+    lieuts:"лейтенантов сражено", allianceFell:"из союзников пало", layers:"слоёв истории", layer:"слой истории",
+    sealed:"хроника была запечатана",
+    footer:(s)=>`Читается ${s}. Создайте свой мир командой`, footer2:", затем откройте его выше. Вся история здесь эмерджентна — нет двух одинаковых миров.",
+    srcSample:"пример мира",
+    atlasTitle:"Меняющиеся державы", atlasSub:"Смотрите, как границы держав встают и рушатся сквозь эпохи.",
+    atlasNoData:"В этой хронике нет карты. Пере-экспортируйте её текущей сборкой, чтобы увидеть движение держав.",
+    atlasPlay:"Проиграть", atlasPause:"Пауза", atlasYear:"Год", atlasCities:"Города", atlasUnclaimed:"ничейные земли",
+    simulating:(y)=>`Идёт расчёт ${y} лет…`,
+    tollLine:(d,r,l,ru)=>`${d} душ унесли бедствия и тёмные воинства · ${r} бежало беженцами · ${l} земель выжжено · ${ru} руин заселено заново` }
+};
+const T = ()=>I18N[LANG];
+
+// ---- finite enumeration dictionaries (EN -> RU) ----
+const TONE_RU = {creation:"творения",gods:"богов",myth:"мифов",heroes:"героев",iron:"железа",
+  night:"долгой ночи",rebirth:"возрождения",golden:"золотая",neutral:"безвестная"};
+const DIR_RU = {"the Gardener":"Садовник","the Conqueror":"Завоеватель","the Tide":"Прилив","the Dramatist":"Драматург","the Historian":"Историк"};
+const ERA_OF_RU = {"Creation":"Творения","the Gods":"Богов","Gods":"Богов","Myth":"Мифов","Heroes":"Героев",
+  "Iron":"Железа","Strife":"Раздора","Ascendancy":"Возвышения","Rebirth":"Возрождения","Legends":"Легенд",
+  "Kings":"Королей","Wonders":"Чудес","Twilight":"Сумерек","Dawn":"Рассвета"};
+const ROLE_RU = {builder:"зодчий",chronicler:"летописец",darklord:"тёмный владыка",explorer:"первопроходец",
+  general:"полководец",prophet:"пророк",scholar:"учёный",slayer:"истребитель",sovereign:"государь",
+  wanderer:"странник",warlord:"военачальник",warrior:"воин",merchant:"купец",mage:"маг",founder:"основатель",
+  traitor:"предатель",navigator:"мореход"};
+const MEDIUM_RU = {"carved bone":"резная кость",engraving:"гравировка",fresco:"фреска",monument:"монумент",
+  "oral account":"устное предание","oral lament":"устный плач","oral saga":"устная сага",parchment:"пергамент",
+  "sacred tablet":"священная табличка","stone tablet":"каменная табличка"};
+const TKIND_RU = {dragon:"дракон",demon:"демон",undead:"нежить",titan:"титан",fae:"фейри",swarm:"рой",
+  void:"Бездна","sea-beasts":"морские твари"};
+const OUTCOME_RU = {catastrophic:"катастрофический",triumphant:"триумфальный",costly:"дорогой ценой",pyrrhic:"пиррова победа",contained:"сдержано"};
+const HOST_RU = {"lesser dragons":"младшие драконы","wyverns and drakes":"виверны и драки",
+  "dragon-cultists":"драконьи культисты","demon legionaries":"легионеры-демоны",
+  "hell-hounds and fiends":"адские псы и бесы","enslaved orcs and goblins":"порабощённые орки и гоблины",
+  "skeleton legions":"легионы скелетов","shambling dead":"бредущие мертвецы","wraith-knights":"рыцари-призраки",
+  "titan-spawn":"порождения титанов","stone giants":"каменные великаны","earth-elementals":"земляные элементали",
+  "riders of the Wild Hunt":"всадники Дикой Охоты","goblin-fae":"гоблины-фейри","dire beasts":"лютые звери",
+  "the endless brood":"бесконечный выводок","broodmothers":"матки-производительницы",
+  "star-spawn":"звёздные отродья","mind-thralls":"рабы разума","things between worlds":"твари меж мирами",
+  "krakens and serpents":"кракены и змеи","drowned thralls":"утопленники-рабы","deep horrors":"глубинные ужасы",
+  "savage hordes flocking to the banner":"дикие орды под знамёнами","warriors of ruin":"воины погибели",
+  "monstrous beasts":"чудовищные твари"};
+const FOE_RU = {"a warband of goblins":"ватагу гоблинов","a goblin host out of the hills":"воинство гоблинов с холмов",
+  "an orc raiding-host":"орочье войско-налётчиков","a nest of trolls":"логово троллей","a pack of gnolls":"стаю гноллов",
+  "a kobold swarm from the deep caves":"рой кобольдов из глубоких пещер","a brood of giant spiders":"выводок гигантских пауков",
+  "a flight of harpies":"стаю гарпий","a clan of ogres":"клан огров","a coven of night-things":"ковен ночных тварей",
+  "a fell wyrm and its drakes":"злого вирма и его драков","a horde of the restless dead":"орду беспокойных мертвецов",
+  "a beast out of the old forest":"зверя из древнего леса","a marauding cyclops":"мародёрствующего циклопа",
+  "a man-eating beast":"зверя-людоеда","a fell wyrm of the hills":"злого вирма с холмов",
+  "a haunting of the dead":"нашествие мертвецов","a giant of the wastes":"великана пустошей",
+  "a monster from the marsh":"чудовище из топей","a demon bound in old ruins":"демона, скованного в древних руинах"};
+const DISEASE_RU={"wasting pox":"истощающая оспа","sweating sickness":"потливая горячка","plague":"чума","fever":"лихорадка"};
+const DIS2_RU={"freak storm":"Небывалая буря","great fire":"Великий пожар","earthquake":"Землетрясение","flood":"Наводнение","landslide":"Оползень"};
+const pick=(m,k)=>m[k]!==undefined?m[k]:k;
+
+function toneLabel(tone){ tone=(tone||"neutral").toLowerCase();
+  return LANG==="ru" ? ("эпоха "+pick(TONE_RU,tone)) : (tone+" age"); }
+
+function eraName(name){
+  if(LANG!=="ru") return name;
+  let m;
+  if((m=name.match(/^The Age of (the .+|.+)$/))){ let core=m[1].replace(/^the /,"the ");
+    let k=core.replace(/^the /,""); let ru=ERA_OF_RU[core]||ERA_OF_RU[k];
+    return ru?("Эпоха "+ru):("Эпоха: "+k); }
+  if((m=name.match(/^The Golden Age of (.+)$/))) return "Золотой век "+m[1];
+  if((m=name.match(/^The Long Night under (.+)$/))) return "Долгая Ночь под властью "+m[1];
+  if(/^The Rebirth$|^The Reawakening$/.test(name)) return "Возрождение";
+  return name;
+}
+
+const TRIGGER_RU = {
+  "the world is shaped and the first peoples stir":"мир обретает форму, и пробуждаются первые народы",
+  "the gods enter the young world":"боги входят в юный мир",
+  "the gods withdraw; monsters and legends walk the world":"боги отступают; по миру ходят чудовища и легенды",
+  "heroes rise to hunt the great beasts of myth":"восстают герои, чтобы охотиться на великих зверей мифа",
+  "the great beasts are spent; an age of iron, trade and mortal kingdoms":"великие звери иссякли; эпоха железа, торговли и смертных королевств",
+  "the world steadies into an age of iron and kingdoms":"мир устаивается в эпоху железа и королевств",
+  "a long and prosperous calm settles on the world":"долгий и благодатный покой нисходит на мир",
+  "a long darkness blankets the world":"долгая тьма окутывает мир",
+  "the long dark age ends at last; the world stirs anew":"долгий тёмный век наконец кончается; мир пробуждается вновь",
+  "the age turns":"эпоха сменяется"
+};
+function trTrigger(s){
+  if(LANG!=="ru"||!s) return s;
+  if(TRIGGER_RU[s]) return TRIGGER_RU[s];
+  let m;
+  if((m=s.match(/^the great beast (.+?) is slain by a champion$/))) return `великий зверь ${m[1]} сражён поборником`;
+  if((m=s.match(/^the ascendancy of (.+)$/))) return `возвышение ${m[1].replace(/[\["\]]/g,"")}`;
+  if((m=s.match(/^the rise of (.+?) plunges the world into darkness$/))) return `восхождение ${m[1]} ввергает мир во тьму`;
+  return s;
+}
+
+// ---- free-form record/deed sentence translator (RU best-effort) ----
+function trFoe(s){ return pick(FOE_RU,s); }
+function trText(s){
+  if(LANG!=="ru" || !s) return s;
+  let x=s;
+  // records --------------------------------------------------------
+  let m;
+  if((m=x.match(/^The capital (.+?) was founded by \[(.+?)\] as its seat of power\.$/)))
+    return `Столица ${m[1]} основана державой ${m[2]} как средоточие власти.`;
+  if((m=x.match(/^the Expedition of (.+?) (colony founded|land discovered|circumnavigation|lands charted|trade route opened|route too costly) in year (\d+)\.$/))){
+    const v={"colony founded":"основала колонию","land discovered":"открыла землю","circumnavigation":"совершила кругосветное плавание","lands charted":"нанесла земли на карту","trade route opened":"открыла торговый путь","route too costly":"сочла путь слишком опасным"}[m[2]];
+    return `Экспедиция ${m[1]} ${v} в ${m[3]} г.`; }
+  if((m=x.match(/^From here (.+?) issued forth in year (\d+)\.$/)))
+    return `Отсюда ${m[1]} вырвалось наружу в ${m[2]} г.`;
+  if((m=x.match(/^(.+?) sealed (.+?) here in year (\d+)\.$/)))
+    return `${m[1]} запечатал(а) ${m[2]} здесь, в ${m[3]} г.`;
+  if((m=x.match(/^Here (.+?) arose in year (\d+) to wage war upon the world\.$/)))
+    return `Здесь ${m[1]} восстал(а) в ${m[2]} г., чтобы вести войну против мира.`;
+  if((m=x.match(/^\[(.+?)\] met and broke (.+?) \u2014 some (\d+) strong; (\d+) of the brutes were slain, at the cost of (\d+) of the realm's own\.$/)))
+    return `${m[1]} встретил и разбил ${trFoe(m[2])} — числом около ${m[3]}; ${m[4]} тварей перебито ценой ${m[5]} своих.`;
+  if((m=x.match(/^\[(.+?)\] was hard-pressed by (.+?) \u2014 some (\d+) strong; (\d+) of the brutes were slain though the host was not yet broken, at the cost of (\d+) of the realm's own\.$/)))
+    return `${m[1]} был потеснён: ${trFoe(m[2])} — числом около ${m[3]}; ${m[4]} тварей перебито, хотя орда не была сломлена, ценой ${m[5]} своих.`;
+  if((m=x.match(/^A great pestilence swept the world; near (\d+) were lost in this realm\.$/)))
+    return `Великий мор прошёл по миру; около ${m[1]} погибло в этой державе.`;
+  if((m=x.match(/^A (wasting pox|sweating sickness|plague|fever) passed through \[(.+?)\]; perhaps (\d+) perished before it spent itself\.$/)))
+    return `${pick(DISEASE_RU,m[1])} прошла через ${m[2]}; возможно, ${m[3]} погибло, прежде чем она утихла.`;
+  if((m=x.match(/^A great migration came into \[(.+?)\] from \[(.+?)\]\.$/)))
+    return `Великое переселение пришло в ${m[1]} из ${m[2]}.`;
+  if((m=x.match(/^a (freak storm|great fire|earthquake|flood|landslide) struck \[(.+?)\]; near (\d+) souls were lost and a quarter of a city laid waste\.$/)))
+    return `${pick(DIS2_RU,m[1])} обрушил(ась) на ${m[2]}; около ${m[3]} душ погибло, и четверть города обращена в руины.`;
+  if((m=x.match(/^A great fair drew merchants from many realms to \[(.+?)\]\.$/)))
+    return `Великая ярмарка собрала купцов многих держав в ${m[1]}.`;
+  if((m=x.match(/^\[(.+?)\] unearthed (.+?), a treasure of great renown\.$/)))
+    return `${m[1]} откопал ${m[2]} — сокровище великой славы.`;
+  if((m=x.match(/^A great lode of (.+?) was struck in \[(.+?)\], and fortune-seekers flooded in\.$/)))
+    return `Великая жила (${m[1]}) открыта в ${m[2]}, и искатели удачи хлынули туда.`;
+  if((m=x.match(/^In \[(.+?)\], men beheld (.+?), and the wise named it an omen of doom\.$/)))
+    return `В ${m[1]} люди узрели ${m[2]}, и мудрецы нарекли это знамением гибели.`;
+  if((m=x.match(/^(.+?), seen in every realm\.$/)))
+    return `${m[1]} — видели во всех державах.`;
+  if((m=x.match(/^(.+?) arose in \[(.+?)\]; preached (.+?) and worked wonders in (.+?)\.$/)))
+    return `${m[1]} восстал в ${m[2]}; проповедовал ${m[3]} и творил чудеса в ${m[4]}.`;
+  if((m=x.match(/^(.+?) was resettled and rebuilt after long lying in ruin\.$/)))
+    return `${m[1]} был заново заселён и отстроен после долгого запустения.`;
+  if((m=x.match(/^(.+?) was laid waste by (.+?) and left in ruins\.$/)))
+    return `${m[1]} разорён (${m[2]}) и обращён в руины.`;
+  // deeds ----------------------------------------------------------
+  if((m=x.match(/^ended (.+?) in year (\d+)$/))) return `положил конец «${m[1]}» в ${m[2]} г.`;
+  if((m=x.match(/^began (.+?) in year (\d+)$/))) return `начал «${m[1]}» в ${m[2]} г.`;
+  if((m=x.match(/^led the rout of (.+)$/))) return `возглавил разгром: ${trFoe(m[1])}`;
+  if((m=x.match(/^held the line against (.+)$/))) return `сдержал натиск: ${trFoe(m[1])}`;
+  if((m=x.match(/^slew (.+?) that plagued \[(.+?)\]$/))) return `сразил ${trFoe(m[1])}, терзавшего ${m[2]}`;
+  if((m=x.match(/^slew (.+)$/))) return `сразил ${trFoe(m[1])}`;
+  if((m=x.match(/^discovered (.+?), an uncharted (.+)$/))) return `открыл ${m[1]} — неизведанный ${m[2]}`;
+  if((m=x.match(/^raised (.+?) at (.+)$/))) return `воздвиг ${m[1]} в ${m[2]}`;
+  if((m=x.match(/^founded a school of (.+?) at (.+)$/))) return `основал школу — ${m[1]} — в ${m[2]}`;
+  if((m=x.match(/^preached (.+?) and worked wonders in (.+)$/))) return `проповедовал ${m[1]} и творил чудеса в ${m[2]}`;
+  if((m=x.match(/^preached the coming ruin and led many astray in (.+)$/))) return `проповедовал грядущую гибель и сбил многих с пути в ${m[1]}`;
+  if((m=x.match(/^marched as a lieutenant of (.+?) in year (\d+)$/))) return `выступил лейтенантом ${m[1]} в ${m[2]} г.`;
+  if((m=x.match(/^founded a colony across the sea in year (\d+)$/))) return `основал колонию за морем в ${m[1]} г.`;
+  if((m=x.match(/^discovered island across the sea in year (\d+)$/))) return `открыл остров за морем в ${m[1]} г.`;
+  if((m=x.match(/^circumnavigated the (.+?) in year (\d+)$/))) return `обогнул ${m[1]} в ${m[2]} г.`;
+  if((m=x.match(/^charted the unknown frontier in year (\d+)$/))) return `нанёс на карту неизведанный рубеж в ${m[1]} г.`;
+  if((m=x.match(/^amassed a fortune in the (.+?) trade, in year (\d+)$/))) return `сколотил состояние на торговле (${m[1]}) в ${m[2]} г.`;
+  return x; // unmatched: leave as-is
+}
+
+// ===================== rendering =====================
+const TONES = {
+  creation:"#6fcaa6", gods:"#d8b24a", myth:"#a98be0", heroes:"#d8694e",
+  iron:"#8fa3b8", night:"#5b6fa6", rebirth:"#74c98a", golden:"#e3b256",
+  ominous:"#7d6fb0", triumphal:"#d8b24a", martial:"#d8694e", hopeful:"#74c98a", neutral:"#b9ad8e"
+};
+const toneColor = t => TONES[(t||"neutral").toLowerCase()] || TONES.neutral;
+const fmt = n => (n==null?"—":Number(n).toLocaleString(LANG==="ru"?"ru-RU":"en-US"));
+const esc = s => (s==null?"":String(s)).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const roman = n => ["","I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII","XIII","XIV","XV","XVI","XVII","XVIII","XIX","XX"][n]||(""+n);
+const clean = s => esc(trText((s||"")).replace(/[\[\]]/g,""));   // translate then strip [brackets]
+
+let DATA=null, idIndex={fig:{},place:{}};
+
+function applyStatic(){
+  const t=T();
+  document.getElementById("langToggle").textContent=t.langBtn;
+  document.getElementById("eyebrow").textContent=t.eyebrow;
+  document.getElementById("worldSub").textContent=t.sub;
+  document.getElementById("openBtn").textContent=t.open;
+  document.getElementById("demoBtn").textContent=t.reload;
+  document.getElementById("dropHint").textContent=t.drop;
+  document.getElementById("agesLead").textContent=t.ages;
+  document.getElementById("atlasTitle").textContent=t.atlasTitle;
+  document.getElementById("atlasSub").textContent=t.atlasSub;
+  document.getElementById("atlasCitiesLbl").textContent=t.atlasCities;
+  document.documentElement.lang = LANG;
+}
+
+function load(d, srcName){
+  DATA=d; idIndex={fig:{},place:{}};
+  DATA.__src = srcName!==undefined ? srcName : (DATA.__src||T().srcSample);
+  applyStatic();
+  renderMast(); renderSpine(); renderChapters(); renderAtlas(); renderAnnals(); renderFaiths(); renderFooter();
+}
+
+function renderFooter(){
+  const t=T(); const src = DATA.__src || t.srcSample;
+  document.getElementById("footerText").innerHTML =
+    esc(t.footer(src))+' <code style="color:var(--vellum-dim)">./chronicle &lt;map&gt; &lt;seed&gt; --years N --export-json out.json</code>'+esc(t.footer2);
+}
+
+function renderMast(){
+  const t=T(); const m=DATA.meta||{};
+  document.getElementById("mastTitle").innerHTML =
+    esc(t.chronicleOf)+' <em id="worldId"></em>';
+  document.getElementById("worldId").textContent =
+    m.seed!=null? (t.seedWord.charAt(0).toUpperCase()+t.seedWord.slice(1)+" "+m.seed) : t.unnamed;
+  const chips=[
+    [t.cYears, m.years],[t.cLegends,(DATA.figures||[]).length],[t.cPlaces,(DATA.sites||[]).length],
+    [t.cThreats,(DATA.threats||[]).length],[t.cEvents,m.worldEvents]
+  ].filter(c=>c[1]!=null);
+  document.getElementById("chips").innerHTML = chips.map(c=>
+    `<span class="chip"><b>${fmt(c[1])}</b> ${esc(c[0])}</span>`).join("");
+  const dn=m.director; if(dn){ const dname=LANG==="ru"?(DIR_RU[dn]||dn):dn;
+    document.getElementById("chips").innerHTML += `<span class="chip" style="color:var(--gold)">${esc(t.dirBy)} ${esc(dname)}</span>`; }
+}
+
+function renderSpine(){
+  const t=T(); const eras=DATA.eras||[]; const host=document.getElementById("ages"); host.innerHTML="";
+  const span = Math.max(1,(eras.length?eras[eras.length-1].end:1) - (eras.length?eras[0].start:0));
+  eras.forEach((e,i)=>{
+    const c=toneColor(e.tone); const len=Math.max(1,(e.end-e.start));
+    const b=document.createElement("button");
+    b.className="age-seg"; b.style.setProperty("--seg",c); b.style.minHeight=(28+64*len/span)+"px";
+    b.innerHTML=`<span class="bar"></span><span class="n">${esc(t.age)} ${roman(i+1)}</span>
+      <span class="nm">${esc(eraName(e.name))}</span><span class="yr">${fmt(e.start)}–${fmt(e.end)}</span>`;
+    b.onclick=()=>document.getElementById("era-"+i).scrollIntoView({behavior:"smooth",block:"start"});
+    host.appendChild(b);
+  });
+}
+
+const OPENERS = {
+  en:{creation:"In the first age the world was young, its clay still soft, and what was made then set the shape of all that followed.",
+    gods:"This was an age when the gods walked near, and faith and fear moved the hearts of kings.",
+    myth:"Legend thickens over these years; what is remembered is half-wonder, half-warning.",
+    heroes:"It was an age of heroes — of champions whose names outlived the realms that bore them.",
+    iron:"A hard age of iron and ambition, when borders were drawn in blood and treaty alike.",
+    night:"A long darkness settled over the world in these years, and the chronicles grow thin and fearful.",
+    rebirth:"Out of ruin the world drew breath again, and green returned to the burned places.",
+    golden:"A golden season blessed the realms — full granaries, high towers, and peace enough to build them.",
+    neutral:"The years turned, as years do, between calm and calamity."},
+  ru:{creation:"В первую эпоху мир был юн, его глина ещё мягка, и сотворённое тогда задало облик всему, что после.",
+    gods:"То была эпоха, когда боги ходили близко, и вера и страх двигали сердцами королей.",
+    myth:"Над этими годами сгущается легенда; то, что помнят, — наполовину чудо, наполовину предостережение.",
+    heroes:"То была эпоха героев — поборников, чьи имена пережили державы, что их породили.",
+    iron:"Суровая эпоха железа и честолюбия, когда границы чертили и кровью, и договором.",
+    night:"Долгая тьма легла на мир в эти годы, и хроники становятся скудны и боязливы.",
+    rebirth:"Из руин мир вновь вздохнул, и зелень вернулась на выжженные земли.",
+    golden:"Золотая пора благословила державы — полные житницы, высокие башни и мир, чтобы их строить.",
+    neutral:"Годы шли своим чередом, меж покоем и бедствием."}
+};
+function inSpan(y,e){ return y!=null && y>=e.start && y<=e.end; }
+function eraFigures(e){ return (DATA.figures||[]).filter(f=>{
+  const a=f.birth>0?f.birth:f.death,b=f.death>0?f.death:f.birth;
+  return inSpan(f.birth,e)||inSpan(f.death,e)||(a>0&&a<=e.start&&b>=e.end); }); }
+function eraPlaces(e){ return (DATA.sites||[]).map(s=>({s,recs:(s.records||[]).filter(r=>inSpan(r.year,e))})).filter(o=>o.recs.length>0); }
+function eraThreats(e){ return (DATA.threats||[]).filter(t=>inSpan(t.start,e)||(t.start<=e.start&&(t.end<0||t.end>=e.start))); }
+const stripPfx = s => clean(s).replace(/^\(\d+[^)]*\)\s*/,"");
+
+function article(e, figs, places, threats){
+  const ru=LANG==="ru"; const tone=(e.tone||"neutral").toLowerCase();
+  let ps=[]; let lede=(OPENERS[LANG][tone]||OPENERS[LANG].neutral);
+  lede += ru ? ` <em>${clean(eraName(e.name))}</em> — «${esc(trTrigger(e.trigger).replace(/[\[\]"]/g,""))}» — длилась с ${fmt(e.start)} по ${fmt(e.end)} г.`
+             : ` <em>${clean(eraName(e.name))}</em> — “${esc(e.trigger.replace(/[\[\]"]/g,""))}” — ran from ${fmt(e.start)} to ${fmt(e.end)}.`;
+  ps.push(`<p class="lede">${lede}</p>`);
+  if(figs.length){
+    const mq=figs.slice().sort((a,b)=>(b.deeds?.length||0)-(a.deeds?.length||0)).slice(0,3);
+    const names=mq.map(f=>`<a class="xlink" data-fig="${f.id}">${clean(f.name)}${f.title?(" "+clean(f.title)):""}</a>`);
+    const deed=mq.find(f=>f.deeds&&f.deeds.length);
+    let s;
+    if(ru){ s = figs.length===1 ? `Через эти годы прошёл один примечательный — ${names[0]}.`
+        : `Среди ${figs.length} памятных этой эпохи стояли ${names.slice(0,-1).join(", ")}${names.length>1?" и ":""}${names[names.length-1]}.`;
+      if(deed) s += ` Рассказывают, что ${clean(deed.name)} ${stripPfx(deed.deeds[0])}.`; }
+    else { s = figs.length===1 ? `One figure of note strode through these years: ${names[0]}.`
+        : `Among the ${figs.length} remembered of this age stood ${names.slice(0,-1).join(", ")}${names.length>1?", and ":""}${names[names.length-1]}.`;
+      if(deed) s += ` It is told that ${clean(deed.name)} ${stripPfx(deed.deeds[0])}.`; }
+    ps.push(`<p>${s}</p>`);
+  }
+  if(threats.length){ const t0=threats[0];
+    let s;
+    if(ru){ const fell=t0.realmsDestroyed>0?`${fmt(t0.realmsDestroyed)} держав пало перед ним`:`ни одна держава не пала от него`;
+      s=`Эпоху омрачил(а) <a class="xlink" data-threat="${esc(t0.name)}">${clean(t0.name)}</a>, поднявший воинство в ${fmt(t0.hostInitial)} из дикости и из бездны; ${fell}.`;
+      s += t0.defeated?` В конце союз сломил его — ${fmt(t0.hostSlain)} воинства уничтожено, а его капитаны убиты.`:` Оно шло непобеждённым, когда хроника была запечатана.`;
+    } else { const fell=t0.realmsDestroyed>0?`${fmt(t0.realmsDestroyed)} realm${t0.realmsDestroyed>1?"s":""} fell before it`:"no realm fell to it";
+      s=`The age was darkened by <a class="xlink" data-threat="${esc(t0.name)}">${clean(t0.name)}</a>, which raised a host of ${fmt(t0.hostInitial)} out of the wild and the pit; ${fell}.`;
+      s += t0.defeated?` In the end the alliance broke it — ${fmt(t0.hostSlain)} of the host destroyed and its captains slain.`:` It marched yet unvanquished when the chronicle was sealed.`; }
+    ps.push(`<p>${s}</p>`);
+  }
+  if(places.length){ const top=places.slice().sort((a,b)=>b.recs.length-a.recs.length)[0];
+    if(ru) ps.push(`<p>Из мест, что ещё помнят эти годы, ни одно не хранит больше, чем <a class="xlink" data-place="${top.s.id}">${clean(top.s.name)||"безымянная руина"}</a>, где было сложено ${top.recs.length} ${top.recs.length>1?"слоёв":"слой"} записей.</p>`);
+    else ps.push(`<p>Of the places that still remember these years, none keeps more than <a class="xlink" data-place="${top.s.id}">${clean(top.s.name)||"a nameless ruin"}</a>, where ${top.recs.length} ${top.recs.length>1?"layers":"layer"} of record were laid down.</p>`);
+  }
+  if(!figs.length && !threats.length && !places.length)
+    ps.push(`<p class="empty">${ru?"Хроника хранит мало подробностей этой эпохи; её годы прошли тихо или незаписанными.":"The chronicle keeps few details from this age; its years passed quietly, or unrecorded."}</p>`);
+  return ps.join("");
+}
+
+function renderChapters(){
+  const t=T(); const host=document.getElementById("chapters"); host.innerHTML="";
+  (DATA.eras||[]).forEach((e,i)=>{
+    const c=toneColor(e.tone);
+    const figs=eraFigures(e), places=eraPlaces(e), threats=eraThreats(e);
+    const sec=document.createElement("section");
+    sec.className="chapter"; sec.id="era-"+i; sec.style.setProperty("--tone",c);
+    const nm=eraName(e.name);
+    let html = `<div class="ch-eyebrow"><span class="tone-dot"></span>
+      <span class="age-no">${esc(t.age)} ${roman(i+1)}</span><span>${fmt(e.start)} – ${fmt(e.end)}</span>
+      <span>${esc(toneLabel(e.tone))}</span></div>
+      <h2><span class="drop">${esc(nm.charAt(0))}</span>${esc(nm.slice(1))}</h2>
+      <div class="article">${article(e,figs,places,threats)}</div>`;
+    if(threats.length) html += `<div class="band"><h3>${esc(t.darkWars)}</h3>${threats.map(threatCard).join("")}</div>`;
+    if(figs.length){ const sorted=figs.slice().sort((a,b)=>(b.deeds?.length||0)-(a.deeds?.length||0));
+      html += `<div class="band"><h3>${esc(t.legendsOfAge)}</h3><div class="figs">`+sorted.map(figCard).join("")+`</div></div>`; }
+    if(places.length){ const sorted=places.slice().sort((a,b)=>b.recs.length-a.recs.length).slice(0,8);
+      html += `<div class="band"><h3>${esc(t.placesRemember)}</h3>`+sorted.map(placeCard).join("")+`</div>`; }
+    sec.innerHTML=html; host.appendChild(sec);
+  });
+  (DATA.figures||[]).forEach(f=>idIndex.fig[f.id]=f);
+  host.querySelectorAll("[data-fig]").forEach(a=>a.onclick=()=>jumpTo("fig-"+a.dataset.fig));
+  host.querySelectorAll("[data-place]").forEach(a=>a.onclick=()=>jumpTo("place-"+a.dataset.place));
+  host.querySelectorAll("[data-threat]").forEach(a=>a.onclick=()=>{
+    const el=[...host.querySelectorAll(".threat")].find(tt=>tt.dataset.name===a.dataset.threat); if(el) flash(el); });
+  // toll of catastrophe
+  const m=DATA.meta||{};
+  if((m.disasterDeaths||0)>0 || (m.landsScorched||0)>0 || (m.ruinsResettled||0)>0){
+    const sec=document.createElement("section"); sec.className="chapter"; sec.style.setProperty("--tone","#d07a86");
+    sec.innerHTML=`<div class="ch-eyebrow"><span class="tone-dot"></span><span class="age-no">${esc(t.toll)}</span></div>
+      <p class="article">${esc(t.tollLine(fmt(m.disasterDeaths),fmt(m.refugeesMoved),fmt(m.landsScorched),fmt(m.ruinsResettled)))}</p>`;
+    host.appendChild(sec);
+  }
+  wireScrollSpy();
+}
+
+function figCard(f){
+  const life=(f.birth>0?fmt(f.birth):"?")+(f.death>0?("–"+fmt(f.death)):"");
+  const role = f.role?(LANG==="ru"?pick(ROLE_RU,f.role):f.role):"";
+  const deeds=(f.deeds||[]).slice(0,3).map(d=>`<li>${stripPfx(d)}</li>`).join("");
+  return `<article class="fig" id="fig-${f.id}">
+    <div class="nm">${clean(f.name)}</div>
+    ${f.title?`<div class="ttl">${clean(f.title)}</div>`:""}
+    <div class="meta">${esc(f.people||"")} · ${life}</div>
+    ${role?`<span class="role">${esc(role)}</span>`:""}
+    ${deeds?`<ul>${deeds}</ul>`:""}
+  </article>`;
+}
+function placeCard(o){ const t=T(); const s=o.s;
+  const layers=o.recs.slice().sort((a,b)=>a.year-b.year).map(r=>`
+    <div class="layer"><div class="when">${esc(r.date||("year "+r.year))} · <span class="med">${esc(LANG==="ru"?pick(MEDIUM_RU,r.medium||""):(r.medium||""))}</span></div>
+      <div class="what">${clean(r.text)}</div></div>`).join("");
+  const cnt=o.recs.length;
+  return `<article class="place" id="place-${s.id}">
+    <div class="ph"><span class="pn">${clean(s.name)|| (LANG==="ru"?"Безымянное место":"A nameless place")}</span>
+      <span class="pk">${esc(s.kind||"")}${s.founded?(" · "+(LANG==="ru"?"осн. ":"founded ")+fmt(s.founded)):""}</span></div>
+    <div class="layers">${layers}</div></article>`;
+}
+function threatCard(t){ const L=T();
+  const host=(t.host||[]).slice().sort((a,b)=>b.count-a.count);
+  const units=host.map(u=>{ const pct=u.count>0?Math.round(100*Math.min(u.count,u.slain)/u.count):0;
+    const kn=LANG==="ru"?pick(HOST_RU,u.kind):u.kind;
+    return `<div class="unit"><span class="ul">${esc(kn)}</span>
+      <span class="uc">${fmt(u.count)} · ${pct}% ${esc(L.slain)}</span>
+      <span class="meter"><i style="width:${pct}%"></i></span></div>`; }).join("");
+  const fate=t.defeated?L.brokenBy:L.neverV;
+  const kind=LANG==="ru"?pick(TKIND_RU,t.kind):t.kind;
+  const oc=LANG==="ru"?pick(OUTCOME_RU,t.outcome||""):(t.outcome||"");
+  return `<div class="threat" data-name="${esc(t.name)}">
+    <div class="th"><span class="tn">${clean(t.name)}</span><span class="kind">${esc(kind)} · ${esc(oc)}</span></div>
+    <div class="verdict">${esc(L.marched)} ${fmt(t.start)}${t.end>0?("–"+fmt(t.end)):""} · <b>${esc(fate)}</b>.
+      ${t.realmsDestroyed>0?(fmt(t.realmsDestroyed)+" "+esc(L.realmsFell)+"."):esc(L.noRealm)}</div>
+    <div class="host">${units}</div>
+    <div class="tstats">
+      <div class="tstat"><b>${fmt(t.hostInitial)}</b> ${esc(L.hostOf===''?'':'')}${LANG==="ru"?"шло под тёмным знаменем":"marched under the dark banner"}</div>
+      <div class="tstat"><b>${fmt(t.hostSlain)}</b> ${LANG==="ru"?"воинства уничтожено":"of the host destroyed"}</div>
+      <div class="tstat"><b>${fmt(t.lieutenantsSlain)}</b> ${esc(L.lieuts)}</div>
+      <div class="tstat"><b>${fmt(t.allianceFell)}</b> ${esc(L.allianceFell)}</div>
+    </div></div>`;
+}
+// ===================== M3: the Atlas (dynamic map over time) =====================
+const MAP_OCEAN=[16,23,40], MAP_LAND=[58,52,43];   // sea + unclaimed-land tones
+let ATLAS=null;
+function rleExpand(rle,n,Ctor){ const out=new (Ctor||Int32Array)(n); let k=0;
+  for(let i=0;i<rle.length;i+=2){ const v=rle[i], len=rle[i+1]; for(let j=0;j<len;j++) out[k++]=v; }
+  return out; }
+function hexToRGB(h){ const n=parseInt(String(h).slice(1),16); return [(n>>16)&255,(n>>8)&255,n&255]; }
+function eraForYear(y){ const eras=DATA.eras||[]; let best=eras.length?eras[0]:null;
+  for(const e of eras){ if(e.start<=y) best=e; else break; } return best; }
+
+function renderAtlas(){
+  const t=T();
+  const atlas=document.getElementById("atlas");
+  const body=document.getElementById("atlasBody");
+  const nodata=document.getElementById("atlasNoData");
+  stopPlay();
+  const m=DATA.map;
+  if(!m||!m.frames||!m.frames.length||!m.w||!m.h){
+    atlas.hidden=false; body.hidden=true; nodata.hidden=false; nodata.textContent=t.atlasNoData; ATLAS=null; return;
+  }
+  atlas.hidden=false; nodata.hidden=true; body.hidden=false;
+
+  const W=m.w, H=m.h, N=W*H;
+  const terrain=rleExpand(m.terrain||[],N,Uint8Array);
+  const colors={}; for(const k in (m.realmColors||{})) colors[k]=hexToRGB(m.realmColors[k]);
+
+  const off=document.createElement("canvas"); off.width=W; off.height=H;
+  const octx=off.getContext("2d"); const img=octx.createImageData(W,H);
+  const SCALE=Math.max(1,Math.round(960/W));
+  const cv=document.getElementById("mapCanvas"); cv.width=W*SCALE; cv.height=H*SCALE;
+  const ctx=cv.getContext("2d"); ctx.imageSmoothingEnabled=false;
+
+  ATLAS={frames:m.frames, cities:m.cities||[], W,H,N,terrain,colors,off,octx,img,cv,ctx,SCALE,
+         playing:false,timer:null,idx:m.frames.length-1,
+         showCities:document.getElementById("mapCitiesToggle").checked};
+
+  const range=document.getElementById("mapRange");
+  range.max=String(m.frames.length-1); range.value=String(m.frames.length-1);
+
+  const ticks=document.getElementById("mapTicks"); ticks.innerHTML="";
+  m.frames.forEach((fr,i)=>{ const e=eraForYear(fr.y); const c=toneColor(e&&e.tone);
+    const d=document.createElement("div"); d.className="map-tick"; d.style.background=c; d.style.color=c;
+    d.title=(e?eraName(e.name):"")+" · "+fmt(fr.y); ticks.appendChild(d); });
+
+  drawFrame(m.frames.length-1);
+
+  range.oninput=()=>{ stopPlay(); drawFrame(+range.value); };
+  document.getElementById("mapCitiesToggle").onchange=e=>{ ATLAS.showCities=e.target.checked; drawFrame(ATLAS.idx); };
+  const playBtn=document.getElementById("mapPlay"); playBtn.textContent=t.atlasPlay;
+  playBtn.onclick=()=>{ ATLAS.playing?stopPlay():startPlay(); };
+  wireMapTip();
+}
+
+function drawFrame(idx){
+  const A=ATLAS; if(!A) return;
+  idx=Math.max(0,Math.min(A.frames.length-1,idx)); A.idx=idx;
+  const fr=A.frames[idx];
+  const owner=rleExpand(fr.rle,A.N,Int32Array);
+  const d=A.img.data;
+  for(let i=0;i<A.N;i++){
+    const o=owner[i]; let c = (o>=0 && A.colors[o]) ? A.colors[o] : (A.terrain[i]?MAP_LAND:MAP_OCEAN);
+    const p=i*4; d[p]=c[0]; d[p+1]=c[1]; d[p+2]=c[2]; d[p+3]=255;
+  }
+  A.octx.putImageData(A.img,0,0);
+  A.ctx.clearRect(0,0,A.cv.width,A.cv.height);
+  A.ctx.drawImage(A.off,0,0,A.cv.width,A.cv.height);
+  if(A.showCities) drawCities(fr.y);
+
+  // sync UI
+  document.getElementById("mapRange").value=String(idx);
+  const e=eraForYear(fr.y); const tone=toneColor(e&&e.tone);
+  const lbl=document.getElementById("mapEraLabel");
+  lbl.innerHTML=`<span class="yr">${T().atlasYear} ${fmt(fr.y)}</span>${esc(e?eraName(e.name):"")}`;
+  lbl.style.color="var(--vellum)";
+  document.getElementById("mapStamp").textContent=(e?eraName(e.name):fmt(fr.y));
+  [...document.querySelectorAll(".map-tick")].forEach((tk,i)=>tk.classList.toggle("on",i===idx));
+}
+
+function drawCities(year){
+  const A=ATLAS, ctx=A.ctx, S=A.SCALE;
+  const small = A.cities.length>900;            // thin out plain towns on dense maps
+  for(const c of A.cities){
+    if(c.f>year) continue; if(c.r>=0 && c.r<=year) continue;   // founded? not yet razed?
+    const cx=c.x*S+S/2, cy=c.y*S+S/2;
+    if(c.cap){
+      ctx.beginPath(); ctx.arc(cx,cy,Math.max(2.6,S*1.4),0,7); ctx.fillStyle="#f1d27a"; ctx.fill();
+      ctx.lineWidth=1; ctx.strokeStyle="#2b2310"; ctx.stroke();
+    } else if(c.pc){
+      ctx.beginPath(); ctx.arc(cx,cy,Math.max(1.6,S*0.85),0,7); ctx.fillStyle="#ece3cf"; ctx.fill();
+    } else if(!small){
+      ctx.beginPath(); ctx.arc(cx,cy,Math.max(1,S*0.5),0,7); ctx.fillStyle="rgba(236,227,207,.55)"; ctx.fill();
+    }
+  }
+}
+
+function startPlay(){ const A=ATLAS; if(!A) return; const t=T();
+  if(A.idx>=A.frames.length-1) A.idx=0;
+  A.playing=true; document.getElementById("mapPlay").textContent=t.atlasPause;
+  drawFrame(A.idx);
+  A.timer=setInterval(()=>{ if(A.idx>=A.frames.length-1){ stopPlay(); return; } drawFrame(A.idx+1); }, 1100);
+}
+function stopPlay(){ if(!ATLAS) return; ATLAS.playing=false; if(ATLAS.timer){ clearInterval(ATLAS.timer); ATLAS.timer=null; }
+  const b=document.getElementById("mapPlay"); if(b) b.textContent=T().atlasPlay; }
+
+function wireMapTip(){
+  const A=ATLAS; if(!A) return; const cv=A.cv, tip=document.getElementById("mapTip");
+  cv.onmousemove=ev=>{
+    const r=cv.getBoundingClientRect();
+    const hx=Math.floor((ev.clientX-r.left)/r.width*A.W);
+    const hy=Math.floor((ev.clientY-r.top)/r.height*A.H);
+    const year=A.frames[A.idx].y; let found=null, bd=9;
+    for(const c of A.cities){ if(c.f>year) continue; if(c.r>=0&&c.r<=year) continue; if(!c.cap&&!c.pc) continue;
+      const d=Math.abs(c.x-hx)+Math.abs(c.y-hy); if(d<bd){bd=d;found=c;} }
+    if(found){ tip.textContent=clean(found.n); tip.style.left=((found.x+0.5)/A.W*100)+"%";
+      tip.style.top=((found.y+0.5)/A.H*100)+"%"; tip.classList.add("on"); }
+    else tip.classList.remove("on");
+  };
+  cv.onmouseleave=()=>tip.classList.remove("on");
+}
+
+function renderAnnals(){ const t=T(); const A=DATA.annals||[]; const w=document.getElementById("annalsWrap");
+  if(!A.length){ w.innerHTML=""; return; }   // graceful fallback: old exports без annals
+  const sorted=[...A].sort((a,b)=>((b.end-b.start)-(a.end-a.start))).slice(0,3);
+  let html=`<div style="font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:var(--gold);margin-bottom:8px">${esc(t.annalsTitle)}</div>`;
+  sorted.forEach(a=>{
+    const authors=(a.authors||[]).map(x=>clean(x.name)).slice(0,4).join(", ");
+    html+=`<details style="margin-bottom:8px;border-left:2px solid var(--gold-soft);padding-left:10px">`+
+      `<summary style="cursor:pointer;color:var(--vellum)"><b>${clean(a.title)}</b> · ${fmt(a.start)}–${a.active?"…":fmt(a.end)}${authors?` · ${esc(authors)}`:""}</summary>`+
+      `<div style="margin-top:6px">`+
+      (a.entries||[]).slice(0,14).map(e=>`<div style="margin:3px 0;color:var(--vellum-dim)"><span style="color:var(--gold-soft)">${fmt(e.year)}</span> ${clean(e.text)}</div>`).join("")+
+      `</div></details>`;
+  });
+  w.innerHTML=html;
+}
+function renderFaiths(){ const t=T(); const f=DATA.faiths||[]; const w=document.getElementById("faithWrap");
+  if(!f.length){ w.innerHTML=""; return; }
+  w.innerHTML=`<div style="font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:var(--gold);margin-bottom:8px">${esc(t.faiths)}</div>`+
+    `<div class="faiths">`+f.map(x=>`<span class="faith ${x.dark?"dark":""}">${clean(x.name)}${x.founded?` · ${fmt(x.founded)}`:""}${x.forgotten>0?`–${fmt(x.forgotten)}`:""}</span>`).join("")+`</div>`;
+}
+function jumpTo(id){ const el=document.getElementById(id); if(!el) return; el.scrollIntoView({behavior:"smooth",block:"center"}); flash(el); }
+function flash(el){ el.classList.add("hot"); setTimeout(()=>el.classList.remove("hot"),1800); }
+function wireScrollSpy(){ const segs=[...document.querySelectorAll(".age-seg")]; const secs=[...document.querySelectorAll(".chapter")];
+  if(!("IntersectionObserver" in window)||!secs.length) return;
+  const io=new IntersectionObserver(es=>{es.forEach(e=>{ if(e.isIntersecting){ const i=secs.indexOf(e.target);
+    segs.forEach((s,j)=>s.classList.toggle("active",j===i)); } });},{rootMargin:"-20% 0px -70% 0px"});
+  secs.forEach(s=>io.observe(s));
+}
+
+// ---- file loading + language toggle ----
+function readFile(file){ const r=new FileReader();
+  r.onload=()=>{ try{ const d=JSON.parse(r.result); d.__src=file.name; load(d,file.name); }
+    catch(err){ alert((LANG==="ru"?"Это не читаемый chronicle.json: ":"Not a readable chronicle.json: ")+err.message); } };
+  r.readAsText(file); }
+document.getElementById("openBtn").onclick=()=>document.getElementById("file").click();
+document.getElementById("file").onchange=e=>{ if(e.target.files[0]) readFile(e.target.files[0]); };
+document.getElementById("demoBtn").onclick=()=>loadDemo();
+document.getElementById("langToggle").onclick=()=>{ LANG = (LANG==="en"?"ru":"en"); if(DATA) load(DATA); };
+["dragenter","dragover"].forEach(ev=>document.addEventListener(ev,e=>{e.preventDefault();document.body.classList.add("dragover");}));
+["dragleave","drop"].forEach(ev=>document.addEventListener(ev,e=>{e.preventDefault();if(ev==="drop"||e.relatedTarget===null)document.body.classList.remove("dragover");}));
+document.addEventListener("drop",e=>{ const f=e.dataTransfer.files[0]; if(f) readFile(f); });
+
+function loadDemo(){ try{ const d=JSON.parse(document.getElementById("demo").textContent); d.__src=T().srcSample; load(d); }
+  catch(err){ document.getElementById("chapters").innerHTML='<p class="empty">demo failed</p>'; } }
+applyStatic(); loadDemo();
+</script>
+</body>
+</html>

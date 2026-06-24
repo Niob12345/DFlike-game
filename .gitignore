@@ -1,0 +1,18 @@
+# Built binaries
+worldsim/chronicle
+worldsim/hs
+worldsim/tests/rt
+worldsim/tools/worldreport
+
+# Build / scratch outputs
+*.o
+*.out
+/tmp/wf_std/
+
+# Godot port build artifacts
+worldsim/godot_port/gdextension/godot-cpp/
+worldsim/godot_port/**/*.os
+worldsim/godot_port/**/*.so
+
+# OS / editor
+.DS_Store
