@@ -4029,8 +4029,17 @@ if(typeof buildLegend==='function'){
   }; window.buildLegend=buildLegend; }catch(e){}
 }
 
+/* ---------- автозагрузка хроники по URL (?chronicle=out/chronicle.json) ---------- */
+function autoLoadFromURL(){
+  try{ const f=new URLSearchParams(location.search).get('chronicle'); if(!f) return;
+    fetch(f).then(r=>{ if(!r.ok) throw new Error(r.status); return r.json(); })
+            .then(j=>ingestChronicle(j))
+            .catch(e=>console.warn('autoload chronicle failed (нужен локальный сервер):',e.message)); }
+  catch(e){}
+}
+
 /* ---------- старт ---------- */
-function boot(){ injectButtons(); buildBar(); updateBar();
+function boot(){ injectButtons(); buildBar(); updateBar(); autoLoadFromURL();
   console.log('%c✔ Worldforge: вкладка «Страны» — политическая карта во времени (загрузите chronicle.json)','color:#b0883a'); }
 if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',boot); else boot();
 

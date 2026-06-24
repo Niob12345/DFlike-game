@@ -1,0 +1,105 @@
+# Запуск Worldforge на ПК — инструкция
+
+Три способа запустить проект как программу на компьютере — от самого быстрого к
+самому «настоящему десктопному». Зависимости минимальны.
+
+| Способ | Что это | Нужно |
+|---|---|---|
+| **A. Движок-CLI** | нативная программа: генерит мир и печатает летопись | `g++` (C++17) |
+| **B. Карта в браузере** | политическая карта во времени + дороги/маршруты | `g++`, `python3`, браузер |
+| **C. Десктоп-приложение (Godot)** | настоящий нативный GUI (не HTML) | Godot 4.3 + `scons` + `godot-cpp` |
+
+---
+
+## A. Движок как нативная программа (быстрее всего)
+
+Движок уже **является программой для ПК** — это C++-бинарник, никакого HTML.
+
+```bash
+cd worldsim
+make                 # или: bash build.sh   → ./chronicle, ./hs, tests/rt
+# случайный мир на 10 000 лет (печатает выбранный seed):
+./chronicle map/world_large.world 0 --years 10000 --random 5
+# конкретный seed и даты-срезы:
+./chronicle map/world_medium.world 7 1200 2800 4100
+```
+Windows (MinGW-w64):
+```bat
+g++ -std=c++17 -O2 src\chronicle.cpp -Isrc -o chronicle.exe
+chronicle.exe map\world_large.world 0 --years 10000
+```
+Полезные ключи: `--years N`, `--range LO HI`, `--random K`, `--export-json FILE`,
+`--map-interval N` (шаг кадров политической карты, по умолчанию 50; работает с
+`--export-json`).
+
+---
+
+## B. Интерактивная политическая карта в браузере
+
+### Один клик
+```bash
+cd worldsim
+./desktop/play.sh                      # большой мир, 8000 лет (seed случайный)
+./desktop/play.sh 271828 10000         # свой seed и срок
+```
+Windows: `desktop\play.bat 271828 10000`
+
+Скрипт сам соберёт движок, сгенерирует мир (`viewer/out/chronicle.json`), поднимет
+локальный сервер и откроет браузер. В продьюсере выберите размер мира **large
+(500×300)** (чтобы совпало с large-картой) → вкладка **«Страны»** (история подгрузится
+автоматически) → `⏯`. Тумблеры: **Маршруты**, **Дороги**, **Племёна**.
+
+> Локальный сервер нужен, чтобы браузер мог автоматически подгрузить JSON
+> (`?chronicle=…`); открытие HTML напрямую (file://) этого не позволяет — тогда
+> загрузите `chronicle.json` кнопкой **«⤓ Хроника»** вручную.
+
+### Вручную (полное совпадение карты и истории)
+```bash
+make
+./chronicle map/world_large.world 271828 --years 8000 --map-interval 50 --export-json out.json
+# открыть viewer/worldforge_mod.html в браузере → вкладка «Страны» → «⤓ Хроника» → out.json
+```
+
+---
+
+## C. Десктоп-приложение (Godot) — настоящий GUI, не HTML
+
+В репозитории есть **порт на Godot** (`godot_port/`): он встраивает тот же движок
+(`hexengine.hpp`) как GDExtension и рисует карту нативно — это полноценное приложение
+для Windows/Linux/macOS.
+
+```bash
+# 1) бинды Godot (godot-cpp) — ветка под вашу версию редактора (4.3):
+bash godot_port/fetch_godot_cpp.sh 4.3
+# 2) собрать расширение:
+cd godot_port/gdextension
+scons platform=linux   target=template_release      # или windows / macos
+# 3) открыть проект godot_port/worldforge в Godot 4.3 и запустить (F5).
+#    Экспорт в .exe/.app/.bin — через меню Project ▸ Export.
+```
+Нужны: **Godot 4.3** (редактор), **SCons** (`pip install scons`), компилятор C++17,
+доступ к GitHub (для клона `godot-cpp`). Подробности — в `GODOT_BUILD_RU.md`.
+
+> Примечание: в облачной песочнице этой сессии порт собрать нельзя (клон `godot-cpp`
+> с GitHub заблокирован сетевой политикой, нет рантайма Godot). На обычном ПК с
+> установленным Godot он собирается по шагам выше.
+
+---
+
+## PDF-отчёт (опционально)
+```bash
+make report
+./tools/worldreport map/world_large.world 271828 --years 10000 \
+     --dates 600,2500,5000,7500,9500 --out report.json
+python3 tests/make_report_pdf.py report.json report.pdf 271828   # нужен reportlab/pdf2image/pypdf
+```
+
+## Зависимости по ОС
+- **Linux:** `g++`, `python3` (для способа B), опц. `scons`+Godot (C). `sudo apt install g++ python3`.
+- **macOS:** Xcode CLT (`xcode-select --install`), `python3`; для C — Godot + `pip install scons`.
+- **Windows:** MinGW-w64 (`g++`), Python; для C — Godot 4.3 + `pip install scons`.
+
+## Итог
+- Нужна «программа прямо сейчас» → **способ A** (CLI) или **B** (карта в браузере, один клик).
+- Нужно **полноценное десктоп-приложение (не HTML)** → **способ C** (Godot-порт),
+  собирается на ПК с тулчейном Godot.

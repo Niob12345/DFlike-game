@@ -1,8 +1,14 @@
 # Built binaries
 worldsim/chronicle
+worldsim/chronicle.exe
 worldsim/hs
 worldsim/tests/rt
 worldsim/tools/worldreport
+worldsim/tools/probe_races
+worldsim/tools/probe_territory
+
+# Launcher output (generated worlds for the viewer)
+worldsim/viewer/out/
 
 # Build / scratch outputs
 *.o
