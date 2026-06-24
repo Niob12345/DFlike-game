@@ -1859,7 +1859,7 @@ struct HexSystems {
         // WORLD_THREATS §10.2 defeatMode + §13.1 returnYear — pure display (sf),
         // never touches D.rng; sets up remnant/return lore without altering balance.
         {
-            RNG df((uint64_t)(g.id+5)*0x9E3779B97F4A7C15ULL ^ (uint64_t)(D.year*40503u)+17);
+            RNG df((uint64_t)(g.id+5)*0x9E3779B97F4A7C15ULL ^ ((uint64_t)(D.year*40503u)+17));
             auto wpick=[&](std::vector<std::pair<std::string,int>> w)->std::string{
                 int tot=0; for(auto&p:w) tot+=p.second; int r=(int)df.below((uint32_t)std::max(1,tot));
                 for(auto&p:w){ if(r<p.second) return p.first; r-=p.second; } return w.back().first; };

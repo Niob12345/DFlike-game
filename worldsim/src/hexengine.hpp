@@ -77,8 +77,12 @@ struct HexEngine : HexSystems<HexEngine> {
     // moment an age turns. Pure OUTPUT — it makes no RNG calls and writes nothing to
     // stdout, so stdout/JSON stay byte-identical for a given seed. int16_t is safe:
     // a state id never approaches 32767 even over a 10000-year large-map run.
-    struct OwnerSnapshot { int year; std::vector<int16_t> owner; };
-    std::vector<OwnerSnapshot> ownerSnapshots;   // aligned 1:1 with `eras`
+    struct OwnerSnapshot { int year; bool key=false; std::vector<int16_t> owner; };
+    std::vector<OwnerSnapshot> ownerSnapshots;   // era keyframes + optional regular ticks
+    // M3: regular-interval political snapshots for a smooth border animation.
+    // 0 = off (only era keyframes, the original behaviour). Set by the host
+    // (chronicle.cpp `--map-interval`). Pure OUTPUT — capture makes no RNG calls.
+    int mapSnapInterval = 0;
     EraResolver eraResolver;     // pure state machine — deterministic, no RNG
     double divinePotency = 1.0;  // descent-clock 1→0; carries the LENGTH of the primary ages
     int eraPhase = 0;            // (legacy, unused by the new resolver)
@@ -1029,15 +1033,21 @@ struct HexEngine : HexSystems<HexEngine> {
     // a sub-period turn; map frames are aligned with sub-periods (finer than macro).
     void pushSubEra(const std::string& name,const std::string& tone){
         subEras.push_back({year,name,tone,(int)eras.size()-1});
-        captureOwnerSnapshot();    // M1: one map frame per sub-period boundary
+        captureOwnerSnapshot(true); // M1: one map frame per sub-period boundary (keyframe)
         chron.log(year,"era","──── "+name+" ────");
     }
     // M1: snapshot current hex ownership. Pure read of `hexOwner` — no RNG, no log.
-    void captureOwnerSnapshot(){
-        OwnerSnapshot s; s.year=year;
+    void captureOwnerSnapshot(bool keyframe=false){
+        OwnerSnapshot s; s.year=year; s.key=keyframe;
         s.owner.resize(hexOwner.size());
         for(size_t i=0;i<hexOwner.size();++i) s.owner[i]=(int16_t)hexOwner[i];
         ownerSnapshots.push_back(std::move(s));
+    }
+    // M3: regular-interval frame, deduped against an era keyframe taken the same year.
+    void captureOwnerSnapshotPeriodic(){
+        if(mapSnapInterval<=0 || (year % mapSnapInterval)!=0) return;
+        if(!ownerSnapshots.empty() && ownerSnapshots.back().year==year) return;
+        captureOwnerSnapshot(false);
     }
     // Найти доминирующего гегемона (для украшения имён динамических эпох) — без RNG.
     int dominantHegemon(){
@@ -1215,6 +1225,7 @@ struct HexEngine : HexSystems<HexEngine> {
         updateGlobalThreats();
         updatePeoples();           // вымирание народов при тяжёлой године
         updateEras();              // смена мировых эпох
+        captureOwnerSnapshotPeriodic(); // M3: регулярный кадр границ (display-only)
         updateWorldEvents();       // V: случайные события (легенды/чудеса/омены/двор)
         updateChronicles();        // внутримировые летописи (после всех событий года)
         year++;

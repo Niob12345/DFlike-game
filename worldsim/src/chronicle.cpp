@@ -158,11 +158,12 @@ static void exportMapSection(HexEngine& eng, std::ofstream& f){
     // --- era frames + a final present-day frame ---
     f << "    \"frames\": [\n";
     for(size_t i=0;i<eng.ownerSnapshots.size();++i){ auto& s=eng.ownerSnapshots[i];
-        f << "      {\"y\": " << s.year << ", \"rle\": "; writeRLE(f, s.owner); f << "}";
+        f << "      {\"y\": " << s.year << ", \"key\": " << (s.key?1:0)
+          << ", \"rle\": "; writeRLE(f, s.owner); f << "}";
         f << ",\n";
     }
-    // present-day frame from the live map (year = total simulated length)
-    f << "      {\"y\": " << g_totalYears << ", \"rle\": "; writeRLE(f, eng.hexOwner); f << "}\n";
+    // present-day frame from the live map (year = total simulated length); a keyframe
+    f << "      {\"y\": " << g_totalYears << ", \"key\": 1, \"rle\": "; writeRLE(f, eng.hexOwner); f << "}\n";
     f << "    ],\n";
 
     // --- trade routes (geometry for the "Маршруты" overlay) ---
@@ -840,7 +841,9 @@ int main(int argc,char**argv){
     if (argc<3){
         fprintf(stderr,
           "usage: %s <map.world> <seed> [DATES...] [--years N] [--random K] [--range LO HI]\n"
+          "                 [--export-json FILE] [--map-interval N]\n"
           "  seed 0 = random (resolved seed is printed).\n"
+          "  --map-interval N: political-map snapshot every N years (default 50; with --export-json).\n"
           "  e.g. %s world_medium.world 7 1200 2800 4100\n"
           "       %s world_medium.world 0 --years 10000 --random 5\n",
           argv[0],argv[0],argv[0]);
@@ -850,13 +853,14 @@ int main(int argc,char**argv){
     uint64_t seed = std::strtoull(argv[2],nullptr,10);
 
     std::vector<int> dates;
-    int optYears=-1, optRandom=-1, rangeLo=-1, rangeHi=-1;
+    int optYears=-1, optRandom=-1, rangeLo=-1, rangeHi=-1, mapInterval=50;
     std::string exportJsonPath;
     for(int i=3;i<argc;++i){
         if(!std::strcmp(argv[i],"--years") && i+1<argc) optYears=std::atoi(argv[++i]);
         else if(!std::strcmp(argv[i],"--random") && i+1<argc) optRandom=std::atoi(argv[++i]);
         else if(!std::strcmp(argv[i],"--range") && i+2<argc){ rangeLo=std::atoi(argv[++i]); rangeHi=std::atoi(argv[++i]); }
         else if(!std::strcmp(argv[i],"--export-json") && i+1<argc) exportJsonPath=argv[++i];
+        else if(!std::strcmp(argv[i],"--map-interval") && i+1<argc) mapInterval=std::atoi(argv[++i]);
         else dates.push_back(std::atoi(argv[i]));
     }
     if (seed==0){ std::random_device rd; seed=((uint64_t)rd()<<32)^rd(); if(!seed)seed=1; }
@@ -893,6 +897,10 @@ int main(int argc,char**argv){
       printf("snapshot dates: %s\n", ds.empty()?"(none)":ds.c_str()); }
 
     HexEngine eng(seed, &m);
+    // M3: regular political-map snapshots only when exporting JSON (the viewer's
+    // smooth border animation reads them). Off otherwise → no extra memory, and
+    // stdout stays byte-identical for the determinism audit.
+    eng.mapSnapInterval = exportJsonPath.empty() ? 0 : std::max(0, mapInterval);
     eng.seedPeoples();
 
     std::vector<Snapshot> snaps;
