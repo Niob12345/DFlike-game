@@ -431,18 +431,55 @@ struct HexEngine : HexSystems<HexEngine> {
         auto civ=civilizedRaces(); auto sav=savageRaces();
         int civCount=rng.range(5,8);     // цивилизованные народы — основатели держав
         int savCount=rng.range(2,3);     // дикие народы — вечные враги/набеги
+        // FIX C: расы выбираются БЕЗ ПОВТОРОВ (пока хватает пула), чтобы мир
+        // стартовал расово разнообразным, а не с 3-4 дублирующимися расами.
+        // Если народов больше, чем рас в пуле, остаток берётся с повторами.
+        auto drawDistinct=[&](std::vector<std::string> pool, int n){
+            std::vector<std::string> out;
+            for(int i=0;i<n;++i){
+                if(pool.empty()) pool = (n==civCount)? civilizedRaces() : savageRaces();
+                int k=(int)rng.below((uint32_t)pool.size());
+                out.push_back(pool[k]); pool.erase(pool.begin()+k);
+            }
+            return out;
+        };
+        auto civPick=drawDistinct(civ, civCount);
+        auto savPick=drawDistinct(sav, savCount);
         for(int i=0;i<civCount;++i){ People p; p.id=(int)peoples.size();
-            p.race=rng.pick(civ); p.styleIndex=styleForRace(p.race);
+            p.race=civPick[i]; p.styleIndex=styleForRace(p.race);
             RNG sub=rng.fork(100+i); p.name=placeCore(sub,p.styleIndex); p.birthYear=0;
             peoples.push_back(p); }
         for(int i=0;i<savCount;++i){ People p; p.id=(int)peoples.size();
-            p.race=rng.pick(sav); p.styleIndex=styleForRace(p.race);
+            p.race=savPick[i]; p.styleIndex=styleForRace(p.race);
             RNG sub=rng.fork(170+i); p.name=placeCore(sub,p.styleIndex); p.birthYear=0;
             peoples.push_back(p); }
     }
 
     // id диких народов (кэш строится лениво) — для смещения фронтирных племён.
     bool peopleSavage(int pid){ return pid>=0 && pid<(int)peoples.size() && isSavageRace(peoples[pid].race); }
+
+    // FIX A (этногенез): ветвь существующего народа становится НОВЫМ народом —
+    // та же раса, новая культура/имя. Применяется, когда колония/диаспора долго
+    // живёт врозь от метрополии. Новый народ рождается в `year` (защита «<60 лет»
+    // от вымирания действует), что и даёт замену естественной убыли народов.
+    int divergeIntoNewPeople(State& s, const std::string& reason){
+        if(s.dominantPeople<0 || s.dominantPeople>=(int)peoples.size()) return -1;
+        std::string race  = peoples[s.dominantPeople].race;
+        int         style = peoples[s.dominantPeople].styleIndex;
+        std::string parentDem = demonym(peoples[s.dominantPeople].name);
+        People np; np.id=(int)peoples.size(); np.race=race; np.styleIndex=style;
+        RNG sub=rng.fork(990000u + (uint32_t)s.id*131u + (uint32_t)year);
+        np.name=placeCore(sub, style); np.birthYear=year;
+        peoples.push_back(np);            // ← может реаллоцировать; ссылки на peoples выше не используем
+        int npid=np.id;
+        s.dominantPeople=npid;
+        if(std::find(s.peoples.begin(),s.peoples.end(),npid)==s.peoples.end()) s.peoples.push_back(npid);
+        chron.log(year,"epic","==== A NEW PEOPLE EMERGES ==== The "+demonym(np.name)+" ("+race+
+            "), once "+parentDem+", "+reason+".");
+        return npid;
+    }
+    // Текущее число живых народов (для гейтинга этногенеза — пополнять, не плодить).
+    int livePeopleCount() const { int n=0; for(auto&p:peoples) if(!p.extinct) ++n; return n; }
 
     // выбрать народ заданного выравнивания (с откатом на любой). Вымершие народы
     // (extinct) исключаются — их кровь не возрождается.
@@ -989,7 +1026,10 @@ struct HexEngine : HexSystems<HexEngine> {
     // ===================================================================
     // ВЫМИРАНИЕ НАРОДОВ — раса может исчезнуть целиком, если мир достаточно жесток
     // (мировой тёмный век / активная мировая угроза / надломленный мир).
+    // FIX B: пол по числу различных живых цивилизованных рас — мир не скатывается
+    // к моно-расовости (раньше к середине истории оставалась 1 цив-раса).
     // ===================================================================
+    static constexpr int CIV_RACE_FLOOR = 4;
     void updatePeoples(){
         if(year<80) return;   // народам нужно время осесть — не вымираем в колыбели мира
         bool darkOrThreat = (worldDarkUntil>=0 && year<worldDarkUntil) || activeGlobalThreat();
@@ -1003,10 +1043,22 @@ struct HexEngine : HexSystems<HexEngine> {
             for(int p:s.peoples) if(p>=0&&p<(int)peoples.size()) presence[p]+=1; }
         int livePeoples=0; for(auto&p:peoples) if(!p.extinct) ++livePeoples;
         bool apoc=false; for(auto&g:globalThreats) if(!g.defeated && g.menace>30) apoc=true;
+        // FIX B: число различных ЖИВЫХ цивилизованных рас (для пола разнообразия).
+        auto civRaceCount=[&](){ std::set<std::string> r;
+            for(auto&q:peoples) if(!q.extinct && !isSavageRace(q.race)) r.insert(q.race);
+            return (int)r.size(); };
         for(auto&p:peoples){ if(p.extinct) continue;
             if(presence[p.id]>0) continue;            // ещё есть держава/община этой крови
             if((year-p.birthYear)<60) continue;       // молодой народ ещё не успел осесть
             if(livePeoples<=3) break;                 // мир никогда не пустеет полностью
+            // FIX B: не стирать ПОСЛЕДНИЙ народ цивилизованной расы, пока живых
+            // цив-рас мало — иначе мир скатывается к 1-2 расам. Дикие расы и расы,
+            // у которых есть другой живой народ той же крови, вымирать могут.
+            if(!isSavageRace(p.race)){
+                bool lastOfRace=true;
+                for(auto&q:peoples) if(!q.extinct && q.id!=p.id && q.race==p.race){ lastOfRace=false; break; }
+                if(lastOfRace && civRaceCount()<=CIV_RACE_FLOOR) continue;   // пощадить — хранитель расы
+            }
             double sev = activeGlobalThreat()?0.012:0.004;
             if(worldHealth()<0.2) sev*=2.0;
             if(apoc) sev*=1.6;

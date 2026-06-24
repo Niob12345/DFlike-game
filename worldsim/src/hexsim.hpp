@@ -2498,6 +2498,14 @@ struct HexSystems {
                 continue;
             }
             int age=D.year-c.colonyFoundedYear;
+            // FIX A (этногенез): давно осевшая, населённая колония прорастает в
+            // собственный народ (та же раса, новая культура) — даже оставаясь
+            // лояльной. Гейт: не во время нашествия и пока народов не слишком много.
+            if (age>200 && c.population>20 && !D.activeGlobalThreat()
+                && D.livePeopleCount()<11 && D.rng.chance(0.012)){
+                D.divergeIntoNewPeople(c, "having dwelt apart for "+std::to_string(age)+
+                    " years, grew into a people of their own");
+            }
             // зрелая, населённая, далёкая колония тянется к независимости
             double revoltP = 0.0;
             if (age>40) revoltP += 0.01;
@@ -2514,6 +2522,9 @@ struct HexSystems {
                 c.name=newName;
                 addEnemy(c.id,c.motherland); // отношения испорчены
                 c.motherland=-1;
+                // FIX A: обретение независимости часто рождает и новую нацию
+                if (!D.activeGlobalThreat() && D.livePeopleCount()<11 && D.rng.chance(0.35))
+                    D.divergeIntoNewPeople(c, "won its independence and forged a new identity");
             }
         }
     }
