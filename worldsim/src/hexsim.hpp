@@ -3331,7 +3331,7 @@ struct HexSystems {
     // или -1. Среди разгромленных предпочитаем ближайшее по возрасту к подсказке
     // логова (suggestedAgeYears), чтобы дата примерно совпала.
     int matchPastInvasion(const std::string& lairKind,int suggestedAge){
-        auto& D=self(); int best=-1; long bestErr=1L<<60;
+        auto& D=self(); int best=-1; long long bestErr=1LL<<60;   // 64-бит: на Windows long 32-битный
         for(int i=0;i<(int)D.globalThreats.size();++i){
             auto& g=D.globalThreats[i];
             if(!g.defeated) continue;            // разгромлено героями

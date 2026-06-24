@@ -68,6 +68,15 @@ make
 (`hexengine.hpp`) как GDExtension и рисует карту нативно — это полноценное приложение
 для Windows/Linux/macOS.
 
+### Готовый Windows .exe (без установки Godot)
+Самодостаточный `Worldforge.exe` (рантайм встроен) + рядом `libworldforge.windows.
+template_release.x86_64.dll` — двойной клик, и всё. Собрать самому (кросс-компиляция
+из Linux: нужны `mingw-w64`, `scons`, `curl`):
+```bash
+./desktop/build_windows_exe.sh     # → godot_port/worldforge/dist/Worldforge.exe (+ .dll)
+```
+Держите `.exe` и `.dll` в одной папке.
+
 ### Сразу запустить — один лаунчер (Linux/macOS)
 ```bash
 cd worldsim

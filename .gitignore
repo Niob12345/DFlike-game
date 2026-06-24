@@ -28,3 +28,8 @@ worldsim/godot_port/**/*.sconsign.dblite
 
 # Godot project import cache (auto-generated)
 worldsim/godot_port/worldforge/.godot/
+
+# Windows export artifacts (built by desktop/build_windows_exe.sh)
+worldsim/godot_port/worldforge/dist/
+worldsim/godot_port/**/*.dll
+worldsim/godot_port/**/*.exe
