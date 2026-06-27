@@ -4,7 +4,14 @@ extends Control
 #  Меню настроек мира  ->  Worldforge.generate(map, seed, years, director)
 #  ->  мировой вид: карта стран по годам (скраббер) + энциклопедия с
 #      кликабельными странами/правителями. Один сид -> один и тот же мир.
+#
+#  Версия по логике semver: MAJOR.MINOR.PATCH.
+#   0.1 порт-движок · 0.2 карта-во-времени · 0.3 дороги/маршруты/этногенез ·
+#   0.4 десктоп .exe + история по годам + хук локальной карты (hex_info).
+#  Код держим модульным (отдельные _build_*/_render_*/_on_*) для дальнейшего
+#  расширения: новые вкладки/панели добавляются как самостоятельные функции.
 # =====================================================================
+const VERSION := "0.4.0"
 
 const TONES := {
 	"creation": Color("6fcaa6"), "gods": Color("d8b24a"), "myth": Color("a98be0"),
@@ -52,6 +59,9 @@ var figs_by_id := {}                # id -> legend Dictionary
 var cur_frame := -1
 var tex_cache := {}                 # frame_index -> ImageTexture
 var selected_state := -1
+var enc_mode := "overview"          # "overview" | "year" — режим левой панели
+var overview_btn: Button
+var year_mode_btn: Button
 
 # ---------------------------------------------------------------- ready
 func _ready() -> void:
@@ -63,6 +73,21 @@ func _ready() -> void:
 	else:
 		status.text = "Расширение Worldforge не загружено — соберите его (см. GODOT_BUILD_RU.md)."
 	_discover_maps()
+	_build_version_badge()
+
+# маленькая версия в правом-нижнем углу (поверх всего)
+func _build_version_badge() -> void:
+	var v := Label.new()
+	v.text = "Worldforge v" + VERSION
+	v.add_theme_color_override("font_color", MUTED)
+	v.add_theme_font_size_override("font_size", 11)
+	v.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	v.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	v.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	v.position = Vector2(-148, -22)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.z_index = 100
+	add_child(v)
 
 func _process(delta: float) -> void:
 	if playing and world_root and world_root.visible and frames.size() > 1:
@@ -146,10 +171,16 @@ func _discover_maps() -> void:
 		while fn != "":
 			if fn.ends_with(".world"):
 				maps.append({"name": fn, "path": _ensure_on_disk("res://map/" + fn)})
-				map_option.add_item(fn)
+				map_option.add_item(_map_label(fn))
 			fn = dir.get_next()
 	if maps.is_empty():
 		status.text = "Не найдены карты res://map/*.world (скопируйте их из map/)."
+
+func _map_label(fn: String) -> String:
+	if fn.contains("large"): return "Большая (500×300) — " + fn
+	if fn.contains("medium"): return "Средняя (280×168) — " + fn
+	if fn.contains("modular"): return "Модульная — " + fn
+	return fn
 
 func _ensure_on_disk(res_path: String) -> String:
 	var dst := "user://" + res_path.get_file()
@@ -243,6 +274,7 @@ func _build_world() -> void:
 	play_btn = Button.new(); play_btn.text = "▶"; play_btn.pressed.connect(_toggle_play); hb.add_child(play_btn)
 
 	var save_btn := Button.new(); save_btn.text = "💾 Сохранить историю"; save_btn.pressed.connect(_on_save); hb.add_child(save_btn)
+	var saveworld_btn := Button.new(); saveworld_btn.text = "🗺 Сохранить мир"; saveworld_btn.tooltip_text = "Сохранить карту (.world) и историю в папку worlds/"; saveworld_btn.pressed.connect(_on_save_world); hb.add_child(saveworld_btn)
 
 	# тело: карта | энциклопедия
 	var split := HSplitContainer.new(); split.size_flags_vertical = Control.SIZE_EXPAND_FILL; split.split_offset = 640
@@ -261,6 +293,14 @@ func _build_world() -> void:
 
 	var right := VBoxContainer.new(); right.add_theme_constant_override("separation", 4); right.custom_minimum_size = Vector2(420, 0)
 	split.add_child(right)
+	# переключатель режима левой панели: Обзор всей истории / Хроника выбранного года
+	var modebar := HBoxContainer.new(); modebar.add_theme_constant_override("separation", 6)
+	overview_btn = Button.new(); overview_btn.text = "Обзор истории"; overview_btn.toggle_mode = true; overview_btn.button_pressed = true
+	overview_btn.pressed.connect(func(): _set_enc_mode("overview"))
+	year_mode_btn = Button.new(); year_mode_btn.text = "Хроника года"; year_mode_btn.toggle_mode = true
+	year_mode_btn.pressed.connect(func(): _set_enc_mode("year"))
+	modebar.add_child(overview_btn); modebar.add_child(year_mode_btn)
+	right.add_child(_margin(modebar))
 	enc = _make_rich(); enc.size_flags_vertical = Control.SIZE_EXPAND_FILL; enc.meta_clicked.connect(_on_meta)
 	var encm := _margin(enc); encm.size_flags_vertical = Control.SIZE_EXPAND_FILL; right.add_child(encm)
 	detail = _make_rich(); detail.custom_minimum_size = Vector2(0, 220); detail.meta_clicked.connect(_on_meta)
@@ -290,6 +330,15 @@ func _on_year_changed() -> void:
 	if fi != cur_frame:
 		cur_frame = fi
 		map_tex.texture = _frame_texture(fi)
+	if enc_mode == "year":
+		_render_year(year)
+
+func _set_enc_mode(m: String) -> void:
+	enc_mode = m
+	if overview_btn: overview_btn.button_pressed = (m == "overview")
+	if year_mode_btn: year_mode_btn.button_pressed = (m == "year")
+	if m == "overview": _render_overview()
+	else: _render_year(int(year_slider.value))
 
 func _frame_texture(fi: int) -> ImageTexture:
 	if tex_cache.has(fi): return tex_cache[fi]
@@ -328,12 +377,41 @@ func _on_map_input(ev: InputEvent) -> void:
 		var lx: float = (ev.position.x - ox) / sc
 		var ly: float = (ev.position.y - oy) / sc
 		if lx < 0 or ly < 0 or lx >= mw or ly >= mh: return
-		var i := int(ly) * mw + int(lx)
-		var owner: PackedInt32Array = frames[cur_frame]["owner"]
-		if i < owner.size() and owner[i] >= 0:
-			_show_state(owner[i])
-		else:
-			detail.text = "[i][color=#9387ac]Ничейные земли (год %d).[/color][/i]" % int(year_slider.value)
+		_show_hex(int(lx), int(ly))
+
+# Инфо гекса (хук будущего генератора ЛОКАЛЬНОЙ карты — «высадка»).
+func _show_hex(x: int, y: int) -> void:
+	if wf == null: return
+	var h: Dictionary = wf.hex_info(x, y)
+	if h.has("error"):
+		detail.text = "[color=#9387ac]%s[/color]" % str(h["error"]); return
+	var b := "[font_size=20][color=%s]Гекс (%d, %d)[/color][/font_size]\n" % [_hx(GOLD), x, y]
+	b += "[color=#bcae93]%s[/color]" % _strip(str(h.get("biomeName", "")))
+	if not bool(h.get("ocean", false)):
+		b += "  [color=#9387ac]· %.0f м · %.1f°C · влажн. %.2f · плодор. %.2f[/color]" % [
+			float(h.get("elevation_m", 0)), float(h.get("tempC", 0)), float(h.get("moisture", 0)), float(h.get("fertility", 0))]
+	b += "\n"
+	var rc := int(h.get("riverClass", 0))
+	if rc > 0:
+		var rn: String = ["", "ручей", "река", "большая река"][clampi(rc, 0, 3)]
+		if bool(h.get("waterfall", false)): rn += " · водопад"
+		if bool(h.get("salineLake", false)): rn += " · солёное озеро"
+		b += "[color=#7fb0e6]%s[/color]\n" % rn
+	var rich := int(h.get("resourceRichness", 0))
+	if rich > 0: b += "[color=#cba45a]Богатство недр/ресурсов: %d[/color]\n" % rich
+	var fa: Dictionary = h.get("fauna", {})
+	var tags := []
+	if bool(fa.get("bigGame", false)): tags.append("крупная дичь")
+	if bool(fa.get("rareMagical", false)): tags.append("редкая/магическая фауна")
+	if bool(fa.get("marineHarvest", false)): tags.append("морской промысел")
+	if tags.size() > 0: b += "[color=#bcae93]Фауна:[/color] %s\n" % ", ".join(tags)
+	var owner := int(h.get("owner", -1))
+	if owner >= 0: b += "[color=#bcae93]Владелец:[/color] %s\n" % _state_link(owner)
+	else: b += "[color=#9387ac]Ничейные земли.[/color]\n"
+	if h.has("tribe"): b += "[color=#bcae93]Племя:[/color] %s\n" % _strip(str(h["tribe"]))
+	b += "\n[i][color=#6f6a86]▶ Высадка: локальная карта этого гекса — генератор в разработке (хук hex_info готов).[/color][/i]"
+	detail.text = b
+	detail.scroll_to_line(0)
 
 # ---------------------------------------------------- ТЕКСТ / ЭНЦИКЛОПЕДИЯ
 func _hx(c: Color) -> String: return "#" + c.to_html(false)
@@ -396,6 +474,72 @@ func _render_overview() -> void:
 			b += "  • %s [color=#9387ac](%s–%s)[/color]\n" % [_state_link(int(s["id"])), str(s["founded"]), str(s["ended"])]
 	enc.text = b
 	enc.scroll_to_line(0)
+
+# ---- ХРОНИКА ГОДА: что происходит в мире в выбранный год + глобальные события ----
+func _render_year(year: int) -> void:
+	var b := "[font_size=24][color=%s]Хроника года %d[/color][/font_size]\n" % [_hx(GOLD), year]
+	# эпоха года
+	for e in (data.get("eras", []) as Array):
+		if year >= int(e.get("start", 0)) and year <= int(e.get("end", 0)):
+			var tc := _tone(str(e.get("tone", "neutral")))
+			b += "[color=%s]Эпоха: %s[/color]  [i][color=#bcae93]%s[/color][/i]\n" % [_hx(tc), _strip(str(e.get("name", ""))), _strip(str(e.get("trigger", "")))]
+			break
+	# мировые угрозы, активные в этот год
+	var act := []
+	for t in (data.get("threats", []) as Array):
+		var st := int(t.get("start", -1)); var en := int(t.get("end", st))
+		if st >= 0 and st <= year and year <= max(en, st): act.append(t)
+	if act.size() > 0:
+		b += "\n[color=%s]☠ Мировые угрозы:[/color]\n" % _hx(CRIMSON)
+		for t in act:
+			b += "  • [color=%s]%s[/color] [color=#9387ac](%s–%s, %s)[/color]\n" % [_hx(CRIMSON), _strip(str(t.get("name", ""))), str(t.get("start", "")), str(t.get("end", "")), str(t.get("outcome", ""))]
+	# державы в этот год + правитель
+	var alive := []; var founded := []; var fell := []
+	for s in (data.get("states", []) as Array):
+		var f := int(s.get("founded", 0)); var en := int(s.get("ended", -1))
+		if f <= year and (en < 0 or en >= year):
+			alive.append(s)
+			if f == year: founded.append(s)
+		if en == year: fell.append(s)
+	b += "\n[color=%s]━━━ Державы в %d году ━━━[/color] [color=#9387ac](%d живых)[/color]\n" % [_hx(GOLD), year, alive.size()]
+	for s in alive.slice(0, min(30, alive.size())):
+		var ruler = _ruler_at(s, year)
+		var rs := ""
+		if ruler != null: rs = " — [color=#ece3cf]%s[/color] [color=#9387ac](%s)[/color]" % [_strip(str(ruler.get("name", ""))), str(ruler.get("archetype", ""))]
+		b += "  • %s%s\n" % [_state_link(int(s["id"])), rs]
+	if founded.size() > 0:
+		var fp := []
+		for s in founded: fp.append(_state_link(int(s["id"])))
+		b += "\n[color=#74c98a]Основаны в этот год:[/color] " + ", ".join(fp) + "\n"
+	if fell.size() > 0:
+		var dp := []
+		for s in fell: dp.append(_state_link(int(s["id"])))
+		b += "[color=%s]Пали в этот год:[/color] " % _hx(CRIMSON) + ", ".join(dp) + "\n"
+	# легенды года
+	var born := []; var died := []
+	for fg in (data.get("legends", []) as Array):
+		if int(fg.get("birth", 0)) == year: born.append(fg)
+		if int(fg.get("death", -1)) == year: died.append(fg)
+	if born.size() > 0 or died.size() > 0:
+		b += "\n[color=%s]━━━ Легенды ━━━[/color]\n" % _hx(GOLD)
+		if born.size() > 0:
+			var bp := []
+			for fg in born.slice(0, min(12, born.size())): bp.append(_fig_link(int(fg["id"])))
+			b += "[color=#74c98a]Родились:[/color] " + ", ".join(bp) + "\n"
+		if died.size() > 0:
+			var dpp := []
+			for fg in died.slice(0, min(12, died.size())): dpp.append(_fig_link(int(fg["id"])))
+			b += "[color=%s]Умерли:[/color] " % _hx(CRIMSON) + ", ".join(dpp) + "\n"
+	enc.text = b
+	enc.scroll_to_line(0)
+
+# правитель державы в заданный год (правители идут по возрастанию reignStart)
+func _ruler_at(s: Dictionary, year: int):
+	var cur = null
+	for r in (s.get("rulers", []) as Array):
+		if int(r.get("reignStart", 1 << 30)) <= year: cur = r
+		else: break
+	return cur
 
 func _show_state(id: int) -> void:
 	selected_state = id
@@ -464,3 +608,33 @@ func _on_save() -> void:
 	f.store_string(JSON.stringify(data, "\t")); f.close()
 	var abs_path := ProjectSettings.globalize_path(dst)
 	detail.text = "[color=#9387ac]История сохранена:[/color]\n[color=#cba45a]%s[/color]\n\n[color=#9387ac]Файл с секцией map можно открыть во вкладке «Страны» HTML-вьюера.[/color]" % abs_path
+
+# Сохранить ПОНРАВИВШИЙСЯ мир: копию карты (.world) + историю (JSON) в папку worlds/.
+func _on_save_world() -> void:
+	if data.is_empty(): detail.text = "[color=#9387ac]Сначала сгенерируйте мир.[/color]"; return
+	var meta: Dictionary = data.get("meta", {})
+	var base := "world_%d_%dy" % [int(meta.get("seed", 0)), int(meta.get("years", 0))]
+	# рядом с .exe (worlds/), при неудаче — в user://worlds/
+	var dir := OS.get_executable_path().get_base_dir() + "/worlds"
+	if not _ensure_dir(dir):
+		dir = ProjectSettings.globalize_path("user://worlds"); DirAccess.make_dir_recursive_absolute(dir)
+	var okj := _write_text(dir + "/" + base + ".chronicle.json", JSON.stringify(data, "\t"))
+	var okm := false
+	if maps.size() > 0:
+		var src: String = maps[map_option.selected].path
+		if src != "" and FileAccess.file_exists(src):
+			okm = _write_bytes(dir + "/" + base + ".world", FileAccess.get_file_as_bytes(src))
+	detail.text = "[color=#9387ac]Мир сохранён в папку:[/color]\n[color=#cba45a]%s[/color]\n\n[color=#bcae93]история: %s · карта: %s[/color]" % [
+		dir, ("✓" if okj else "✗"), ("✓" if okm else "✗")]
+
+func _ensure_dir(path: String) -> bool:
+	if DirAccess.dir_exists_absolute(path): return true
+	return DirAccess.make_dir_recursive_absolute(path) == OK
+func _write_text(path: String, s: String) -> bool:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null: return false
+	f.store_string(s); f.close(); return true
+func _write_bytes(path: String, b: PackedByteArray) -> bool:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null: return false
+	f.store_buffer(b); f.close(); return true

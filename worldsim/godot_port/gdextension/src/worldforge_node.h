@@ -11,6 +11,9 @@
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/string.hpp>
+#include <vector>
+
+namespace hist { class WorldMap; }
 
 namespace godot {
 
@@ -27,7 +30,18 @@ public:
     // Full simulation -> chronicle Dictionary (incl. map + states + rulers).
     Dictionary generate(const String &map_path, int seed, int years, bool use_director);
 
+    // HOOK для будущего генератора ЛОКАЛЬНОЙ карты: вся информация гекса глобальной
+    // карты (биом/высота/климат/река/ресурсы/фауна/владелец/племя) по (x,y).
+    Dictionary hex_info(int x, int y) const;
+
     String engine_version() const;
+
+private:
+    // Снимок последнего сгенерированного мира — чтобы hex_info() отдавал данные
+    // уже после generate(). Владеет копией карты + финальным слоем владения.
+    hist::WorldMap *m_map = nullptr;
+    std::vector<int> m_owner;
+    int m_w = 0, m_h = 0, m_years = 0, m_seed = 0;
 };
 
 } // namespace godot

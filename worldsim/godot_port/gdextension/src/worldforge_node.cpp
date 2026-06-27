@@ -50,11 +50,12 @@ static Array rleArray(const Vec &v) {
 void Worldforge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("generate", "map_path", "seed", "years", "use_director"),
                          &Worldforge::generate);
+    ClassDB::bind_method(D_METHOD("hex_info", "x", "y"), &Worldforge::hex_info);
     ClassDB::bind_method(D_METHOD("engine_version"), &Worldforge::engine_version);
 }
 
 Worldforge::Worldforge() {}
-Worldforge::~Worldforge() {}
+Worldforge::~Worldforge() { if (m_map) { delete m_map; m_map = nullptr; } }
 
 String Worldforge::engine_version() const {
     return String("Worldforge demo (deterministic C++ engine)");
@@ -76,6 +77,12 @@ Dictionary Worldforge::generate(const String &map_path, int seed, int years, boo
     e.directorEnabled = use_director;     // R: menu toggle
     e.seedPeoples();
     for (int y = 0; y < years; ++y) e.tick();
+
+    // HOOK: снимок мира для hex_info() (после симуляции) — карта + финальное владение.
+    if (m_map) { delete m_map; m_map = nullptr; }
+    m_map = new WorldMap(m);
+    m_owner.assign(e.hexOwner.begin(), e.hexOwner.end());
+    m_w = W; m_h = H; m_years = years; m_seed = seed;
 
     // ---- meta ----
     Dictionary meta;
@@ -228,4 +235,45 @@ Dictionary Worldforge::generate(const String &map_path, int seed, int years, boo
 
     out["map"] = mp2;
     return out;
+}
+
+// HOOK для будущего генератора ЛОКАЛЬНОЙ карты: вся информация гекса глобальной
+// карты по (x,y). Задействует «спящие» аксессоры WorldMap (richness/faunaAt/
+// aquiferAt/riverClass/isWaterfall/isSalineLake/alignedBiomeName/surroundingsName) —
+// чтобы локальный генератор мог строить сцену высадки со всем контекстом гекса.
+Dictionary Worldforge::hex_info(int x, int y) const {
+    using namespace hist;
+    Dictionary d;
+    if (!m_map || x < 0 || y < 0 || x >= m_w || y >= m_h) {
+        d["error"] = "no world generated yet, or coords out of range"; return d;
+    }
+    const WorldMap &M = *m_map;
+    const int i = y * m_w + x;
+    d["x"] = x; d["y"] = y; d["hex"] = i; d["w"] = m_w; d["h"] = m_h; d["worldSeed"] = m_seed; d["worldYears"] = m_years;
+    const bool ocean = M.isOcean(i);
+    d["ocean"] = ocean;
+    d["biome"] = (int)M.biome[i];
+    d["biomeName"] = String(M.alignedBiomeName(i).c_str());
+    d["surroundings"] = String(M.surroundingsName(i).c_str());
+    d["elevation_m"] = M.meters(i);
+    d["tempC"] = (double)M.tempC[i];
+    d["moisture"] = (double)M.moist[i];
+    d["fertility"] = (double)M.fertility[i];
+    d["resourceRichness"] = M.richness(i);
+    d["aquifer"] = M.aquiferAt(i);
+    d["riverClass"] = M.riverClass(i);   // 0 нет · 1 ручей · 2 река · 3 большая
+    d["waterfall"] = M.isWaterfall(i);
+    d["salineLake"] = M.isSalineLake(i);
+    // фауна/промыслы гекса
+    HexFauna f = M.faunaAt(i);
+    Dictionary fa;
+    fa["densityBucket"] = f.densityBucket; fa["bigGame"] = f.bigGame;
+    fa["rareMagical"] = f.rareMagical; fa["marineHarvest"] = f.marineHarvest;
+    Array prods; for (int p : f.products) prods.push_back(p); fa["products"] = prods;
+    d["fauna"] = fa;
+    // владелец-держава и племя
+    d["owner"] = (i < (int)m_owner.size()) ? m_owner[i] : -1;
+    const Tribe *tr = M.tribeOf(i);
+    if (tr) { d["tribe"] = String(tr->name.c_str()); }
+    return d;
 }
