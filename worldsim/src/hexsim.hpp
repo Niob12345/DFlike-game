@@ -155,20 +155,40 @@ struct HexSystems {
         for (auto& s : D.states) {
             if (s.ended>=0) continue;
             if (s.hexes.empty()) continue;
-            double drive = 0.04 + 0.0006*s.population + 0.002*(s.ethos.militarism-40);
+            // РЕАЛИСТИЧНАЯ ТЕРРИТОРИЯ (средневековая калибровка): держава прирастает к
+            // «целевому размеру» по уровню развития, заполняя пригодные земли ДО
+            // ЕСТЕСТВЕННЫХ ГРАНИЦ (соседи/океан/суровость), а не застывая крошечной.
+            // Гекс ≈ провинция: вождество ~десятки, королевство ~сотня, империя ~сотни.
+            static const int targetByDev[5] = {10, 20, 45, 80, 150};
+            int dv = s.devLevel<0?0:(s.devLevel>4?4:s.devLevel);
+            int sz = (int)s.hexes.size();
+            // 1 пусто .. ~0 заполнено; пол 0.10 — медленный прирост даже у цели, чтобы
+            // держава продолжала развиваться (территория↑ → развитие↑ → цель↑) и не
+            // застревала крошечной низкоразвитой (без этого пола миры не «раскручиваются»).
+            double fill = std::clamp(1.0 - (double)sz/(double)targetByDev[dv], 0.10, 1.0);
+            double drive = (0.11 + 0.0008*s.population + 0.0025*(s.ethos.militarism-40)) * fill;
             drive *= (0.4 + 0.6*era);
-            drive *= (s.stability>40?1.0:0.5);
+            drive *= (s.stability>40?1.0:0.6);
             // АСИММЕТРИЯ: племена расширяются медленно (они набегают, а не строят),
-            // оседлые/феодальные державы прирастают увереннее.
-            if (s.devLevel<=DEV_CHIEFDOM) drive *= 0.5;
-            else if (s.devLevel>=DEV_FEUDAL) drive *= 1.3;
-            if ((int)s.hexes.size()>14) drive *= 0.5;
-            // дикие орды — набеговые, а не строящие: после небольшого домена почти не растут
-            if (stateSavage(s) && (int)s.hexes.size()>10) drive *= 0.12;
-            if (!D.rng.chance(std::min(0.9, drive))) continue;
+            // оседлые/феодальные державы прирастают увереннее и дальше.
+            if (s.devLevel<=DEV_CHIEFDOM) drive *= 0.7;
+            else if (s.devLevel>=DEV_FEUDAL) drive *= 1.4;
+            // дикие орды — набеговые: небольшой домен, дальше почти не растут
+            if (stateSavage(s)){
+                double sfill = std::max(0.0, 1.0 - (double)sz/16.0);
+                drive = (0.06 + 0.002*(s.ethos.militarism-40)) * sfill * (0.4 + 0.6*era);
+            }
+            if (!D.rng.chance(std::min(0.95, drive))) continue;
 
             int bestHex=-1; double bestScore=-1e9;
-            for (int h : s.hexes) {
+            // ПРОИЗВОДИТЕЛЬНОСТЬ: у крупных держав сканируем не всю площадь, а
+            // вращающееся ОКНО гексов (фронтир — это периметр, а не вся область).
+            // Окно прокручивается между тиками → со временем охватывает всю границу.
+            const int n = (int)s.hexes.size();
+            const int window = (n > 96) ? 96 : n;
+            const int start = (n > 0) ? (s.scanCursor % n) : 0;
+            for (int wi = 0; wi < window; ++wi) {
+                int h = s.hexes[(start + wi) % n];
                 for (int nb : m.neigh(h)) {
                     int owner = D.hexOwner[nb];
                     // свободная земля — всегда кандидат; племенная — только для оседлых
@@ -204,6 +224,7 @@ struct HexSystems {
                     if (score>bestScore){bestScore=score; bestHex=nb;}
                 }
             }
+            s.scanCursor = (n > 0) ? (s.scanCursor + window) % n : 0;  // прокрутка окна
             if (bestHex>=0) {
                 int prevOwner = D.hexOwner[bestHex];
                 // АУДИТ: учёт мирного освоения суровых земель (лёд/пустыня/пики)
