@@ -1,0 +1,8 @@
+WORLDFORGE — генератор истории мира (Windows x64)
+
+ЗАПУСК: держите оба файла в ОДНОЙ папке и кликните Worldforge.exe:
+  - Worldforge.exe
+  - libworldforge.windows.template_release.x86_64.dll
+Установка Godot НЕ нужна. SmartScreen → «Подробнее» → «Выполнить в любом случае».
+
+В меню: выберите карту (размер), сид, число лет → «Сгенерировать мир».
