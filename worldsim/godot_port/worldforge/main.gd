@@ -7,11 +7,12 @@ extends Control
 #
 #  Версия по логике semver: MAJOR.MINOR.PATCH.
 #   0.1 порт-движок · 0.2 карта-во-времени · 0.3 дороги/маршруты/этногенез ·
-#   0.4 десктоп .exe + история по годам + хук локальной карты (hex_info).
+#   0.4 десктоп .exe + история по годам + хук локальной карты (hex_info) ·
+#   0.5 локальная гекс-карта высадки (плоскость; задел под раскопки/3D).
 #  Код держим модульным (отдельные _build_*/_render_*/_on_*) для дальнейшего
 #  расширения: новые вкладки/панели добавляются как самостоятельные функции.
 # =====================================================================
-const VERSION := "0.4.0"
+const VERSION := "0.5.0"
 
 const TONES := {
 	"creation": Color("6fcaa6"), "gods": Color("d8b24a"), "myth": Color("a98be0"),
@@ -62,6 +63,12 @@ var selected_state := -1
 var enc_mode := "overview"          # "overview" | "year" — режим левой панели
 var overview_btn: Button
 var year_mode_btn: Button
+
+# локальная карта («высадка»)
+const LOCAL_SIZE := 32              # 32×32 ячеек — баланс детализации/производительности
+var last_hex := Vector2i(-1, -1)    # последний выбранный гекс (для высадки)
+var local_root: Control
+var local_canvas                    # LocalCanvas (рисует гекс-плоскость)
 
 # ---------------------------------------------------------------- ready
 func _ready() -> void:
@@ -382,6 +389,7 @@ func _on_map_input(ev: InputEvent) -> void:
 # Инфо гекса (хук будущего генератора ЛОКАЛЬНОЙ карты — «высадка»).
 func _show_hex(x: int, y: int) -> void:
 	if wf == null: return
+	last_hex = Vector2i(x, y)
 	var h: Dictionary = wf.hex_info(x, y)
 	if h.has("error"):
 		detail.text = "[color=#9387ac]%s[/color]" % str(h["error"]); return
@@ -409,7 +417,7 @@ func _show_hex(x: int, y: int) -> void:
 	if owner >= 0: b += "[color=#bcae93]Владелец:[/color] %s\n" % _state_link(owner)
 	else: b += "[color=#9387ac]Ничейные земли.[/color]\n"
 	if h.has("tribe"): b += "[color=#bcae93]Племя:[/color] %s\n" % _strip(str(h["tribe"]))
-	b += "\n[i][color=#6f6a86]▶ Высадка: локальная карта этого гекса — генератор в разработке (хук hex_info готов).[/color][/i]"
+	b += "\n[url=land:%d,%d][font_size=16][color=%s]▶ Высадиться (локальная карта)[/color][/font_size][/url]" % [x, y, _hx(GOLD)]
 	detail.text = b
 	detail.scroll_to_line(0)
 
@@ -593,6 +601,44 @@ func _on_meta(meta) -> void:
 	var m := str(meta)
 	if m.begins_with("state:"): _show_state(int(m.substr(6)))
 	elif m.begins_with("fig:"): _show_fig(int(m.substr(4)))
+	elif m.begins_with("land:"):
+		var parts := m.substr(5).split(",")
+		if parts.size() == 2: _open_local(int(parts[0]), int(parts[1]))
+
+# ---------------------------------------------------- ЛОКАЛЬНАЯ КАРТА (ВЫСАДКА)
+func _open_local(gx: int, gy: int) -> void:
+	if wf == null: return
+	var d: Dictionary = wf.local_map(gx, gy, LOCAL_SIZE)
+	if d.has("error"): detail.text = "[color=#9387ac]%s[/color]" % str(d["error"]); return
+	if local_root: local_root.queue_free()
+	local_root = VBoxContainer.new(); local_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	local_root.add_theme_constant_override("separation", 0); add_child(local_root)
+
+	var bar := PanelContainer.new()
+	var bs := StyleBoxFlat.new(); bs.bg_color = Color("1c1830")
+	bs.content_margin_left = 14; bs.content_margin_right = 14; bs.content_margin_top = 8; bs.content_margin_bottom = 8
+	bar.add_theme_stylebox_override("panel", bs); local_root.add_child(bar)
+	var hb := HBoxContainer.new(); hb.add_theme_constant_override("separation", 12); bar.add_child(hb)
+	var back := Button.new(); back.text = "← Мир"
+	back.pressed.connect(func():
+		if local_root: local_root.visible = false
+		if world_root: world_root.visible = true)
+	hb.add_child(back)
+	var ttl := Label.new(); ttl.text = "Высадка — гекс (%d, %d) · %s" % [gx, gy, str(d.get("biomeName", ""))]
+	ttl.add_theme_color_override("font_color", GOLD); ttl.add_theme_font_size_override("font_size", 16); hb.add_child(ttl)
+	var leg := Label.new()
+	leg.text = "  трава/степь · вода · песок · камень · лес · снег · топь · ◍ руда   (ярче = выше; задел под раскопки)"
+	leg.add_theme_color_override("font_color", MUTED); leg.add_theme_font_size_override("font_size", 11); hb.add_child(leg)
+
+	var wrap := PanelContainer.new()
+	var ms := StyleBoxFlat.new(); ms.bg_color = Color("0c0a14"); wrap.add_theme_stylebox_override("panel", ms)
+	wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL; local_root.add_child(wrap)
+	local_canvas = LocalCanvas.new()
+	local_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	local_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	wrap.add_child(local_canvas)
+	local_canvas.set_data(d)
+	if world_root: world_root.visible = false
 
 # ---------------------------------------------------- ПРОЧЕЕ
 func _toggle_play() -> void:
@@ -638,3 +684,59 @@ func _write_bytes(path: String, b: PackedByteArray) -> bool:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null: return false
 	f.store_buffer(b); f.close(); return true
+
+# ---------------------------------------------------- ХОЛСТ ЛОКАЛЬНОЙ КАРТЫ
+# Рисует плоскую гексагональную сетку локали (pointy-top). Высота ячейки (z)
+# даёт тень (намёк на будущий 3D-рельеф/раскопки). Только плоскость.
+class LocalCanvas extends Control:
+	var w := 0
+	var h := 0
+	var mat := PackedByteArray()
+	var zz := PackedByteArray()
+	var res := PackedByteArray()
+	const COLS := [
+		Color("6b7b3a"),  # 0 почва/трава
+		Color("2f5d86"),  # 1 вода
+		Color("c9b787"),  # 2 песок
+		Color("6e6a63"),  # 3 камень
+		Color("32502f"),  # 4 лес
+		Color("dfe7ee"),  # 5 снег/лёд
+		Color("46513f"),  # 6 топь
+		Color("b5893a"),  # 7 руда
+		Color("8a8f50"),  # 8 степь
+	]
+	func set_data(d: Dictionary) -> void:
+		w = int(d.get("w", 0)); h = int(d.get("h", 0))
+		mat = d.get("mat", PackedByteArray())
+		zz = d.get("z", PackedByteArray())
+		res = d.get("res", PackedByteArray())
+		queue_redraw()
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_RESIZED: queue_redraw()
+	func _draw() -> void:
+		if w == 0 or h == 0 or mat.size() < w * h: return
+		var sz := size
+		var r: float = minf(sz.x / ((w + 0.5) * sqrt(3.0)), sz.y / (h * 1.5 + 0.5))
+		if r <= 0.0: return
+		var hw: float = sqrt(3.0) * r
+		var ox: float = (sz.x - (w + 0.5) * hw) * 0.5 + hw * 0.5
+		var oy: float = (sz.y - (h * 1.5 + 0.5) * r) * 0.5 + r
+		var outline := Color(0, 0, 0, 0.16)
+		for ly in h:
+			for lx in w:
+				var k := ly * w + lx
+				var cx: float = ox + lx * hw + (hw * 0.5 if (ly & 1) else 0.0)
+				var cy: float = oy + ly * 1.5 * r
+				var mi := int(mat[k])
+				var base: Color = COLS[mi] if mi < COLS.size() else COLS[0]
+				var t: float = (float(zz[k]) / 255.0 - 0.5) * 0.5
+				var col: Color = base.lightened(t) if t > 0.0 else base.darkened(-t)
+				var poly := PackedVector2Array()
+				for a in 6:
+					var ang: float = PI / 180.0 * (60.0 * a - 90.0)
+					poly.append(Vector2(cx + r * cos(ang), cy + r * sin(ang)))
+				draw_colored_polygon(poly, col)
+				poly.append(poly[0])
+				draw_polyline(poly, outline, 1.0)
+				if res.size() > k and res[k] == 1:
+					draw_circle(Vector2(cx, cy), r * 0.28, Color("ffd86b"))

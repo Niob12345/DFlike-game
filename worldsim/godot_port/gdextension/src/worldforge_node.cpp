@@ -2,7 +2,9 @@
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <cstdint>
 
 // The deterministic simulation engine (header-only domain + systems).
 #include "hexengine.hpp"
@@ -51,6 +53,7 @@ void Worldforge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("generate", "map_path", "seed", "years", "use_director"),
                          &Worldforge::generate);
     ClassDB::bind_method(D_METHOD("hex_info", "x", "y"), &Worldforge::hex_info);
+    ClassDB::bind_method(D_METHOD("local_map", "x", "y", "size"), &Worldforge::local_map);
     ClassDB::bind_method(D_METHOD("engine_version"), &Worldforge::engine_version);
 }
 
@@ -276,4 +279,107 @@ Dictionary Worldforge::hex_info(int x, int y) const {
     const Tribe *tr = M.tribeOf(i);
     if (tr) { d["tribe"] = String(tr->name.c_str()); }
     return d;
+}
+
+// ---- ЛОКАЛЬНАЯ карта высадки -------------------------------------------------
+// Материалы (mat): 0 почва/трава · 1 вода · 2 песок · 3 камень · 4 лес ·
+//                  5 снег/лёд · 6 топь · 7 руда(на камне) · 8 степь.
+// z (0..255) — высота поверхности; задел под РАСКОПКИ/3D (пока рисуем плоскость).
+Dictionary Worldforge::local_map(int gx, int gy, int size) const {
+    using namespace hist;
+    Dictionary out;
+    if (!m_map || gx < 0 || gy < 0 || gx >= m_w || gy >= m_h) {
+        out["error"] = "no world / out of range"; return out;
+    }
+    if (size < 8) size = 8; if (size > 64) size = 64;
+    const WorldMap &M = *m_map; const int gi = gy * m_w + gx;
+    const bool ocean = M.isOcean(gi);
+    const double meters = M.meters(gi);
+    const double tempC  = (double)M.tempC[gi];
+    const double moist  = (double)M.moist[gi];
+    const double fert   = (double)M.fertility[gi];
+    const int    river  = M.riverClass(gi);
+    const int    rich   = M.richness(gi);
+    const bool   saline = M.isSalineLake(gi);
+
+    auto mix = [](uint64_t a) {
+        a += 0x9E3779B97F4A7C15ULL; a = (a ^ (a >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        a = (a ^ (a >> 27)) * 0x94D049BB133111EBULL; return a ^ (a >> 31);
+    };
+    const uint64_t base = mix(((uint64_t)(uint32_t)m_seed << 1) ^ ((uint64_t)gx * 73856093ull) ^ ((uint64_t)gy * 19349663ull));
+    // сглаженный value-noise (бикубически-сглаженная решётка)
+    auto lattice = [&](int xi, int yi, uint64_t salt) -> double {
+        uint64_t h = mix(base ^ salt ^ ((uint64_t)(uint32_t)xi * 374761393ull) ^ ((uint64_t)(uint32_t)yi * 668265263ull));
+        return (double)(h & 0xFFFFFF) / 16777215.0;
+    };
+    auto vnoise = [&](double x, double y, uint64_t salt) -> double {
+        int x0 = (int)std::floor(x), y0 = (int)std::floor(y);
+        double fx = x - x0, fy = y - y0;
+        double a = lattice(x0, y0, salt),     b = lattice(x0 + 1, y0, salt);
+        double c = lattice(x0, y0 + 1, salt), d = lattice(x0 + 1, y0 + 1, salt);
+        double sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+        double ab = a + (b - a) * sx, cd = c + (d - c) * sx;
+        return ab + (cd - ab) * sy;
+    };
+
+    // амплитуда рельефа локали по «суровости» глобального гекса
+    double amp = 26.0;
+    if (meters > 2500) amp = 120.0;        // горы — резкий рельеф
+    else if (meters > 1200) amp = 70.0;
+    else if (meters < 50) amp = 14.0;      // низины — почти плоско
+    const bool cold = tempC < -2.0;
+    const bool hotDry = tempC > 22.0 && moist < 0.30;
+    const bool wet = moist > 0.62;
+    const bool forested = (moist > 0.45 && tempC > 2.0 && fert > 0.30);
+
+    PackedByteArray mat, zb, res; mat.resize(size * size); zb.resize(size * size); res.resize(size * size);
+    // русло реки — синусоидальная полоса поперёк локали
+    const double riverAmpl = size * 0.16;
+    const double riverPhase = (double)(base & 0xFFFF) / 65535.0 * 6.2831853;
+
+    for (int ly = 0; ly < size; ++ly) {
+        for (int lx = 0; lx < size; ++lx) {
+            const int k = ly * size + lx;
+            double e = 0.62 * vnoise(lx / 8.0, ly / 8.0, 1) + 0.38 * vnoise(lx / 3.0, ly / 3.0, 2);
+            double m2 = vnoise(lx / 6.0 + 11.0, ly / 6.0 + 7.0, 3);
+            int z = (int)std::round(128.0 + (e - 0.5) * 2.0 * amp);
+            if (z < 0) z = 0; if (z > 255) z = 255;
+            int material = 0; // почва/трава по умолчанию
+            bool isOre = false;
+
+            if (ocean) {
+                material = 1; z = 40 + (int)(e * 30);          // морское дно
+            } else {
+                if (meters > 2500) material = (e > 0.45) ? 3 : 0;        // горы → камень
+                else if (cold)     material = (e > 0.5) ? 5 : 3;        // холод → снег/камень
+                else if (hotDry)   material = 2;                        // жарко/сухо → песок
+                else if (forested) material = (m2 > 0.42) ? 4 : 8;      // лес/трава
+                else if (wet)      material = (e < 0.4) ? 6 : 8;        // топь/степь
+                else               material = (m2 > 0.5) ? 0 : 8;       // почва/степь
+                // солёное озеро — водяное пятно по центру
+                if (saline) { double dx = lx - size * 0.5, dy = ly - size * 0.5;
+                    if (dx * dx + dy * dy < (size * 0.22) * (size * 0.22)) { material = 1; z = 110; } }
+                // река — водный канал
+                if (river > 0) {
+                    double cx = size * 0.5 + std::sin(ly * 0.4 + riverPhase) * riverAmpl;
+                    double halfW = 0.6 + river * 0.7 + vnoise(lx / 5.0, ly / 5.0, 9) * 1.2;
+                    if (std::abs(lx - cx) <= halfW) { material = 1; z = 96; }
+                }
+                // руда в камне (вероятность ∝ богатству недр гекса)
+                if (material == 3 && rich > 0) {
+                    double p = std::min(0.18, 0.03 + rich * 0.02);
+                    if (((double)((mix(base ^ (uint64_t)k * 2654435761ull)) & 0xFFFF) / 65535.0) < p) { material = 7; isOre = true; }
+                }
+            }
+            mat[k] = (uint8_t)material; zb[k] = (uint8_t)z; res[k] = isOre ? 1 : 0;
+        }
+    }
+
+    out["w"] = size; out["h"] = size; out["gx"] = gx; out["gy"] = gy;
+    out["ocean"] = ocean; out["biomeName"] = String(M.alignedBiomeName(gi).c_str());
+    out["elevation_m"] = meters; out["river"] = river; out["resourceRichness"] = rich;
+    out["mat"] = mat; out["z"] = zb; out["res"] = res;
+    // примечание для будущих раскопок: глубина/слои страт пока не генерируются
+    out["depthLayersReady"] = false;
+    return out;
 }
