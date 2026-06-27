@@ -78,6 +78,7 @@ Dictionary Worldforge::generate(const String &map_path, int seed, int years, boo
 
     HexEngine e((uint64_t)(uint32_t)seed, &m);
     e.directorEnabled = use_director;     // R: menu toggle
+    e.mapSnapInterval = 50;               // регулярные кадры границ + построение дорог
     e.seedPeoples();
     for (int y = 0; y < years; ++y) e.tick();
 
@@ -235,6 +236,23 @@ Dictionary Worldforge::generate(const String &map_path, int seed, int years, boo
     tribes["list"] = tlist;
     { std::vector<int16_t> terr((size_t)N, -1); if (!m.tribeIndexByHex.empty()) for (int i = 0; i < N; ++i) terr[i] = (int16_t)m.tribeIndexByHex[i]; tribes["territory"] = rleArray(terr); }
     mp2["tribes"] = tribes;
+
+    // roads (инфраструктурный слой, как в chronicle.cpp)
+    Array roads;
+    for (auto &rd : e.roads) { if (rd.path.size() < 2) continue;
+        Dictionary d; d["sea"] = rd.sea ? 1 : 0; d["int"] = rd.internal ? 1 : 0;
+        Array path; size_t pn = rd.path.size(), stride = (pn > 24) ? (pn / 24) : 1;
+        for (size_t k = 0; k < pn; k += stride) { int h = rd.path[k]; if (h < 0 || h >= N) continue; path.push_back(h % W); path.push_back(h / W); }
+        d["path"] = path; roads.push_back(d); }
+    mp2["roads"] = roads;
+
+    // РЕЛЬЕФ для HTML-подобной карты: биомы + высота + реки + имена биомов.
+    { std::vector<uint8_t> bm((size_t)N, 0); for (int i = 0; i < N; ++i) bm[i] = (uint8_t)m.biome[i]; mp2["biome"] = rleArray(bm); }
+    { PackedByteArray el; el.resize(N); for (int i = 0; i < N; ++i) {
+        double mt = m.meters(i); double t = (mt + 8000.0) / 14000.0; if (t < 0) t = 0; if (t > 1) t = 1;
+        el[i] = (uint8_t)(t * 255.0); } mp2["elev"] = el; }
+    { std::vector<uint8_t> rv((size_t)N, 0); for (int i = 0; i < N; ++i) { int rc = m.riverClass(i); rv[i] = (uint8_t)(rc < 0 ? 0 : (rc > 3 ? 3 : rc)); } mp2["rivers"] = rleArray(rv); }
+    { Array bn; for (auto &s : m.biomeNames) bn.push_back(S(s)); mp2["biomeNames"] = bn; }
 
     out["map"] = mp2;
     return out;

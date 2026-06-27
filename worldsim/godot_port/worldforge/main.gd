@@ -8,11 +8,13 @@ extends Control
 #  Версия по логике semver: MAJOR.MINOR.PATCH.
 #   0.1 порт-движок · 0.2 карта-во-времени · 0.3 дороги/маршруты/этногенез ·
 #   0.4 десктоп .exe + история по годам + хук локальной карты (hex_info) ·
-#   0.5 локальная гекс-карта высадки (плоскость; задел под раскопки/3D).
+#   0.5 локальная гекс-карта высадки (плоскость; задел под раскопки/3D) ·
+#   0.6 рельефная глобальная карта (биомы/реки) с зумом и слоями +
+#       реалистичные средневековые территории стран.
 #  Код держим модульным (отдельные _build_*/_render_*/_on_*) для дальнейшего
 #  расширения: новые вкладки/панели добавляются как самостоятельные функции.
 # =====================================================================
-const VERSION := "0.5.0"
+const VERSION := "0.6.0"
 
 const TONES := {
 	"creation": Color("6fcaa6"), "gods": Color("d8b24a"), "myth": Color("a98be0"),
@@ -69,6 +71,20 @@ const LOCAL_SIZE := 32              # 32×32 ячеек — баланс дет�
 var last_hex := Vector2i(-1, -1)    # последний выбранный гекс (для высадки)
 var local_root: Control
 var local_canvas                    # LocalCanvas (рисует гекс-плоскость)
+
+# глобальная карта (как в HTML): рельеф/политика + слои + зум/панорама
+var map_canvas                      # MapCanvas (зум/панорама/слои)
+var map_view := "terrain"           # "terrain" | "political"
+var biome: PackedInt32Array         # биом на гекс
+var elevb: PackedByteArray          # высота 0..255 на гекс
+var rivers: PackedInt32Array        # класс реки 0..3 на гекс
+var biome_names := []
+var roads := []
+var routes := []
+var tribes_terr: PackedInt32Array
+var tribes_list := []
+var terrain_img: Image              # кэш рельефной подложки
+var pol_img_cache := {}             # frame_index -> Image (политическая подложка)
 
 # ---------------------------------------------------------------- ready
 func _ready() -> void:
@@ -233,9 +249,19 @@ func _decode_rle(arr) -> PackedInt32Array:
 
 func _decode_map() -> void:
 	tex_cache.clear(); frames.clear(); realm_colors.clear(); states_by_id.clear(); figs_by_id.clear()
+	pol_img_cache.clear(); terrain_img = null
 	var m: Dictionary = data.get("map", {})
 	mw = int(m.get("w", 0)); mh = int(m.get("h", 0))
 	terrain = _decode_rle(m.get("terrain", []))
+	biome = _decode_rle(m.get("biome", []))
+	rivers = _decode_rle(m.get("rivers", []))
+	elevb = m.get("elev", PackedByteArray())
+	biome_names = m.get("biomeNames", [])
+	roads = m.get("roads", [])
+	routes = m.get("routes", [])
+	tribes_list = (m.get("tribes", {}) as Dictionary).get("list", [])
+	var terr_rle = (m.get("tribes", {}) as Dictionary).get("territory", [])
+	tribes_terr = _decode_rle(terr_rle) if terr_rle else PackedInt32Array()
 	for k in (m.get("realmColors", {}) as Dictionary).keys():
 		realm_colors[str(k)] = Color.html(str((m["realmColors"] as Dictionary)[k]))
 	for fr in (m.get("frames", []) as Array):
@@ -246,6 +272,56 @@ func _decode_map() -> void:
 	for f in (data.get("legends", []) as Array):
 		figs_by_id[int(f["id"])] = f
 	cur_frame = -1
+
+# палитра биомов по id (стабильна для формата .world)
+const BIOME_COLS := [
+	Color("cfe3ee"), Color("2f8f8f"), Color("1f6f63"), Color("4a86b8"), Color("3a6ea8"),
+	Color("2b5690"), Color("1f4076"), Color("16315c"), Color("0e2143"), Color("3f6fa6"),
+	Color("4a5d44"), Color("e8eef2"), Color("c8cdd0"), Color("9aa6a0"), Color("8a9a72"),
+	Color("7fa06a"), Color("8d8a82"), Color("31543f"), Color("b7ad88"), Color("a9b06a"),
+	Color("4f8a44"), Color("357a4a"), Color("8a9456"), Color("d9c48a"), Color("c2b35e"),
+	Color("9bbf66"), Color("4a8f4e"), Color("5a9a4a"), Color("2f7a3c"), Color("5f7a52"),
+]
+func _biome_color(bid: int) -> Color:
+	return BIOME_COLS[bid] if bid >= 0 and bid < BIOME_COLS.size() else Color(0.4, 0.4, 0.4)
+
+# рельефная подложка: биом + тень по высоте + ocean по биому; реки синим
+func _build_terrain_image() -> Image:
+	if terrain_img != null: return terrain_img
+	var img := Image.create_empty(mw, mh, false, Image.FORMAT_RGB8)
+	for i in (mw * mh):
+		var bid := int(biome[i]) if i < biome.size() else 0
+		var col := _biome_color(bid)
+		var is_ocean := i < terrain.size() and terrain[i] == 0
+		if not is_ocean:
+			var e := (float(elevb[i]) / 255.0) if i < elevb.size() else 0.5
+			var t := (e - 0.57) * 1.4   # 0.57 ~ уровень моря в нормировке
+			col = col.lightened(clampf(t, 0.0, 0.4)) if t > 0 else col.darkened(clampf(-t, 0.0, 0.3))
+			if i < rivers.size() and rivers[i] >= 2:
+				col = col.lerp(Color("3a6ea8"), 0.6)   # крупные реки
+		img.set_pixel(i % mw, i / mw, col)
+	terrain_img = img
+	return img
+
+# политическая подложка для кадра: серый рельеф + цвет державы
+func _build_political_image(fi: int) -> Image:
+	if pol_img_cache.has(fi): return pol_img_cache[fi]
+	var owner: PackedInt32Array = frames[fi]["owner"]
+	var img := Image.create_empty(mw, mh, false, Image.FORMAT_RGB8)
+	for i in (mw * mh):
+		var col: Color
+		if i < terrain.size() and terrain[i] == 0:
+			col = Color(0.06, 0.08, 0.11)
+		else:
+			var e := (float(elevb[i]) / 255.0) if i < elevb.size() else 0.5
+			var g := 0.22 + clampf((e - 0.57) * 0.9, -0.1, 0.4)
+			col = Color(g, g, g * 0.96)
+			if i < owner.size() and owner[i] >= 0:
+				var rc = realm_colors.get(str(owner[i]), null)
+				if rc != null: col = (col as Color).lerp(rc, 0.72)
+		img.set_pixel(i % mw, i / mw, col)
+	pol_img_cache[fi] = img
+	return img
 
 func _frame_index_for_year(year: int) -> int:
 	var idx := 0
@@ -287,16 +363,36 @@ func _build_world() -> void:
 	var split := HSplitContainer.new(); split.size_flags_vertical = Control.SIZE_EXPAND_FILL; split.split_offset = 640
 	world_root.add_child(split)
 
+	# левая часть: панель слоёв + холст карты (зум/панорама)
+	var mapcol := VBoxContainer.new(); mapcol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mapcol.add_theme_constant_override("separation", 0); split.add_child(mapcol)
+
 	var mapwrap := PanelContainer.new()
 	var ms := StyleBoxFlat.new(); ms.bg_color = Color("0c0a14"); mapwrap.add_theme_stylebox_override("panel", ms)
-	mapwrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	map_tex = TextureRect.new()
-	map_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	map_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	map_tex.size_flags_horizontal = Control.SIZE_EXPAND_FILL; map_tex.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	map_tex.mouse_filter = Control.MOUSE_FILTER_STOP
-	map_tex.gui_input.connect(_on_map_input)
-	mapwrap.add_child(map_tex); split.add_child(mapwrap)
+	mapwrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL; mapwrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map_canvas = MapCanvas.new()
+	map_canvas.owner_main = self; map_canvas.clip_contents = true
+	map_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL; map_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+	var layerbar := HBoxContainer.new(); layerbar.add_theme_constant_override("separation", 6)
+	var t_terr := Button.new(); t_terr.text = "Рельеф"; t_terr.toggle_mode = true; t_terr.button_pressed = true
+	var t_pol := Button.new(); t_pol.text = "Политическая"; t_pol.toggle_mode = true
+	t_terr.pressed.connect(func(): _set_map_view("terrain", t_terr, t_pol))
+	t_pol.pressed.connect(func(): _set_map_view("political", t_terr, t_pol))
+	layerbar.add_child(t_terr); layerbar.add_child(t_pol); layerbar.add_child(VSeparator.new())
+	var mk_tog := func(txt: String, key: String, on: bool) -> void:
+		var b := Button.new(); b.text = txt; b.toggle_mode = true; b.button_pressed = on
+		b.toggled.connect(func(v): map_canvas.set(key, v); map_canvas.queue_redraw())
+		layerbar.add_child(b)
+	mk_tog.call("Границы", "show_borders", true)
+	mk_tog.call("Маршруты", "show_routes", false)
+	mk_tog.call("Дороги", "show_roads", false)
+	mk_tog.call("Племёна", "show_tribes", false)
+	var hint := Label.new(); hint.text = "  колесо — зум · ЛКМ-тяни — сдвиг · клик — гекс"
+	hint.add_theme_color_override("font_color", MUTED); hint.add_theme_font_size_override("font_size", 11)
+	layerbar.add_child(hint)
+	mapcol.add_child(_margin(layerbar))
+	mapwrap.add_child(map_canvas); mapcol.add_child(mapwrap)
 
 	var right := VBoxContainer.new(); right.add_theme_constant_override("separation", 4); right.custom_minimum_size = Vector2(420, 0)
 	split.add_child(right)
@@ -315,7 +411,8 @@ func _build_world() -> void:
 	var dp := PanelContainer.new(); dp.add_theme_stylebox_override("panel", ds); dp.add_child(detail); right.add_child(dp)
 
 	_render_overview()
-	detail.text = "[i][color=#9387ac]Кликните страну на карте или активное название в тексте — здесь появится её история.[/color][/i]"
+	detail.text = "[i][color=#9387ac]Кликните гекс на карте — инфо и высадка; кликните страну/имя в тексте — её история.[/color][/i]"
+	_refresh_map_base()
 	_on_year_changed()
 
 func _make_rich() -> RichTextLabel:
@@ -334,11 +431,28 @@ func _on_year_changed() -> void:
 	var year := int(year_slider.value)
 	year_label.text = str(year)
 	var fi := _frame_index_for_year(year)
-	if fi != cur_frame:
-		cur_frame = fi
-		map_tex.texture = _frame_texture(fi)
+	var changed := fi != cur_frame
+	cur_frame = fi
+	if map_view == "political" and changed:
+		_refresh_map_base()
+	elif map_canvas:
+		map_canvas.queue_redraw()   # годовые города/границы
 	if enc_mode == "year":
 		_render_year(year)
+
+func _set_map_view(v: String, t_terr: Button, t_pol: Button) -> void:
+	map_view = v
+	if t_terr: t_terr.button_pressed = (v == "terrain")
+	if t_pol: t_pol.button_pressed = (v == "political")
+	_refresh_map_base()
+
+# обновить подложку холста под текущий вид/год
+func _refresh_map_base() -> void:
+	if map_canvas == null or mw == 0: return
+	if map_view == "terrain":
+		map_canvas.set_base(_build_terrain_image())
+	else:
+		map_canvas.set_base(_build_political_image(cur_frame if cur_frame >= 0 else frames.size() - 1))
 
 func _set_enc_mode(m: String) -> void:
 	enc_mode = m
@@ -347,44 +461,10 @@ func _set_enc_mode(m: String) -> void:
 	if m == "overview": _render_overview()
 	else: _render_year(int(year_slider.value))
 
-func _frame_texture(fi: int) -> ImageTexture:
-	if tex_cache.has(fi): return tex_cache[fi]
-	var owner: PackedInt32Array = frames[fi]["owner"]
-	var img := Image.create_empty(mw, mh, false, Image.FORMAT_RGB8)
-	for i in (mw * mh):
-		var col: Color
-		if i < terrain.size() and terrain[i] == 0:
-			col = Color(0.08, 0.10, 0.13)                 # океан
-		else:
-			col = Color(0.32, 0.32, 0.30)                 # суша (серая база)
-			if i < owner.size() and owner[i] >= 0:
-				var rc = realm_colors.get(str(owner[i]), null)
-				if rc != null: col = (col as Color).lerp(rc, 0.7)
-		img.set_pixel(i % mw, i / mw, col)
-	# города/столицы текущего года
-	var year := int(year_slider.value)
-	for c in cities:
-		if int(c["f"]) > year: continue
-		if int(c["r"]) >= 0 and int(c["r"]) <= year: continue
-		var x := int(c["x"]); var y := int(c["y"])
-		if x >= 0 and x < mw and y >= 0 and y < mh:
-			img.set_pixel(x, y, Color(0.95, 0.91, 0.78) if int(c["cap"]) == 1 else Color(0.8, 0.78, 0.7))
-	var tex := ImageTexture.create_from_image(img)
-	tex_cache[fi] = tex
-	return tex
-
-func _on_map_input(ev: InputEvent) -> void:
-	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
-		var tw := map_tex.size
-		if mw == 0 or mh == 0: return
-		# учёт KEEP_ASPECT_CENTERED
-		var sc: float = min(tw.x / float(mw), tw.y / float(mh))
-		var dw := mw * sc; var dh := mh * sc
-		var ox := (tw.x - dw) * 0.5; var oy := (tw.y - dh) * 0.5
-		var lx: float = (ev.position.x - ox) / sc
-		var ly: float = (ev.position.y - oy) / sc
-		if lx < 0 or ly < 0 or lx >= mw or ly >= mh: return
-		_show_hex(int(lx), int(ly))
+# клик по гексу на холсте карты
+func _on_hex_click(x: int, y: int) -> void:
+	if x < 0 or y < 0 or x >= mw or y >= mh: return
+	_show_hex(x, y)
 
 # Инфо гекса (хук будущего генератора ЛОКАЛЬНОЙ карты — «высадка»).
 func _show_hex(x: int, y: int) -> void:
@@ -740,3 +820,128 @@ class LocalCanvas extends Control:
 				draw_polyline(poly, outline, 1.0)
 				if res.size() > k and res[k] == 1:
 					draw_circle(Vector2(cx, cy), r * 0.28, Color("ffd86b"))
+
+# ---------------------------------------------------- ХОЛСТ ГЛОБАЛЬНОЙ КАРТЫ
+# Подложка (рельеф/политика) + слои (границы/маршруты/дороги/племёна) с зумом и
+# панорамой (как в HTML-вьюере). Данные берёт из owner_main (главный скрипт).
+class MapCanvas extends Control:
+	var owner_main
+	var base_tex: ImageTexture
+	var zoom := 0.0          # 0 = ещё не подогнан под окно
+	var pan := Vector2.ZERO
+	var show_borders := true
+	var show_routes := false
+	var show_roads := false
+	var show_tribes := false
+	var _dragging := false
+	var _moved := false
+	var _press := Vector2.ZERO
+
+	func set_base(img: Image) -> void:
+		base_tex = ImageTexture.create_from_image(img)
+		queue_redraw()
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_RESIZED: _fit(); queue_redraw()
+	func _fit() -> void:
+		var M = owner_main
+		if M == null or M.mw == 0 or M.mh == 0: return
+		if zoom <= 0.0:
+			zoom = minf(size.x / float(M.mw), size.y / float(M.mh))
+			if zoom <= 0.0: zoom = 1.0
+			pan = (size - Vector2(M.mw, M.mh) * zoom) * 0.5
+	func _w2s(c: float, r: float) -> Vector2:
+		return pan + Vector2(c, r) * zoom
+	func _path_points(path) -> PackedVector2Array:
+		var pts := PackedVector2Array()
+		for k in range(0, path.size() - 1, 2):
+			pts.append(_w2s(float(path[k]) + 0.5, float(path[k + 1]) + 0.5))
+		return pts
+
+	func _draw() -> void:
+		var M = owner_main
+		if M == null or base_tex == null: return
+		var mwi: int = M.mw
+		var mhi: int = M.mh
+		if mwi == 0: return
+		_fit()
+		draw_texture_rect(base_tex, Rect2(pan, Vector2(float(mwi), float(mhi)) * zoom), false)
+		var year: int = int(M.year_slider.value) if M.year_slider else (1 << 30)
+		# видимый диапазон ячеек
+		var c0: int = maxi(0, int(floor((0.0 - pan.x) / zoom)))
+		var c1: int = mini(mwi - 1, int(ceil((size.x - pan.x) / zoom)))
+		var r0: int = maxi(0, int(floor((0.0 - pan.y) / zoom)))
+		var r1: int = mini(mhi - 1, int(ceil((size.y - pan.y) / zoom)))
+		# политические границы (только в политвиде и при достаточном зуме)
+		if show_borders and M.map_view == "political" and zoom >= 1.5 and M.cur_frame >= 0 and M.cur_frame < M.frames.size():
+			var owner: PackedInt32Array = M.frames[M.cur_frame]["owner"]
+			var bc := Color(0.05, 0.05, 0.04, 0.85)
+			var lw: float = maxf(1.0, zoom * 0.12)
+			for r in range(r0, r1 + 1):
+				for c in range(c0, c1 + 1):
+					var i: int = r * mwi + c
+					if i >= owner.size(): continue
+					var o: int = owner[i]
+					if o < 0: continue
+					if c + 1 < mwi and owner[i + 1] != o:
+						draw_line(_w2s(c + 1, r), _w2s(c + 1, r + 1), bc, lw)
+					if r + 1 < mhi and owner[i + mwi] != o:
+						draw_line(_w2s(c, r + 1), _w2s(c + 1, r + 1), bc, lw)
+		# племёна — лёгкая заливка зоны влияния (видимые ячейки)
+		if show_tribes and M.tribes_terr.size() >= mwi * mhi and zoom >= 1.2:
+			for r in range(r0, r1 + 1):
+				for c in range(c0, c1 + 1):
+					var t: int = M.tribes_terr[r * mwi + c]
+					if t < 0: continue
+					var tc := Color.from_hsv(fmod(t * 0.137, 1.0), 0.45, 0.9, 0.28)
+					draw_rect(Rect2(_w2s(c, r), Vector2(zoom, zoom)), tc)
+		# дороги
+		if show_roads:
+			for rd in M.roads:
+				var pts := _path_points(rd.get("path", []))
+				if pts.size() < 2: continue
+				var col := Color(0.47, 0.59, 0.69, 0.7) if int(rd.get("sea", 0)) == 1 else Color(0.63, 0.49, 0.27, 0.85)
+				draw_polyline(pts, col, maxf(1.0, zoom * 0.16))
+		# маршруты
+		if show_routes:
+			for rt in M.routes:
+				var pts := _path_points(rt.get("path", []))
+				if pts.size() < 2: continue
+				var col := Color(0.43, 0.67, 0.9, 0.85) if int(rt.get("sea", 0)) == 1 else Color(0.86, 0.63, 0.31, 0.85)
+				draw_polyline(pts, col, maxf(1.0, zoom * 0.18))
+		# города текущего года
+		for ct in M.cities:
+			if int(ct["f"]) > year: continue
+			if int(ct["r"]) >= 0 and int(ct["r"]) <= year: continue
+			var x := int(ct["x"]); var y := int(ct["y"])
+			if x < c0 or x > c1 or y < r0 or y > r1: continue
+			var p := _w2s(x + 0.5, y + 0.5)
+			if int(ct["cap"]) == 1:
+				draw_circle(p, maxf(2.0, zoom * 0.5), Color(0.96, 0.91, 0.78))
+				draw_arc(p, maxf(2.0, zoom * 0.5), 0, TAU, 12, Color(0.1, 0.1, 0.1, 0.7), 1.0)
+			else:
+				draw_circle(p, maxf(1.0, zoom * 0.28), Color(0.82, 0.8, 0.72, 0.9))
+
+	func _gui_input(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton:
+			if ev.button_index == MOUSE_BUTTON_WHEEL_UP and ev.pressed: _zoom_at(ev.position, 1.18)
+			elif ev.button_index == MOUSE_BUTTON_WHEEL_DOWN and ev.pressed: _zoom_at(ev.position, 1.0 / 1.18)
+			elif ev.button_index == MOUSE_BUTTON_LEFT:
+				if ev.pressed: _dragging = true; _moved = false; _press = ev.position
+				else:
+					_dragging = false
+					if not _moved: _click(ev.position)
+		elif ev is InputEventMouseMotion and _dragging:
+			if ev.position.distance_to(_press) > 3.0: _moved = true
+			pan += ev.relative; queue_redraw()
+	func _zoom_at(p: Vector2, f: float) -> void:
+		if zoom <= 0.0: _fit()
+		var before := (p - pan) / zoom
+		zoom = clampf(zoom * f, 0.4, 48.0)
+		pan = p - before * zoom
+		queue_redraw()
+	func _click(p: Vector2) -> void:
+		var M = owner_main
+		if M == null or zoom <= 0.0: return
+		var c := int(floor((p.x - pan.x) / zoom))
+		var r := int(floor((p.y - pan.y) / zoom))
+		if c >= 0 and r >= 0 and c < M.mw and r < M.mh: M._on_hex_click(c, r)
