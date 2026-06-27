@@ -1257,6 +1257,7 @@ struct HexEngine : HexSystems<HexEngine> {
         succession();
         maybeRebellion();          // смена господствующей расы при бунте
         growFrontiers();           // меняет территорию
+        if((year%20)==0) absorbEnclaves();  // заполнить внутренние «дыры» (территория без пустот)
         updateCities();
         maybeRaid();
         updateWars();              // меняет территорию/смерти

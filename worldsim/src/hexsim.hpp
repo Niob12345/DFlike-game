@@ -290,6 +290,41 @@ struct HexSystems {
         }
     }
 
+    // ПОГЛОЩЕНИЕ АНКЛАВОВ: реальное государство не оставляет «дыр» внутри границ —
+    // незанятая земля, со всех сторон окружённая ОДНОЙ державой (даже непригодная:
+    // горы/пустыни/льды), становится её территорией. Заполняет небольшие внутренние
+    // области (до cap гексов), не трогая открытую глушь у краёв/нескольких держав.
+    // Чисто (без RNG), детерминированно. Вызывается периодически.
+    void absorbEnclaves() {
+        auto& D=self(); auto& m=*D.map; int N=m.N(), W=m.W, H=m.H;
+        const size_t cap = 120;                 // макс. размер внутренней области для поглощения
+        std::vector<char> visited(N,0);
+        std::vector<int> comp; comp.reserve(256);
+        std::vector<int> stack; stack.reserve(256);
+        for (int i=0;i<N;++i){
+            if (visited[i]) continue;
+            if (m.isOcean(i) || D.hexOwner[i]>=0){ visited[i]=1; continue; }
+            // BFS по связной области НИЧЕЙНОЙ СУШИ
+            comp.clear(); stack.clear(); stack.push_back(i); visited[i]=1;
+            bool edge=false, multi=false, tooBig=false; int neigh=-2;
+            while(!stack.empty()){
+                int h=stack.back(); stack.pop_back(); comp.push_back(h);
+                if (comp.size()>cap){ tooBig=true; }
+                int c=h%W, r=h/W;
+                if (r==0||r==H-1 || (!m.wrap && (c==0||c==W-1))) edge=true;
+                for (int nb : m.neigh(h)){
+                    if (m.isOcean(nb)) continue;
+                    int o=D.hexOwner[nb];
+                    if (o>=0){ if(neigh==-2) neigh=o; else if(neigh!=o) multi=true; continue; }
+                    if (!visited[nb]){ visited[nb]=1; if(!tooBig) stack.push_back(nb); }
+                }
+            }
+            // внутренний анклав одной державы → поглотить целиком (любой рельеф)
+            if (!edge && !multi && !tooBig && neigh>=0 && !comp.empty())
+                for (int h:comp) claimHex(neigh, h);
+        }
+    }
+
     void maybeTierUp(State& s) {
         auto& D = self();
         int n = (int)s.hexes.size();

@@ -10,11 +10,12 @@ extends Control
 #   0.4 десктоп .exe + история по годам + хук локальной карты (hex_info) ·
 #   0.5 локальная гекс-карта высадки (плоскость; задел под раскопки/3D) ·
 #   0.6 рельефная глобальная карта (биомы/реки) с зумом и слоями +
-#       реалистичные средневековые территории стран.
+#       реалистичные средневековые территории стран ·
+#   0.6.1 чёткие гексы при зуме (nearest), поглощение анклавов (без «дыр» в странах).
 #  Код держим модульным (отдельные _build_*/_render_*/_on_*) для дальнейшего
 #  расширения: новые вкладки/панели добавляются как самостоятельные функции.
 # =====================================================================
-const VERSION := "0.6.0"
+const VERSION := "0.6.1"
 
 const TONES := {
 	"creation": Color("6fcaa6"), "gods": Color("d8b24a"), "myth": Color("a98be0"),
@@ -372,6 +373,8 @@ func _build_world() -> void:
 	mapwrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL; mapwrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	map_canvas = MapCanvas.new()
 	map_canvas.owner_main = self; map_canvas.clip_contents = true
+	# ЧЁТКИЕ ГЕКСЫ при зуме (как в HTML): nearest-neighbor вместо размывающей линейной
+	map_canvas.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	map_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL; map_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
 	var layerbar := HBoxContainer.new(); layerbar.add_theme_constant_override("separation", 6)
@@ -388,6 +391,12 @@ func _build_world() -> void:
 	mk_tog.call("Маршруты", "show_routes", false)
 	mk_tog.call("Дороги", "show_roads", false)
 	mk_tog.call("Племёна", "show_tribes", false)
+	layerbar.add_child(VSeparator.new())
+	# настройка: чёткие гексы (база) ↔ сглаживание (вариант)
+	var b_smooth := Button.new(); b_smooth.text = "Сглаживание"; b_smooth.toggle_mode = true; b_smooth.button_pressed = false
+	b_smooth.tooltip_text = "Выкл — чёткие гексы (как в HTML); вкл — сглаженная карта"
+	b_smooth.toggled.connect(func(on): map_canvas.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if on else CanvasItem.TEXTURE_FILTER_NEAREST; map_canvas.queue_redraw())
+	layerbar.add_child(b_smooth)
 	var hint := Label.new(); hint.text = "  колесо — зум · ЛКМ-тяни — сдвиг · клик — гекс"
 	hint.add_theme_color_override("font_color", MUTED); hint.add_theme_font_size_override("font_size", 11)
 	layerbar.add_child(hint)
