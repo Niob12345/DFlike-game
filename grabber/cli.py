@@ -45,6 +45,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-v", "--verbose", action="store_true", help="verbose output")
     p.add_argument("--list-sites", action="store_true", help="print known sites and exit")
     p.add_argument("--gui", action="store_true", help="launch the desktop GUI")
+    p.add_argument("--pixiv-login", action="store_true",
+                   help="run the Pixiv login flow to obtain a refresh token, then exit")
     return p
 
 
@@ -72,6 +74,10 @@ def _cli_progress(event: dict) -> None:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.pixiv_login:
+        from .pixiv_auth import main as pixiv_login
+        return pixiv_login()
 
     if args.gui:
         from .gui import run as run_gui

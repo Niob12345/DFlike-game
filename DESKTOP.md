@@ -14,6 +14,16 @@ Tkinter ships with the standard CPython installers on Windows and macOS. On
 Linux install it via the system package manager, e.g.
 `sudo apt install python3-tk`.
 
+## Download a prebuilt Windows .exe
+
+Every push of a `v*` tag triggers the **Build Windows EXE** GitHub Actions
+workflow (`.github/workflows/build-windows.yml`), which compiles the app on a
+Windows runner and attaches `Grabber-windows-x64.zip` to the matching
+[GitHub Release](https://github.com/Niob12345/DFlike-game/releases). Download
+the zip from there and unzip `Grabber.exe`. (For a private repo you must be
+signed in to GitHub to download.) You can also run the workflow manually from
+the Actions tab and grab the build artifact.
+
 ## Package a standalone executable (PyInstaller)
 
 This produces a single file with no Python install required on the target

@@ -49,11 +49,12 @@ These two are not booru engines and need authentication:
 * **Sankaku** gates most content behind a login. Pass a logged-in bearer token
   with `--api-key`; without it you get only the limited anonymous feed. One
   illustration maps to one image.
-* **Pixiv** has no anonymous API. You authenticate with a **refresh token**
-  obtained once from a browser/app login (the standard pixiv OAuth PKCE flow;
-  any of the well-known helper guides for `pixivpy` work). Pass it as
-  `--api-key <refresh_token>` or `GRABBER_API_KEY`. A single Pixiv work may
-  contain multiple images — each becomes its own file (`<illust>_p<n>`).
+* **Pixiv** has no anonymous API. You authenticate with a **refresh token**.
+  Get one with the built-in helper — `grabber --pixiv-login` (or the
+  **Pixiv login…** button in the GUI) — which walks you through the OAuth login
+  and prints the token. Pass it as `--api-key <refresh_token>` or
+  `GRABBER_API_KEY`. A single Pixiv work may contain multiple images — each
+  becomes its own file (`<illust>_p<n>`).
 
 ## Install
 

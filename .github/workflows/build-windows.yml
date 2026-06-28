@@ -1,0 +1,51 @@
+name: Build Windows EXE
+
+# Builds the desktop app into a standalone Windows executable on a real Windows
+# runner (PyInstaller cannot cross-compile from Linux). The zipped .exe is
+# uploaded as a build artifact, and — when a v* tag is pushed — attached to a
+# GitHub Release so it has a stable download link.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller requests Pillow piexif
+
+      - name: Build executable
+        run: pyinstaller grabber.spec
+
+      - name: Package zip
+        shell: pwsh
+        run: Compress-Archive -Path dist/Grabber.exe -DestinationPath Grabber-windows-x64.zip -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Grabber-windows-x64
+          path: Grabber-windows-x64.zip
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Grabber-windows-x64.zip
+          generate_release_notes: true

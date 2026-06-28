@@ -12,7 +12,7 @@ import threading
 
 try:
     import tkinter as tk
-    from tkinter import filedialog, messagebox, ttk
+    from tkinter import filedialog, messagebox, simpledialog, ttk
     from tkinter.scrolledtext import ScrolledText
 except Exception as exc:  # pragma: no cover - headless environments
     raise SystemExit(f"Tkinter is not available: {exc}")
@@ -89,6 +89,7 @@ class GrabberGUI:
         ttk.Entry(auth, textvariable=self.var_user, width=16).pack(side="left", padx=(0, 10))
         ttk.Label(auth, text="API key / token").pack(side="left", padx=(0, 2))
         ttk.Entry(auth, textvariable=self.var_key, width=28, show="•").pack(side="left")
+        ttk.Button(auth, text="Pixiv login…", command=self._pixiv_login).pack(side="left", padx=6)
 
         # buttons
         r += 1
@@ -119,6 +120,34 @@ class GrabberGUI:
         d = filedialog.askdirectory()
         if d:
             self.var_out.set(d)
+
+    def _pixiv_login(self) -> None:
+        """Walk the user through the Pixiv OAuth flow and capture the token."""
+        import webbrowser
+        from .pixiv_auth import build_login_url, exchange_code
+
+        url, verifier = build_login_url()
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+        messagebox.showinfo(
+            "Pixiv login",
+            "A login page is opening in your browser.\n\n"
+            "Open devtools -> Network ('Preserve log'), log in, then find the "
+            "blocked request to:\n    pixiv://account/login?code=...\n\n"
+            "Copy the 'code' value and paste it on the next screen.")
+        code = simpledialog.askstring("Pixiv login", "Paste the 'code' value:")
+        if not code:
+            return
+        try:
+            token = exchange_code(code, verifier)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Pixiv login", f"Failed: {exc}")
+            return
+        self.var_key.set(token)
+        self.var_site.set("pixiv")
+        messagebox.showinfo("Pixiv login", "Got it — refresh token filled in.")
 
     def _log(self, text: str) -> None:
         self.log.configure(state="normal")

@@ -160,6 +160,21 @@ def test_pixiv_requires_refresh_token():
     assert url.startswith("https://app-api.pixiv.net") and "offset=60" in url
 
 
+def test_pixiv_login_url_has_valid_pkce_challenge():
+    import base64
+    import hashlib
+    from urllib.parse import parse_qs, urlparse
+
+    from grabber.pixiv_auth import build_login_url
+
+    url, verifier = build_login_url()
+    q = parse_qs(urlparse(url).query)
+    assert q["code_challenge_method"] == ["S256"]
+    expected = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    assert q["code_challenge"] == [expected]
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
