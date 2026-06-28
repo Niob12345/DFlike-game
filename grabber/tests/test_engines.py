@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 
 from grabber.engines import (  # noqa: E402
     DanbooruEngine, E621Engine, GelbooruEngine, GelbooruXMLEngine,
-    MoebooruEngine, PhilomenaEngine,
+    MoebooruEngine, PhilomenaEngine, PixivEngine, SankakuEngine,
 )
 from grabber.models import Post  # noqa: E402
 
@@ -104,6 +104,60 @@ def test_gelbooru_xml_parses_attributes_and_fixes_scheme():
             b'rating="s" score="2" width="1" height="1"/></posts>')
     posts = GelbooruXMLEngine().parse(body, "legacy")
     assert posts[0].url == "https://x/1.jpg"
+
+
+def test_sankaku_parses_tag_objects_and_auth():
+    body = json.dumps([
+        {"id": 1, "file_url": "http://x/1.jpg", "md5": "m",
+         "tags": [{"name": "scenery"}, {"name_en": "sky"}, {"tagName": "cloud"}],
+         "rating": "s", "total_score": 12, "width": 5, "height": 6},
+        {"id": 2, "sample_url": "http://x/2s.jpg", "tags": [], "md5": "n"},
+        {"id": 3, "tags": []},  # no usable url -> dropped
+    ]).encode()
+    eng = SankakuEngine()
+    posts = eng.parse(body, "sankaku")
+    assert len(posts) == 2
+    assert set(posts[0].tags.split()) == {"scenery", "sky", "cloud"}
+    assert posts[0].score == 12
+    assert eng.auth_headers({"api_key": "TOK"}, None) == {"Authorization": "Bearer TOK"}
+    assert eng.auth_headers({}, None) == {}
+    assert "Referer" in eng.download_headers()
+    url = eng.build_url("https://capi", ["a", "b"], 1, 40, {})
+    assert "page=1" in url and "tags=a+b" in url
+
+
+def test_pixiv_expands_multipage_illusts():
+    body = json.dumps({"illusts": [
+        {"id": 100, "page_count": 1, "width": 9, "height": 9,
+         "tags": [{"name": "landscape"}, {"name": "sky"}],
+         "total_bookmarks": 50, "x_restrict": 0,
+         "meta_single_page": {"original_image_url": "http://i/100.png"},
+         "meta_pages": []},
+        {"id": 200, "page_count": 2, "tags": [{"name": "city"}],
+         "total_bookmarks": 5, "x_restrict": 1, "meta_single_page": {},
+         "meta_pages": [
+             {"image_urls": {"original": "http://i/200_0.jpg"}},
+             {"image_urls": {"original": "http://i/200_1.jpg"}}]},
+    ]}).encode()
+    posts = PixivEngine().parse(body, "pixiv")
+    ids = [p.id for p in posts]
+    assert ids == ["100_p0", "200_p0", "200_p1"]
+    assert posts[0].ext == "png" and posts[1].ext == "jpg"
+    assert posts[1].rating == "r18"
+    assert posts[0].source == "https://www.pixiv.net/artworks/100"
+
+
+def test_pixiv_requires_refresh_token():
+    eng = PixivEngine()
+    try:
+        eng.auth_headers({}, None)
+    except ValueError as exc:
+        assert "refresh token" in str(exc)
+    else:
+        raise AssertionError("expected ValueError without token")
+    # build_url ignores site.url and targets the app-API, offset = page*30
+    url = eng.build_url("ignored", ["a"], 2, 30, {})
+    assert url.startswith("https://app-api.pixiv.net") and "offset=60" in url
 
 
 def _run():

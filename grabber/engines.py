@@ -46,6 +46,21 @@ class Engine:
     def basic_auth(self, auth: dict):
         return None
 
+    def auth_headers(self, auth: dict, client) -> dict:
+        """Extra headers to attach to *search* requests.
+
+        Called once before crawling. May use ``client`` to perform a token
+        exchange (e.g. Pixiv's OAuth). Returns a dict merged into the session.
+        """
+        return {}
+
+    def download_headers(self) -> dict:
+        """Extra headers required to fetch the actual image bytes.
+
+        Some hosts gate their CDN behind a ``Referer`` (Pixiv, Sankaku).
+        """
+        return {}
+
 
 def _load_json(body: bytes):
     text = body.decode("utf-8", "replace").strip()
@@ -262,10 +277,174 @@ class GelbooruXMLEngine(GelbooruEngine):
         return posts
 
 
+class SankakuEngine(Engine):
+    """chan.sankakucomplex.com via the modern ``capi-v2`` JSON API.
+
+    Sankaku is heavily gated: anonymous access is rate-limited and many posts
+    hide their ``file_url`` unless you pass a logged-in bearer token (supply it
+    as ``--api-key``). Tags arrive as a list of objects, not a flat string.
+    """
+
+    name = "sankaku"
+    page_start = 1
+    default_limit = 40
+
+    def headers(self):
+        # A browser-like UA; the API rejects obviously scripted clients.
+        return {
+            "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                           "AppleWebKit/537.36 (KHTML, like Gecko) "
+                           "Chrome/124.0 Safari/537.36"),
+            "Accept": "application/json",
+            "Origin": "https://chan.sankakucomplex.com",
+        }
+
+    def auth_headers(self, auth, client):
+        if auth.get("api_key"):
+            return {"Authorization": f"Bearer {auth['api_key']}"}
+        return {}
+
+    def download_headers(self):
+        return {"Referer": "https://chan.sankakucomplex.com/"}
+
+    def build_url(self, base, tags, page, limit, auth):
+        return (f"{base}/posts?lang=en&page={page}&limit={limit}"
+                f"&tags={quote_plus(self.join_tags(tags))}")
+
+    @staticmethod
+    def _tag_names(raw) -> str:
+        names = []
+        for t in raw or []:
+            if isinstance(t, dict):
+                names.append(t.get("name") or t.get("tagName") or t.get("name_en") or "")
+            elif isinstance(t, str):
+                names.append(t)
+        return " ".join(n for n in names if n)
+
+    def parse(self, body, site):
+        data = _load_json(body)
+        if isinstance(data, dict):
+            data = data.get("data", [])
+        posts = []
+        for p in data or []:
+            url = p.get("file_url") or p.get("sample_url")
+            if not url:  # login-gated post
+                continue
+            posts.append(Post(
+                site=site, id=p.get("id"), url=url,
+                md5=p.get("md5", ""), tags=self._tag_names(p.get("tags")),
+                rating=p.get("rating", ""),
+                score=int(p.get("total_score") or p.get("score") or 0),
+                width=int(p.get("width") or 0), height=int(p.get("height") or 0),
+                source=p.get("source", ""),
+            ))
+        return posts
+
+
+class PixivEngine(Engine):
+    """pixiv.net via the mobile app-API (``app-api.pixiv.net``).
+
+    Pixiv has no anonymous API. Authentication is OAuth using a **refresh
+    token** that you obtain once from a browser login; pass it as ``--api-key``
+    (or ``GRABBER_API_KEY``). One illustration may contain several images, so a
+    single illust expands into multiple posts (id ``<illust>_p<n>``). Image CDN
+    requests require a ``Referer`` header.
+    """
+
+    name = "pixiv"
+    page_start = 0
+    default_limit = 30  # the app-API ignores limit; offset advances by 30
+
+    AUTH_URL = "https://oauth.secure.pixiv.net/auth/token"
+    API_BASE = "https://app-api.pixiv.net"
+    CLIENT_ID = "MOBrBDS8blbauoSck0ZfDbtuzpyT"
+    CLIENT_SECRET = "lsACyCD94FhDUtGTXi3QzcFE2uU1hqtDaKeqrdwj"
+    HASH_SECRET = "28c1fdd170a5204386cb1313c7077b34f83e4aaf4aa829ce78c231e05b0bae2c"
+
+    def headers(self):
+        return {
+            "User-Agent": "PixivAndroidApp/5.0.234 (Android 11; Pixel 5)",
+            "Accept-Language": "en-us",
+            "App-OS": "android",
+            "App-OS-Version": "11",
+            "App-Version": "5.0.234",
+        }
+
+    def download_headers(self):
+        return {"Referer": "https://app-api.pixiv.net/"}
+
+    def auth_headers(self, auth, client):
+        import datetime
+        import hashlib
+
+        token = auth.get("api_key") or auth.get("refresh_token")
+        if not token:
+            raise ValueError(
+                "pixiv requires a refresh token: pass --api-key <refresh_token> "
+                "(see README for how to obtain one)")
+        now = datetime.datetime.now(datetime.timezone.utc).astimezone()
+        client_time = now.strftime("%Y-%m-%dT%H:%M:%S%z")
+        client_time = client_time[:-2] + ":" + client_time[-2:]  # RFC3339 offset
+        client_hash = hashlib.md5((client_time + self.HASH_SECRET).encode()).hexdigest()
+        resp = client.session.post(
+            self.AUTH_URL,
+            headers={**self.headers(),
+                     "X-Client-Time": client_time,
+                     "X-Client-Hash": client_hash},
+            data={
+                "client_id": self.CLIENT_ID,
+                "client_secret": self.CLIENT_SECRET,
+                "grant_type": "refresh_token",
+                "include_policy": "true",
+                "refresh_token": token,
+            },
+            timeout=client.timeout,
+        )
+        if resp.status_code != 200:
+            raise ValueError(f"pixiv auth failed (HTTP {resp.status_code}); "
+                             "is the refresh token valid?")
+        access = resp.json().get("access_token")
+        if not access:
+            raise ValueError("pixiv auth response missing access_token")
+        return {"Authorization": f"Bearer {access}"}
+
+    def build_url(self, base, tags, page, limit, auth):
+        # ``base`` (site.url) is ignored; the app-API endpoint is fixed.
+        offset = page * 30
+        return (f"{self.API_BASE}/v1/search/illust"
+                f"?word={quote_plus(self.join_tags(tags))}"
+                f"&search_target=partial_match_for_tags&sort=date_desc"
+                f"&filter=for_ios&offset={offset}")
+
+    def parse(self, body, site):
+        data = _load_json(body) or {}
+        posts = []
+        for il in data.get("illusts", []):
+            tags = " ".join(t.get("name", "") for t in il.get("tags", []) if t.get("name"))
+            base = dict(
+                site=site, tags=tags, rating="r18" if il.get("x_restrict") else "s",
+                score=int(il.get("total_bookmarks") or 0),
+                width=int(il.get("width") or 0), height=int(il.get("height") or 0),
+                source=f"https://www.pixiv.net/artworks/{il.get('id')}",
+            )
+            if il.get("page_count", 1) > 1:
+                for idx, mp in enumerate(il.get("meta_pages", [])):
+                    url = (mp.get("image_urls") or {}).get("original")
+                    if url:
+                        posts.append(Post(id=f"{il['id']}_p{idx}", url=url, **base))
+            else:
+                url = ((il.get("meta_single_page") or {}).get("original_image_url")
+                       or (il.get("image_urls") or {}).get("large"))
+                if url:
+                    posts.append(Post(id=f"{il['id']}_p0", url=url, **base))
+        return posts
+
+
 ENGINES = {
     e.name: e for e in (
         GelbooruEngine(), DanbooruEngine(), MoebooruEngine(),
         E621Engine(), PhilomenaEngine(), GelbooruXMLEngine(),
+        SankakuEngine(), PixivEngine(),
     )
 }
 

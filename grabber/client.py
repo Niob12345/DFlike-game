@@ -33,13 +33,13 @@ class HttpClient:
                 time.sleep(wait)
             self._last = time.monotonic()
 
-    def get(self, url, *, auth=None, stream=False) -> requests.Response:
+    def get(self, url, *, auth=None, stream=False, headers=None) -> requests.Response:
         last_exc = None
         for attempt in range(self.retries + 1):
             self._throttle()
             try:
                 resp = self.session.get(url, auth=auth, stream=stream,
-                                        timeout=self.timeout)
+                                        headers=headers, timeout=self.timeout)
             except requests.RequestException as exc:
                 last_exc = exc
                 self._backoff(attempt, reason=str(exc))

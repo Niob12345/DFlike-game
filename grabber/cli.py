@@ -8,6 +8,7 @@ import sys
 from .downloader import GrabOptions, grab
 from .engines import ENGINES
 from .sites import load_sites
+from .tagging import TAG_MODES
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -32,6 +33,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--per-page", type=int, default=0, help="posts per API request (0 = engine default)")
     p.add_argument("-c", "--concurrency", type=int, default=4, help="parallel downloads")
     p.add_argument("--min-score", type=int, default=None, help="skip posts below this score")
+    p.add_argument("-t", "--tag-mode", choices=TAG_MODES, default="none",
+                   help="assign the post's tags to each image: txt/json sidecar or embed")
     p.add_argument("--delay", type=float, default=1.0, help="min seconds between requests")
     p.add_argument("--retries", type=int, default=4, help="retries per request")
     p.add_argument("--user", default=None, help="account username (for auth)")
@@ -41,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="list what would download, fetch nothing")
     p.add_argument("-v", "--verbose", action="store_true", help="verbose output")
     p.add_argument("--list-sites", action="store_true", help="print known sites and exit")
+    p.add_argument("--gui", action="store_true", help="launch the desktop GUI")
     return p
 
 
@@ -54,8 +58,25 @@ def _auth_from_args(args) -> dict:
     return {k: v for k, v in auth.items() if v}
 
 
+def _cli_progress(event: dict) -> None:
+    if event["type"] == "page":
+        # Only noisy in verbose; keep the normal run clean.
+        return
+    if event["type"] == "item":
+        r = event["result"]
+        post = event["post"]
+        done = r.downloaded + r.skipped + r.failed
+        label = {"ok": "✓", "skip": "·", "fail": "✗"}[event["status"]]
+        print(f"  [{done}/{r.found}] {label} {post.site}_{post.id}.{post.ext}")
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.gui:
+        from .gui import run as run_gui
+        return run_gui()
+
     sites = load_sites(args.sites_file)
 
     if args.list_sites:
@@ -79,13 +100,13 @@ def main(argv=None) -> int:
         tags=args.tags, output=args.output, filename=args.filename,
         limit=args.limit, max_pages=args.max_pages, per_page=args.per_page,
         concurrency=args.concurrency, min_score=args.min_score, delay=args.delay,
-        retries=args.retries, dry_run=args.dry_run, verbose=args.verbose,
-        auth=_auth_from_args(args),
+        retries=args.retries, tag_mode=args.tag_mode, dry_run=args.dry_run,
+        verbose=args.verbose, auth=_auth_from_args(args),
     )
 
     print(f"Site: {site.name} [{site.engine_name}]  tags: {' '.join(args.tags)}")
     try:
-        result = grab(site, opts)
+        result = grab(site, opts, progress=_cli_progress)
     except KeyboardInterrupt:
         print("\ninterrupted.", file=sys.stderr)
         return 130

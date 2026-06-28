@@ -43,6 +43,8 @@ _DEFAULT = {
     "e926":       ("e621",          "https://e926.net"),
     "derpibooru": ("philomena",     "https://derpibooru.org"),
     "furbooru":   ("philomena",     "https://furbooru.org"),
+    "sankaku":    ("sankaku",       "https://capi-v2.sankakucomplex.com"),
+    "pixiv":      ("pixiv",         "https://app-api.pixiv.net"),
 }
 
 

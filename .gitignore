@@ -4,3 +4,8 @@ downloads/
 *.part
 my_sites.json
 .venv/
+
+# build / packaging
+build/
+dist/
+*.egg-info/

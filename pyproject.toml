@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "grabber"
+version = "1.1.0"
+description = "Multi-engine booru / Pixiv / Sankaku image downloader with a desktop GUI"
+readme = "grabber/README.md"
+requires-python = ">=3.9"
+dependencies = ["requests>=2.28"]
+
+[project.optional-dependencies]
+# Needed only for `--tag-mode embed` (writing tags into image metadata).
+tags = ["Pillow>=9.0", "piexif>=1.1"]
+
+[project.scripts]
+grabber = "grabber.cli:main"
+
+[project.gui-scripts]
+grabber-gui = "grabber.gui:run"
+
+[tool.setuptools]
+packages = ["grabber"]
