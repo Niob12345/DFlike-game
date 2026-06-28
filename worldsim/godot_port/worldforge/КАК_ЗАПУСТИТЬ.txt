@@ -1,4 +1,4 @@
-WORLDFORGE v0.10.1 — генератор истории мира (Windows x64)
+WORLDFORGE v0.10.2 — генератор истории мира (Windows x64)
 
 ЗАПУСК: оба файла в ОДНОЙ папке, кликните Worldforge.exe:
   - Worldforge.exe
