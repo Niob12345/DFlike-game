@@ -17,13 +17,26 @@ int main(int argc,char**argv){
     int years=argc>2?atoi(argv[2]):3000; uint64_t seed=argc>3?strtoull(argv[3],0,10):7;
     WorldMap m=WorldMap::load(mp); HexEngine e(seed,&m); e.seedPeoples();
     for(int y=0;y<years;y++) e.tick();
+    // display prune (same as GDExtension export): erase thin tendrils
+    std::vector<int> own(e.hexOwner.begin(),e.hexOwner.end());
+    std::vector<uint8_t> cityHex(m.N(),0); for(auto&c:e.cities) if(!c.razed&&c.hex>=0&&c.hex<m.N())cityHex[c.hex]=1;
+    { int THR=getenv("THR")?atoi(getenv("THR")):7; int PASS=getenv("PASS")?atoi(getenv("PASS")):2;
+      auto same2=[&](int i,int o){ int cnt=0; int r1[6],n1=m.neighInto(i,r1); int seen[20]; int ns=0;
+        auto add=[&](int h){ for(int q=0;q<ns;q++) if(seen[q]==h)return; seen[ns++]=h; if(own[h]==o)cnt++; };
+        for(int k=0;k<n1;k++) add(r1[k]);
+        for(int k=0;k<n1;k++){ int r2[6],n2=m.neighInto(r1[k],r2); for(int j=0;j<n2;j++) if(r2[j]!=i) add(r2[j]); }
+        return cnt; };
+      for(int pass=0;pass<PASS;pass++){ std::vector<int> rel;
+        for(int i=0;i<m.N();i++){ int o=own[i]; if(o<0)continue; if(cityHex[i])continue;
+            if(same2(i,o)<THR) rel.push_back(i); }
+        if(rel.empty())break; for(int i:rel)own[i]=-1; } }
     int W=m.W,H=m.H; const int SC=3;          // upscale factor
     int OW=W*SC, OH=H*SC;
     FILE*f=fopen("/tmp/pol.rgb","wb");
     for(int oy=0;oy<OH;oy++){ for(int ox=0;ox<OW;ox++){
         int c=ox/SC, r=oy/SC, i=r*W+c; uint8_t R,G,B;
         if(m.isOcean(i)){ R=20;G=34;B=58; }
-        else { int o=e.hexOwner[i]; if(o<0){ R=200;G=190;B=150; } else hsl(o,R,G,B); }
+        else { int o=own[i]; if(o<0){ R=200;G=190;B=150; } else hsl(o,R,G,B); }
         fputc(R,f);fputc(G,f);fputc(B,f);
     }}
     fclose(f);

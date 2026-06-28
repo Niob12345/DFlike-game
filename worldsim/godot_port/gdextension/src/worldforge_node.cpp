@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 #include <set>
+#include <unordered_map>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -39,6 +40,43 @@ static std::string realmColorHex(int id) {
     int b = (int)std::lround(h2(p2, q2, h - 1.0/3) * 255);
     char buf[8]; std::snprintf(buf, sizeof buf, "#%02x%02x%02x", r, g, b);
     return std::string(buf);
+}
+
+// Display-only smoothing: erase thin 1-hex tendrils ("lines") from an OWNER map
+// so the rendered political map shows compact territories. Does NOT touch the
+// simulation (balance is untouched). Iterates a few passes; protects city hexes.
+static void pruneThinOwner(std::vector<int> &own, const hist::WorldMap &m,
+                           const std::vector<uint8_t> &cityHex) {
+    // Морфологическое «открытие»: гекс державы остаётся, только если в радиусе 2
+    // (по сетке) достаточно её же гексов. Тонкие 1-широкие «нити»/перешейки
+    // (мало соседей в радиусе 2) исчезают, компактные блобы остаются. Глобальный
+    // критерий — ловит даже диагональные нити, которые локально похожи на угол.
+    const int N = m.N(); const int THR = 7;       // порог соседей-своих в радиусе 2
+    for (int pass = 0; pass < 2; ++pass) {
+        std::vector<int> rel;
+        for (int i = 0; i < N; ++i) {
+            int o = own[i]; if (o < 0) continue;
+            if (i < (int)cityHex.size() && cityHex[i]) continue;   // не трогаем города
+            int r1[6]; int n1 = m.neighInto(i, r1);
+            int seen[20]; int ns = 0, cnt = 0;
+            auto add = [&](int h){ for (int q = 0; q < ns; ++q) if (seen[q] == h) return;
+                                   seen[ns++] = h; if (own[h] == o) ++cnt; };
+            for (int k = 0; k < n1; ++k) add(r1[k]);
+            for (int k = 0; k < n1; ++k) { int r2[6]; int n2 = m.neighInto(r1[k], r2);
+                for (int j = 0; j < n2; ++j) if (r2[j] != i) add(r2[j]); }
+            if (cnt < THR) rel.push_back(i);
+        }
+        if (rel.empty()) break;
+        for (int i : rel) own[i] = -1;
+    }
+}
+
+// Display-only: drop micro-realms (tribal specks) from a frame so the political
+// map shows substantial countries, not a churn of tiny states. minHexes ≈ 5.
+static void dropTinyOwners(std::vector<int> &own, int minHexes) {
+    std::unordered_map<int,int> cnt;
+    for (int o : own) if (o >= 0) ++cnt[o];
+    for (int &o : own) if (o >= 0 && cnt[o] < minHexes) o = -1;
 }
 
 // RLE encode any integer vector -> flat Godot Array [val,count,val,count,...]
@@ -114,6 +152,16 @@ Dictionary Worldforge::generate_world(const Dictionary &settings) {
     cfg.magic       = getD("magic", 35);
     cfg.alignment   = getD("alignment", 50);
     int years = (int)getD("years", 5000);
+    cfg.worldSpan   = years;
+    auto getB = [&](const char* k, bool dv){ return settings.has(k) ? (bool)settings[k] : dv; };
+    cfg.climIceAge     = getB("clim_ice_age", true);
+    cfg.climWarming    = getB("clim_warming", true);
+    cfg.climImpact     = getB("clim_impact_winter", true);
+    cfg.climVolcanic   = getB("clim_volcanic_winter", true);
+    cfg.climDrought    = getB("clim_megadrought", true);
+    cfg.climPluvial    = getB("clim_pluvial", true);
+    cfg.climMana       = getB("clim_mana_surge", true);
+    cfg.climGrandWinter= getB("clim_grand_winter", true);
     bool use_director = settings.has("director") ? (bool)settings["director"] : true;
     // history seed: derive from world seed unless explicitly given.
     int histSeed = settings.has("histSeed") ? (int)settings["histSeed"]
@@ -155,6 +203,9 @@ Dictionary Worldforge::simulate_and_pack(hist::WorldMap &m, int seed, int years,
     m_cities.clear();
     for (auto &c : e.cities) {
         if (c.hex < 0 || c.hex >= N) continue;
+        int life = (c.razed ? c.razedYear : years) - c.founded; if (life < 0) life = 0;
+        bool real = (!c.razed) || life >= 40;   // руины показываем лишь долгие (≥40 лет)  // не показываем мимолётные станы
+        if (!real) continue;
         CitySnap cs; cs.hex = c.hex; cs.founded = c.founded;
         cs.razed = c.razed ? c.razedYear : -1; cs.capital = c.capital; cs.province = c.provinceCenter;
         cs.name = c.name;
@@ -212,6 +263,34 @@ Dictionary Worldforge::simulate_and_pack(hist::WorldMap &m, int seed, int years,
         threats.push_back(d);
     }
     out["threats"] = threats;
+
+    // ---- климат-события (ледниковые периоды, засухи, плювиалы, ...) ----
+    Array climate;
+    for (auto &c : m.climateEvents) {
+        Dictionary d; d["type"] = S(c.type); d["name"] = S(c.name);
+        d["start"] = c.start; d["end"] = c.start + c.dur; d["dur"] = c.dur;
+        d["dT"] = c.dT; d["dP"] = c.dP; d["dMag"] = c.dMag;
+        climate.push_back(d);
+    }
+    out["climate"] = climate;
+
+    // ---- крупные войны (затяжные/кровопролитные) — для ленты событий ----
+    Array wars;
+    for (auto &w : e.wars) {
+        int end = (w.endYear >= 0) ? w.endYear : years;
+        int dur = end - w.startYear;
+        bool notable = dur >= 30 || w.citiesRazed > 0 || w.citiesSacked > 0 || w.battles >= 8;
+        if (!notable) continue;
+        Dictionary d;
+        d["a"] = (w.attacker >= 0 && w.attacker < (int)e.states.size()) ? S(e.states[w.attacker].name) : String();
+        d["b"] = (w.defender >= 0 && w.defender < (int)e.states.size()) ? S(e.states[w.defender].name) : String();
+        d["start"] = w.startYear; d["end"] = end; d["dur"] = dur;
+        d["casus"] = S(w.casus); d["battles"] = w.battles;
+        d["razed"] = w.citiesRazed; d["sacked"] = w.citiesSacked;
+        d["outcome"] = S(w.outcome);
+        wars.push_back(d);
+    }
+    out["wars"] = wars;
 
     // ---- legends (figures with deeds; clickable in the demo) ----
     Array legends;
@@ -280,16 +359,31 @@ Dictionary Worldforge::simulate_and_pack(hist::WorldMap &m, int seed, int years,
     for (int id : ids) realmColors[String::num_int64(id)] = S(realmColorHex(id));
     mp2["realmColors"] = realmColors;
     // cities
+    // Только «настоящие» города: живые, либо центры областей, либо простоявшие
+    // достаточно долго (≥40 лет). Мимолётные племенные станы (возникли и сгинули
+    // за считанные годы) не засоряют карту и не выглядят «павшими в год основания».
     Array cities;
     for (auto &c : e.cities) { if (c.hex < 0 || c.hex >= N) continue;
+        int life = (c.razed ? c.razedYear : years) - c.founded; if (life < 0) life = 0;
+        bool real = (!c.razed) || life >= 40;   // руины показываем лишь долгие (≥40 лет)
+        if (!real) continue;
         Dictionary d; d["x"] = c.hex % W; d["y"] = c.hex / W; d["f"] = c.founded;
         d["r"] = c.razed ? c.razedYear : -1; d["cap"] = c.capital ? 1 : 0; d["pc"] = c.provinceCenter ? 1 : 0;
         d["s"] = c.stateId; d["n"] = S(c.name); cities.push_back(d); }
     mp2["cities"] = cities;
-    // frames (+ present)
+    // hex с живым городом — защитить от обрезки тонких выступов
+    std::vector<uint8_t> cityHex((size_t)N, 0);
+    for (auto &c : e.cities) if (!c.razed && c.hex >= 0 && c.hex < N) cityHex[c.hex] = 1;
+    // frames (+ present) — тонкие «нити» территорий срезаются ТОЛЬКО для рисунка
     Array frames;
-    for (auto &snap : e.ownerSnapshots) { Dictionary d; d["y"] = snap.year; d["rle"] = rleArray(snap.owner); frames.push_back(d); }
-    { Dictionary d; d["y"] = years; d["rle"] = rleArray(e.hexOwner); frames.push_back(d); }
+    for (auto &snap : e.ownerSnapshots) {
+        std::vector<int> own(snap.owner.begin(), snap.owner.end());
+        pruneThinOwner(own, m, cityHex); dropTinyOwners(own, 5);
+        Dictionary d; d["y"] = snap.year; d["rle"] = rleArray(own); frames.push_back(d);
+    }
+    { std::vector<int> own(e.hexOwner.begin(), e.hexOwner.end());
+      pruneThinOwner(own, m, cityHex); dropTinyOwners(own, 5);
+      Dictionary d; d["y"] = years; d["rle"] = rleArray(own); frames.push_back(d); }
     mp2["frames"] = frames;
     // routes — ТОЛЬКО действующие (исторические разорванные не засоряют карту:
     // «один маршрут, а не тысячи»).
@@ -376,9 +470,20 @@ Dictionary Worldforge::hex_info(int x, int y) const {
     const Tribe *tr = M.tribeOf(i);
     if (tr) { d["tribe"] = String(tr->name.c_str()); }
     // ГОРОД на этом гексе: имя (с приставкой «Древний» при возрасте >1000 лет),
-    // возраст, годы основания/разрушения, столица/центр области.
+    // возраст, годы основания/разрушения, столица/центр области. Если на гексе
+    // сменялись города, показываем действующий (а из руин — самый долговечный).
+    const CitySnap *pick = nullptr;
     for (const auto &c : m_cities) {
         if (c.hex != i) continue;
+        if (!pick) { pick = &c; continue; }
+        bool cLive = c.razed < 0, pLive = pick->razed < 0;
+        if (cLive != pLive) { if (cLive) pick = &c; continue; }   // живой важнее руин
+        int cLife = (c.razed < 0 ? m_years : c.razed) - c.founded;
+        int pLife = (pick->razed < 0 ? m_years : pick->razed) - pick->founded;
+        if (cLife > pLife) pick = &c;                             // иначе — самый долговечный
+    }
+    if (pick) {
+        const CitySnap &c = *pick;
         Dictionary cd;
         int endYear = (c.razed >= 0) ? c.razed : m_years;   // возраст до гибели либо до «сейчас»
         int age = endYear - c.founded; if (age < 0) age = 0;
@@ -394,7 +499,6 @@ Dictionary Worldforge::hex_info(int x, int y) const {
         cd["province"] = c.province;
         cd["state"] = S(c.state);
         d["city"] = cd;
-        break;
     }
     return d;
 }

@@ -15,6 +15,7 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -37,6 +38,10 @@ struct GenConfig {
     double temperature = 0;                       // °C offset, -50..50
     double humidity = 50, rivers = 50, lakes = 50;
     double magic = 35, alignment = 50;
+    // долгосрочный климат: горизонт мира + разрешённые типы событий (как в HTML)
+    int worldSpan = 10000;
+    bool climIceAge = true, climWarming = true, climImpact = true, climVolcanic = true,
+         climDrought = true, climPluvial = true, climMana = true, climGrandWinter = true;
 };
 
 namespace wg {
@@ -521,6 +526,30 @@ inline WorldMap generateWorld(const GenConfig& cfg){
             if(ok)m.peaks.push_back({i,"г. "+pn(),(int)std::lround(elevToM(elev[i]))}); } }
     for(auto&v:volcanoes) m.volcanoes.push_back({v.i,v.name,v.status,v.m});
 
+    // ---- долгосрочный климат (вшит в сид; включаемые типы — из настроек) -----
+    m.worldSpan = cfg.worldSpan>0 ? cfg.worldSpan : 10000;
+    struct CT{ const char* type; const char* name; double dT,dP,dMag; const char* profile; int durLo,durHi; };
+    std::vector<CT> pool;
+    if(cfg.climIceAge)     pool.push_back({"ice_age","Великий ледниковый период",-12,-0.10,0,"trap",800,2500});
+    if(cfg.climWarming)    pool.push_back({"warming","Великое потепление",+8,+0.10,0,"trap",600,2000});
+    if(cfg.climImpact)     pool.push_back({"impact_winter","Импактная зима",-18,-0.20,0,"spike",30,120});
+    if(cfg.climVolcanic)   pool.push_back({"volcanic_winter","Вулканическая зима",-9,-0.15,0,"spike",20,80});
+    if(cfg.climDrought)    pool.push_back({"megadrought","Великая засуха",+2,-0.40,0,"trap",200,800});
+    if(cfg.climPluvial)    pool.push_back({"pluvial","Плювиал (эпоха дождей)",0,+0.40,0,"trap",200,800});
+    if(cfg.climMana)       pool.push_back({"mana_surge","Всплеск маны",0,0,+0.60,"trap",100,500});
+    if(cfg.climGrandWinter)pool.push_back({"grand_winter","Великая зима",-14,-0.10,0,"trap",400,1200});
+    if(!pool.empty()){
+        int span=m.worldSpan; int want=1 + span/2500 + (int)(rng()*2);   // ~2–6 событий
+        for(int k=0;k<want;k++){
+            const CT& t = pool[(int)(rng()*pool.size())];
+            ClimateEvent e; e.id=k; e.type=t.type; e.name=t.name;
+            e.dur = t.durLo + (int)(rng()*(t.durHi-t.durLo+1));
+            e.start = (int)(span*0.05 + rng()*span*0.85);
+            e.dT=t.dT; e.dP=t.dP; e.dMag=t.dMag; e.profile=t.profile;
+            m.climateEvents.push_back(std::move(e));
+        }
+    }
+
     return m;
 }
 
@@ -568,7 +597,16 @@ inline std::vector<uint8_t> serializeWorld(const WorldMap& m){
     j+="],\"volcanoes\":[";
     for(size_t i=0;i<m.volcanoes.size();++i){ const auto&v=m.volcanoes[i]; if(i)j+=",";
         j+="{\"i\":"+std::to_string(v.i)+",\"name\":\""+v.name+"\",\"status\":\""+v.status+"\",\"m\":"+std::to_string(v.m)+"}"; }
-    j+="]}";
+    j+="],\"climate\":{\"worldSpan\":"+std::to_string(m.worldSpan)+",\"events\":[";
+    for(size_t i=0;i<m.climateEvents.size();++i){ const auto&c=m.climateEvents[i]; if(i)j+=",";
+        char buf[64]; std::string dT,dP,dMag;
+        std::snprintf(buf,sizeof buf,"%.3f",c.dT); dT=buf;
+        std::snprintf(buf,sizeof buf,"%.3f",c.dP); dP=buf;
+        std::snprintf(buf,sizeof buf,"%.3f",c.dMag); dMag=buf;
+        j+="{\"id\":"+std::to_string(c.id)+",\"type\":\""+c.type+"\",\"name\":\""+c.name+"\",\"start\":"
+          +std::to_string(c.start)+",\"dur\":"+std::to_string(c.dur)+",\"dT\":"+dT+",\"dP\":"+dP
+          +",\"dMag\":"+dMag+",\"profile\":\""+c.profile+"\"}"; }
+    j+="]}}";
     std::vector<uint8_t> json(j.begin(),j.end());
 
     const int HEADER=64; uint32_t layersSize=0; for(auto&L:layers) layersSize+=8+(uint32_t)L.b.size();

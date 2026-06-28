@@ -17,10 +17,14 @@ extends Control
 #       возраст/«Древний»), разреженные дороги (суша) и маршруты, отдельная
 #       вкладка «Хроника мира» с навигацией по годам и художественной прозой,
 #       компактные территории без «линий».
+#   0.9 чистка карты от нитей-усиков и мелких племён (показ), долгоживущие города
+#       (мимолётные станы скрыты), климат-события из настроек (ледниковья/засухи),
+#       второе окно «лента эпох/катастроф/войн» с датами, генерация: блокировки
+#       настроек, две кнопки (заданные/случайные), мин/макс высоты, размер «малый».
 #  Код держим модульным (отдельные _build_*/_render_*/_on_*) для дальнейшего
 #  расширения: новые вкладки/панели добавляются как самостоятельные функции.
 # =====================================================================
-const VERSION := "0.8.0"
+const VERSION := "0.9.0"
 
 const TONES := {
 	"creation": Color("6fcaa6"), "gods": Color("d8b24a"), "myth": Color("a98be0"),
@@ -51,6 +55,10 @@ var gen_panel: VBoxContainer        # контейнер настроек ген
 var gen_seed: LineEdit              # строковый сид мира (как в HTML)
 var gen_size: OptionButton          # размер карты (small/medium/large)
 var gen_sliders := {}               # key -> HSlider (все «константы» мира)
+var gen_locks := {}                 # key -> CheckBox (🔒 не менять при случайных)
+var gen_clim := {}                  # clim_key -> CheckBox (типы климат-событий)
+var gen_minalt: HSlider             # мин. глубина океана, м
+var gen_maxalt: HSlider             # макс. высота пика, м
 var last_world_generated := false   # последний мир создан генератором (для «Сохранить мир»)
 
 # мировой вид
@@ -83,6 +91,7 @@ var year_mode_btn: Button
 # отдельная вкладка «Хроника мира» (без карты): ползунок + шаговые кнопки + проза
 var history_root: Control
 var hist_text: RichTextLabel
+var hist_events: RichTextLabel      # правое окно: лента протяжённых событий
 var hist_year_edit: LineEdit
 var hist_slider: HSlider
 var hist_year := 0
@@ -233,6 +242,11 @@ func _build_menu() -> void:
 		["Изрезанность берегов", "coastline", 0, 100, 55, 1],
 		["Перепады глубин океана", "oceanDepth", 0, 100, 50, 1],
 	])
+	# мин. глубина / макс. высота в метрах (как в HTML — числовые «константы»)
+	_gen_slider("Мин. глубина океана, м", "minAlt", -15000, -3000, -11000, 100)
+	gen_minalt = gen_sliders["minAlt"]
+	_gen_slider("Макс. высота пика, м", "maxAlt", 3000, 12000, 8849, 50)
+	gen_maxalt = gen_sliders["maxAlt"]
 	_gen_group("Тектоника и горы", [
 		["Тектоническая активность", "tectonics", 0, 100, 50, 1],
 		["Горность", "mountains", 0, 100, 60, 1],
@@ -256,12 +270,37 @@ func _build_menu() -> void:
 		["Магический фон", "magic", 0, 100, 35, 1],
 		["Доброе / Злое равновесие", "alignment", 0, 100, 50, 1],
 	])
-	var rndall := Button.new(); rndall.text = "🎲 Случайные параметры"
-	rndall.pressed.connect(_randomize_gen)
-	gen_panel.add_child(rndall)
+	# климат-события (как в HTML): какие катастрофы МОГУТ случиться в истории
+	var ch := Label.new(); ch.text = "· Климат-события (что может случиться)"
+	ch.add_theme_color_override("font_color", CRIMSON); ch.add_theme_font_size_override("font_size", 12)
+	gen_panel.add_child(ch)
+	var climrows := [["Ледниковый период","clim_ice_age"],["Великое потепление","clim_warming"],
+		["Импактная зима","clim_impact_winter"],["Вулканическая зима","clim_volcanic_winter"],
+		["Великая засуха","clim_megadrought"],["Плювиал (дожди)","clim_pluvial"],
+		["Всплеск маны","clim_mana_surge"],["Великая зима","clim_grand_winter"]]
+	var climgrid := GridContainer.new(); climgrid.columns = 2; gen_panel.add_child(climgrid)
+	for cr in climrows:
+		var cb := CheckBox.new(); cb.text = cr[0]; cb.button_pressed = true
+		cb.add_theme_color_override("font_color", VELLUM); cb.add_theme_font_size_override("font_size", 11)
+		climgrid.add_child(cb); gen_clim[cr[1]] = cb
+
+	# ДВЕ кнопки генерации: с заданными настройками и со случайными
+	gen_panel.add_child(_sep())
+	var genbar := HBoxContainer.new(); genbar.add_theme_constant_override("separation", 8)
+	var gen_given := Button.new(); gen_given.text = "⬡ Сгенерировать (заданные)"
+	gen_given.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gen_given.tooltip_text = "Создать мир с текущими настройками"
+	gen_given.pressed.connect(_on_generate)
+	var gen_rand := Button.new(); gen_rand.text = "🎲 Случайный мир"
+	gen_rand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gen_rand.tooltip_text = "Случайные настройки (кроме 🔒), затем генерация"
+	gen_rand.pressed.connect(func(): _randomize_gen(); _on_generate())
+	genbar.add_child(gen_given); genbar.add_child(gen_rand)
+	gen_panel.add_child(genbar)
 
 	col.add_child(_sep())
 
+	# Кнопка для режима ГОТОВОЙ карты (когда генерация выключена)
 	var gen := Button.new(); gen.text = "⬡  Сгенерировать мир"
 	gen.add_theme_font_size_override("font_size", 20); gen.pressed.connect(_on_generate)
 	col.add_child(gen)
@@ -297,17 +336,24 @@ func _gen_slider(label: String, key: String, lo: float, hi: float, val: float, s
 	vl.add_theme_color_override("font_color", GOLD)
 	sld.value_changed.connect(func(v): vl.text = str(int(v)))
 	row.add_child(vl)
+	var lock := CheckBox.new(); lock.text = "🔒"; lock.tooltip_text = "Не менять при «Случайном мире»"
+	row.add_child(lock)
 	gen_panel.add_child(row)
 	gen_sliders[key] = sld
+	gen_locks[key] = lock
 
 func _rand_seed() -> String:
 	var syl := ["aur","kor","vel","tha","mor","aer","dra","sol","bryn","cael","tor","ish","zan","mei","rho","xan","nor","fjor","sten","vald"]
 	return syl[randi() % syl.size()] + syl[randi() % syl.size()] + "-" + str(randi() % 100)
 
 func _randomize_gen() -> void:
-	gen_seed.text = _rand_seed()
+	# случайные настройки, КРОМЕ заблокированных (🔒)
+	if not (gen_locks.has("__seed") and gen_locks["__seed"].button_pressed):
+		gen_seed.text = _rand_seed()
 	gen_size.selected = randi() % 3
 	for key in gen_sliders:
+		var lk = gen_locks.get(key, null)
+		if lk != null and lk.button_pressed: continue   # заблокировано — не трогаем
 		var s: HSlider = gen_sliders[key]
 		s.value = randf_range(s.min_value, s.max_value)
 
@@ -354,6 +400,8 @@ func _on_generate() -> void:
 		settings["size"] = ["small", "medium", "large"][gen_size.selected]
 		for key in gen_sliders:
 			settings[key] = (gen_sliders[key] as HSlider).value
+		for ckey in gen_clim:
+			settings[ckey] = (gen_clim[ckey] as CheckBox).button_pressed
 		settings["years"] = years
 		settings["director"] = use_dir
 		status.text = "Генерация рельефа + симуляция %d лет…" % years
@@ -860,15 +908,31 @@ func _build_history_root() -> void:
 	hist_slider.value_changed.connect(func(v): _hist_set_year(int(v), false))
 	nb.add_child(hist_slider)
 
-	# тело — крупный текст
+	# тело — ДВА окна: слева живые державы (проза), справа лента долгих событий
+	var body := HSplitContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL; body.split_offset = 560
+	history_root.add_child(body)
+
 	var wrap := PanelContainer.new()
 	var ws := StyleBoxFlat.new(); ws.bg_color = Color("0f0c1a")
 	ws.content_margin_left = 26; ws.content_margin_right = 26; ws.content_margin_top = 18; ws.content_margin_bottom = 18
 	wrap.add_theme_stylebox_override("panel", ws)
-	wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL; history_root.add_child(wrap)
+	wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL; wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_child(wrap)
 	hist_text = _make_rich(); hist_text.meta_clicked.connect(_on_meta)
 	hist_text.add_theme_constant_override("line_separation", 6)
 	wrap.add_child(hist_text)
+
+	# ПРАВОЕ окно: протяжённые события (катастрофы, климат, войны, эпохи) с датами
+	var wrap2 := PanelContainer.new()
+	var ws2 := StyleBoxFlat.new(); ws2.bg_color = Color("12101e")
+	ws2.content_margin_left = 18; ws2.content_margin_right = 18; ws2.content_margin_top = 18; ws2.content_margin_bottom = 18
+	wrap2.add_theme_stylebox_override("panel", ws2)
+	wrap2.custom_minimum_size = Vector2(360, 0); wrap2.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_child(wrap2)
+	hist_events = _make_rich(); hist_events.meta_clicked.connect(_on_meta)
+	hist_events.add_theme_constant_override("line_separation", 5)
+	wrap2.add_child(hist_events)
 
 func _hist_step(delta: int) -> void:
 	_hist_set_year(hist_year + delta)
@@ -882,6 +946,65 @@ func _hist_apply_year() -> void:
 	if hist_year_edit: hist_year_edit.text = str(hist_year)
 	if hist_slider: hist_slider.set_value_no_signal(hist_year)
 	_render_history(hist_year)
+	_render_events(hist_year)
+
+# ПРАВОЕ окно: лента протяжённых событий с датами (активные в выбранный год —
+# подсвечены). Эпохи · мировые угрозы/катастрофы · климат · крупные войны.
+func _render_events(year: int) -> void:
+	if hist_events == null: return
+	var b := "[font_size=20][color=%s]Лента эпох и событий[/color][/font_size]\n" % _hx(GOLD)
+	b += "[color=#6f6786]Активное в %d году — подсвечено.[/color]\n\n" % year
+	var active := func(s: int, e: int) -> bool: return s <= year and year <= e
+
+	# эпохи
+	b += "[font_size=15][color=%s]Эпохи[/color][/font_size]\n" % _hx(CRIMSON)
+	for e in (data.get("eras", []) as Array):
+		var s := int(e.get("start", 0)); var en := int(e.get("end", 0))
+		var on: bool = active.call(s, en)
+		var col := _hx(_tone(str(e.get("tone", "neutral"))))
+		b += "%s[color=%s]%s–%s[/color] %s%s\n" % [
+			("▶ " if on else "   "), col, str(s), str(en),
+			("[b]" if on else ""), _strip(str(e.get("name", "")))]
+		if on: b += "[/b]"
+	# климат
+	var clim: Array = data.get("climate", [])
+	if clim.size() > 0:
+		b += "\n[font_size=15][color=%s]Климат и катаклизмы природы[/color][/font_size]\n" % _hx(CRIMSON)
+		clim.sort_custom(func(x, y): return int(x.get("start", 0)) < int(y.get("start", 0)))
+		for c in clim:
+			var s := int(c.get("start", 0)); var en := int(c.get("end", 0))
+			var on: bool = active.call(s, en)
+			b += "%s[color=#7fb0e6]%s–%s[/color] %s%s%s\n" % [
+				("❄ " if on else "   "), str(s), str(en),
+				("[b]" if on else ""), _strip(str(c.get("name", ""))), ("[/b]" if on else "")]
+	# мировые угрозы (катастрофы)
+	var threats: Array = data.get("threats", [])
+	if threats.size() > 0:
+		b += "\n[font_size=15][color=%s]Мировые угрозы[/color][/font_size]\n" % _hx(CRIMSON)
+		for t in threats:
+			var s := int(t.get("start", 0)); var en := int(t.get("end", s))
+			var on: bool = active.call(s, en)
+			b += "%s[color=%s]%s–%s[/color] %s%s%s [color=#9387ac](%s)[/color]\n" % [
+				("☠ " if on else "   "), _hx(CRIMSON), str(s), str(en),
+				("[b]" if on else ""), _strip(str(t.get("name", ""))), ("[/b]" if on else ""),
+				str(t.get("outcome", ""))]
+	# крупные войны
+	var wars: Array = data.get("wars", [])
+	if wars.size() > 0:
+		b += "\n[font_size=15][color=%s]Крупные войны[/color][/font_size]\n" % _hx(CRIMSON)
+		wars.sort_custom(func(x, y): return int(x.get("start", 0)) < int(y.get("start", 0)))
+		var shown := 0
+		for w in wars:
+			var s := int(w.get("start", 0)); var en := int(w.get("end", s))
+			var on: bool = active.call(s, en)
+			if not on and shown >= 40: continue
+			shown += 1
+			b += "%s[color=#d8a24a]%s–%s[/color] %s⚔ %s — %s%s\n" % [
+				("⚔ " if on else "   "), str(s), str(en),
+				("[b]" if on else ""), _strip(str(w.get("a", "?"))), _strip(str(w.get("b", "?"))),
+				("[/b]" if on else "")]
+	hist_events.text = b
+	hist_events.scroll_to_line(0)
 
 # мелкий детерминированный выбор из массива по «соли» (стабилен для года)
 func _pick(arr: Array, salt: int) -> String:
