@@ -94,64 +94,6 @@ struct HexSystems {
         S.sumFert += fh; S.sumMineral += mn; S.sumProd += pr;
     }
 
-    // Стоимость захода в хекс. <0 = непроходимо для ЭТОГО государства сейчас.
-    // Трудность складывается ПЛАВНО из высоты/климата/плодородности/биома — без
-    // обрыва на 3200 м. Племена не осваивают по-настоящему трудные земли; чем выше
-    // развитие державы, тем большую трудность она способна одолеть.
-    double expandCost(State& s, int hex) {
-        auto& D = self(); auto& m = *D.map;
-        if (m.isOcean(hex)){
-            bool seafaring = s.ethos.mercantile>65 || s.govTier>=2;
-            return seafaring ? 6.0 : -1.0;
-        }
-        double meters = std::max(0.0, m.meters(hex));
-        if (meters>5000) return -1.0;                 // выше ~5 км не живёт никто
-        double t = m.tempC[hex], f = m.fertility[hex];
-        int b = m.biome[hex];
-        double cost = 1.0;
-        cost += std::max(0.0, (meters-700.0)/850.0);  // плавный подъём с высотой
-        if (f < 0.06) cost += 2.2;                    // бесплодная земля
-        else cost -= std::min(0.6, f*0.6);            // плодородие удешевляет освоение
-        if (t < -8) cost += (-8 - t)*0.18;            // лютый мороз
-        if (t > 34) cost += (t - 34)*0.18;            // зной
-        if (b==11 || b==34) cost += 3.5;              // ледник / выжженная пустошь
-        else if (b==12 || b==13 || b==23) cost += 1.4;// полярная пустыня / тундра / жаркая пустыня
-
-        int owner = D.hexOwner[hex];
-        if (owner>=0 && owner!=s.id){
-            if (s.devLevel>=DEV_SETTLED && D.states[owner].devLevel<=DEV_CHIEFDOM)
-                cost *= 0.4;        // цивилизованные теснят варваров
-            else return -1.0;       // занятую не-племенем землю границей не возьмёшь (это война)
-        }
-        // ДОПУСК ПО РАЗВИТИЮ: племя/вождество одолевает лишь лёгкие земли, оседлые —
-        // трудные, феодальные/имперские — самые суровые (но ценой ресурсов).
-        double reach = (s.devLevel>=DEV_FEUDAL) ? 7.5
-                     : (s.devLevel>=DEV_SETTLED) ? 5.0 : 2.4;
-#ifndef Z1_NO_TRIBE_RESOURCE
-        // Z1 (зоны влияния): племя/вождество дотягивается до СОСЕДНЕГО ценного гекса
-        // (золото/самоцветы/редкий металл/богатый промысел) — но лишь пока само мало
-        // (<20 гексов), чтобы тянуться за прииском, а не расползаться по пустыне.
-        // Ценность даёт ограниченный «дотяг» сверх базовых 2.4; глубокий лёд/выжженная
-        // пустошь (cost 4.5+) всё равно остаются недоступны.
-        if (s.devLevel<DEV_SETTLED && s.hexes.size()<24 && hex<(int)D.hexEconCache.size()){
-            double w = D.hexEconCache[hex];
-            if (w>=2.2) reach += std::min(1.8, 1.2 + (w-2.2)*0.3);
-        }
-#endif
-#ifndef Z2_NO_TRADE_STRATEGIC
-        // Z2: оседлая+ держава дотягивается через суровый гекс, если он лежит на
-        // сильном торговом коридоре (контроль перевала/оазиса/брода) — но лишь
-        // настолько, чтобы взять сам узловой гекс, а не весь хребет.
-        if (s.devLevel>=DEV_SETTLED && hex<(int)D.tradeCorridorCache.size()){
-            double corr = D.tradeCorridorCache[hex];
-            if (corr>1.5) reach += std::min(2.0, corr*0.45);
-        }
-#endif
-        if (cost > reach) return -1.0;
-
-        return owner<0 ? std::max(0.2, cost) : cost;
-    }
-
     // Пригодность гекса для державы: 1 — удобный (плодородный, низкий), ~0 — суровый
     // (горы/лёд/пустыня), но всё же >0 (территорию можно занять и там). <0 —
     // непроходимо (океан / пик >5000 м): такое страна не занимает.
@@ -258,32 +200,6 @@ struct HexSystems {
             }
             s.scanCursor = (n > 0) ? (s.scanCursor + window) % n : 0;
             if (grew) maybeTierUp(s);
-        }
-    }
-
-    // Занять непрерывную суровую ОБЛАСТЬ (провинцию) одним рывком: до maxHexes
-    // соседних незанятых суровых гексов. Земля становится частью державы, но
-    // экономически инертна (низкая плодородность → нулевая ёмкость в economyTick).
-    void annexFrontierRegion(State& s, int startHex, int maxHexes) {
-        auto& D = self(); auto& m = *D.map;
-        std::vector<int> q; q.push_back(startHex);
-        int claimed = 0; size_t qi = 0;
-        while (qi < q.size() && claimed < maxHexes) {
-            int h = q[qi++];
-            int c=h%m.W, r=h/m.W;
-            for (int nb : m.neigh(c,r)) {
-                if (claimed >= maxHexes) break;
-                if (D.hexOwner[nb] != -1) continue;          // только ничейные земли
-                double me=std::max(0.0,m.meters(nb)); int b=m.biome[nb];
-                bool harsh = me>2500 || b==11||b==12||b==13||b==23||b==34;
-                if (!harsh) continue;                        // расширяем только в суровое
-                if (expandCost(s, nb) < 0) continue;         // в пределах досягаемости развития
-                claimHex(s.id, nb); claimed++;
-                D.harshClaimsDev++;
-                double w = nb<(int)D.hexEconCache.size()? D.hexEconCache[nb]:0;
-                if (w>0.8){ D.harshRichClaims+=w; D.harshRichN++; }
-                q.push_back(nb);
-            }
         }
     }
 

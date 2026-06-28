@@ -39,6 +39,26 @@ ALLOW_DEAD = {
     # единственный потребитель recordsAt() не подключён к выводу (chronicle/экспорт).
     # Оставлено в baseline осознанно — это задел под H-экспортёр, не регрессия.
     "recordsAt": "C1 слоистая история мест — задел под H-экспортёр (chronicle ещё не выводит)",
+    # API двойного датирования эпох (показ/UI) — родственники yearOfEra/eraStart.
+    "macroEraName": "имя макроэпохи — API эпох (UI)",
+    "macroEraStart": "год начала макроэпохи — API эпох (UI)",
+    "subEraName": "имя суб-эпохи — API эпох (UI)",
+    "subEraStart": "год начала суб-эпохи — API эпох (UI)",
+    "yearOfSub": "год внутри суб-эпохи — API эпох (UI)",
+    "subAge": "под-возраст — справочный API эпох",
+    "subPeriodName": "имя суб-периода — справочный API эпох",
+    "subStartYear": "год начала суб-периода — справочный API эпох",
+    # прочие справочные/задельные хелперы (baseline, не регрессия этой сессии)
+    "gate": "сезонные ворота торговли — внутренний хелпер",
+    "genWord": "генератор слогов имён — утилита",
+    "invalidateRep": "сброс кэша репутации — внутренний хелпер",
+    "seasonOpen": "проверка сезона — внутренний хелпер",
+    "lairAt": "accessor логова по гексу — API карты (десктоп)",
+    "biomeAtYear": "биом с учётом климат-сдвига года — API карты (задел)",
+    # лямбды генератора (используются внутри generateWorld/serializeWorld; эвристика
+    # сканера ложно метит лямбды как мёртвые функции).
+    "bytesOf": "лямбда-сериализатор слоя .world (worldgen)",
+    "floodComps": "лямбда заливки регионов (worldgen)",
 }
 
 # --- Строки смены династии, у которых закрытие правления НЕ требуется ---
@@ -66,9 +86,23 @@ def strip_comments(code):
     code = re.sub(r"//[^\n]*", "", code)
     return code
 
+# Доп. ПОТРЕБИТЕЛИ движка вне src/: десктоп-расширение (GDExtension) и UI на
+# GDScript вызывают часть API (generateWorld/serializeWorld/riverClass/faunaAt/…).
+# Учитываем их как «использование», иначе чистый скан src/ ложно метит их мёртвыми.
+def read_extra_usage():
+    root = os.path.dirname(os.path.abspath(SRC))
+    pats = ["godot_port/gdextension/src/*.cpp", "godot_port/gdextension/src/*.h",
+            "godot_port/worldforge/*.gd"]
+    txt = []
+    for p in pats:
+        for f in glob.glob(os.path.join(root, p)):
+            try: txt.append(open(f, encoding="utf-8", errors="replace").read())
+            except OSError: pass
+    return "\n".join(txt)
+
 def find_dead_functions(src):
     code_nc = {f: strip_comments(c) for f, c in src.items()}
-    allcode = "\n".join(code_nc.values())
+    allcode = "\n".join(code_nc.values()) + "\n" + read_extra_usage()
     # определения вида:  тип имя(args) [const] {   — без = (исключаем присваивания)
     defre = re.compile(r'([A-Za-z_]\w*)\s*\([^;{}=]*\)\s*(?:const)?\s*\{', re.M)
     defs = {}

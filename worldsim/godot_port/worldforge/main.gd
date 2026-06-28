@@ -29,7 +29,7 @@ extends Control
 #  Код держим модульным (отдельные _build_*/_render_*/_on_*) для дальнейшего
 #  расширения: новые вкладки/панели добавляются как самостоятельные функции.
 # =====================================================================
-const VERSION := "0.10.1"
+const VERSION := "0.10.2"
 
 const TONES := {
 	"creation": Color("6fcaa6"), "gods": Color("d8b24a"), "myth": Color("a98be0"),
@@ -60,7 +60,7 @@ var gen_panel: VBoxContainer        # контейнер настроек ген
 var gen_seed: LineEdit              # строковый сид мира (как в HTML)
 var gen_size: OptionButton          # размер карты (small/medium/large)
 var gen_sliders := {}               # key -> HSlider (все «константы» мира)
-var gen_locks := {}                 # key -> CheckBox (🔒 не менять при случайных)
+var gen_locks := {}                 # key -> CheckBox ( не менять при случайных)
 var gen_clim := {}                  # clim_key -> CheckBox (типы климат-событий)
 var gen_minalt: HSlider             # мин. глубина океана, м
 var gen_maxalt: HSlider             # макс. высота пика, м
@@ -242,7 +242,7 @@ func _build_menu() -> void:
 	var sr := HBoxContainer.new(); sr.add_theme_constant_override("separation", 8)
 	gen_seed = LineEdit.new(); gen_seed.text = "aurora-7"; gen_seed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sr.add_child(gen_seed)
-	var rs := Button.new(); rs.text = "⟳"; rs.tooltip_text = "Случайный сид"
+	var rs := Button.new(); rs.text = "новый"; rs.tooltip_text = "Случайный сид"
 	rs.pressed.connect(func(): gen_seed.text = _rand_seed())
 	sr.add_child(rs); gen_panel.add_child(sr)
 
@@ -304,27 +304,27 @@ func _build_menu() -> void:
 	# ДВЕ кнопки генерации: с заданными настройками и со случайными
 	gen_panel.add_child(_sep())
 	var genbar := HBoxContainer.new(); genbar.add_theme_constant_override("separation", 8)
-	var gen_given := Button.new(); gen_given.text = "⬡ Сгенерировать (заданные)"
+	var gen_given := Button.new(); gen_given.text = "Сгенерировать (заданные)"
 	gen_given.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	gen_given.tooltip_text = "Создать мир с текущими настройками"
 	gen_given.pressed.connect(_on_generate)
-	var gen_rand := Button.new(); gen_rand.text = "🎲 Случайный мир"
+	var gen_rand := Button.new(); gen_rand.text = "Случайный мир"
 	gen_rand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	gen_rand.tooltip_text = "Случайные настройки (кроме 🔒), затем генерация"
+	gen_rand.tooltip_text = "Случайные настройки (кроме ), затем генерация"
 	gen_rand.pressed.connect(func(): _randomize_gen(); _on_generate())
 	genbar.add_child(gen_given); genbar.add_child(gen_rand)
 	gen_panel.add_child(genbar)
 	# рандомизация настроек БЕЗ создания мира (только меняет ползунки)
-	var gen_roll := Button.new(); gen_roll.text = "🎲 Случайные настройки (без генерации)"
+	var gen_roll := Button.new(); gen_roll.text = "Случайные настройки (без генерации)"
 	gen_roll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	gen_roll.tooltip_text = "Перемешать параметры мира (кроме 🔒), мир НЕ создаётся"
+	gen_roll.tooltip_text = "Перемешать параметры мира (кроме ), мир НЕ создаётся"
 	gen_roll.pressed.connect(func(): _randomize_gen(); status.text = "Настройки случайны. Нажмите «Сгенерировать», когда готовы.")
 	gen_panel.add_child(gen_roll)
 
 	col.add_child(_sep())
 
 	# Кнопка для режима ГОТОВОЙ карты (когда генерация выключена)
-	var gen := Button.new(); gen.text = "⬡  Сгенерировать мир"
+	var gen := Button.new(); gen.text = "Сгенерировать мир"
 	gen.add_theme_font_size_override("font_size", 20); gen.pressed.connect(_on_generate)
 	col.add_child(gen)
 
@@ -359,7 +359,7 @@ func _gen_slider(label: String, key: String, lo: float, hi: float, val: float, s
 	vl.add_theme_color_override("font_color", GOLD)
 	sld.value_changed.connect(func(v): vl.text = str(int(v)))
 	row.add_child(vl)
-	var lock := CheckBox.new(); lock.text = "🔒"; lock.tooltip_text = "Не менять при «Случайном мире»"
+	var lock := CheckBox.new(); lock.text = ""; lock.tooltip_text = "Не менять при «Случайном мире»"
 	row.add_child(lock)
 	gen_panel.add_child(row)
 	gen_sliders[key] = sld
@@ -378,7 +378,7 @@ func _rand_seed() -> String:
 	return syl[randi() % syl.size()] + syl[randi() % syl.size()] + "-" + str(randi() % 100)
 
 func _randomize_gen() -> void:
-	# случайные настройки, КРОМЕ заблокированных (🔒)
+	# случайные настройки, КРОМЕ заблокированных ()
 	if not (gen_locks.has("__seed") and gen_locks["__seed"].button_pressed):
 		gen_seed.text = _rand_seed()
 	gen_size.selected = randi() % 3
@@ -627,11 +627,11 @@ func _build_world() -> void:
 	year_slider = HSlider.new(); year_slider.min_value = 0; year_slider.max_value = years_total(); year_slider.step = 1
 	year_slider.value = years_total(); year_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL; year_slider.custom_minimum_size = Vector2(240, 0)
 	year_slider.value_changed.connect(func(_v): _on_year_changed()); hb.add_child(year_slider)
-	play_btn = Button.new(); play_btn.text = "▶"; play_btn.pressed.connect(_toggle_play); hb.add_child(play_btn)
+	play_btn = Button.new(); play_btn.text = ">"; play_btn.pressed.connect(_toggle_play); hb.add_child(play_btn)
 
-	var hist_btn := Button.new(); hist_btn.text = "📖 Хроника мира"; hist_btn.tooltip_text = "Отдельная вкладка истории (без карты)"; hist_btn.pressed.connect(_open_history); hb.add_child(hist_btn)
-	var save_btn := Button.new(); save_btn.text = "💾 Сохранить историю"; save_btn.pressed.connect(_on_save); hb.add_child(save_btn)
-	var saveworld_btn := Button.new(); saveworld_btn.text = "🗺 Сохранить мир"; saveworld_btn.tooltip_text = "Сохранить карту (.world) и историю в папку worlds/"; saveworld_btn.pressed.connect(_on_save_world); hb.add_child(saveworld_btn)
+	var hist_btn := Button.new(); hist_btn.text = "Хроника мира"; hist_btn.tooltip_text = "Отдельная вкладка истории (без карты)"; hist_btn.pressed.connect(_open_history); hb.add_child(hist_btn)
+	var save_btn := Button.new(); save_btn.text = "Сохранить историю"; save_btn.pressed.connect(_on_save); hb.add_child(save_btn)
+	var saveworld_btn := Button.new(); saveworld_btn.text = "Сохранить мир"; saveworld_btn.tooltip_text = "Сохранить карту (.world) и историю в папку worlds/"; saveworld_btn.pressed.connect(_on_save_world); hb.add_child(saveworld_btn)
 
 	# тело: карта | энциклопедия
 	var split := HSplitContainer.new(); split.size_flags_vertical = Control.SIZE_EXPAND_FILL; split.split_offset = 640
@@ -716,7 +716,7 @@ func _build_hex_panel() -> void:
 	ps.border_color = Color("3a3550"); ps.set_border_width_all(1); ps.set_corner_radius_all(8)
 	ps.content_margin_left = 14; ps.content_margin_right = 14; ps.content_margin_top = 12; ps.content_margin_bottom = 12
 	hex_panel.add_theme_stylebox_override("panel", ps)
-	# заякорим снизу-слева, поверх карты
+	# заякорим снизу-слева, поверх карты; высота фиксирована (скролл внутри)
 	hex_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	hex_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	hex_panel.position = Vector2(16, -16)
@@ -724,22 +724,26 @@ func _build_hex_panel() -> void:
 	hex_panel.z_index = 50
 	hex_panel.visible = false
 	add_child(hex_panel)
-	var vb := VBoxContainer.new(); vb.add_theme_constant_override("separation", 6); hex_panel.add_child(vb)
+	var vb := VBoxContainer.new(); vb.add_theme_constant_override("separation", 4); hex_panel.add_child(vb)
 	var hdr := HBoxContainer.new(); vb.add_child(hdr)
+	var hl := Label.new(); hl.text = "Информация о гексе"
+	hl.add_theme_color_override("font_color", MUTED); hl.add_theme_font_size_override("font_size", 11)
+	hdr.add_child(hl)
 	var sp := Control.new(); sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hdr.add_child(sp)
-	var xb := Button.new(); xb.text = "✕"; xb.flat = true
+	var xb := Button.new(); xb.text = "X"; xb.flat = true
 	xb.pressed.connect(func(): hex_panel.visible = false)
 	hdr.add_child(xb)
-	var scr := ScrollContainer.new(); scr.custom_minimum_size = Vector2(0, 0)
+	# скролл фиксированной высоты — панель не разрастается на весь экран
+	var scr := ScrollContainer.new()
 	scr.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scr.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scr.custom_minimum_size = Vector2(340, 440)
 	vb.add_child(scr)
-	hex_rich = _make_rich(); hex_rich.fit_content = true
-	hex_rich.custom_minimum_size = Vector2(332, 0)
+	hex_rich = _make_rich(); hex_rich.fit_content = true; hex_rich.scroll_active = false
+	hex_rich.custom_minimum_size = Vector2(324, 0)
+	hex_rich.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hex_rich.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hex_rich.meta_clicked.connect(_on_meta)
 	scr.add_child(hex_rich)
-	# ограничим высоту панели ~75% экрана
-	hex_panel.custom_minimum_size = Vector2(360, 0)
 
 # безопасный текст для BBCode: убираем угловые скобки разметки
 func _esc(s) -> String:
@@ -819,7 +823,7 @@ func _show_hex(x: int, y: int) -> void:
 		var st := str(h.get("volcanoStatus", ""))
 		var sc := "#e2502f" if st == "active" else ("#e0993a" if st == "dormant" else "#9a948a")
 		var sru: String = {"active": "активный", "dormant": "спящий", "extinct": "потухший"}.get(st, st)
-		add.call("Объект", "🌋 вулкан")
+		add.call("Объект", "вулкан")
 		rows += "[color=#8c8470]Состояние[/color]  [color=%s]%s[/color]\n" % [sc, sru]
 	add.call("Биом", _esc(h.get("biomeName", "")))
 	add.call("Тип", _esc(h.get("kind", "")))
@@ -834,8 +838,8 @@ func _show_hex(x: int, y: int) -> void:
 	if h.has("precip"):
 		var p: Dictionary = h["precip"]
 		var ps := "%d мм/год · %d дн." % [int(p.get("annual", 0)), int(p.get("days", 0))]
-		if int(p.get("rain", 0)) > 20: ps += "\n   🌧 дождь %d мм" % int(p["rain"])
-		if int(p.get("snow", 0)) > 20: ps += "\n   ❄ снег %d мм" % int(p["snow"])
+		if int(p.get("rain", 0)) > 20: ps += "\n   дождь %d мм" % int(p["rain"])
+		if int(p.get("snow", 0)) > 20: ps += "\n   снег %d мм" % int(p["snow"])
 		add.call("Осадки", ps)
 	if not ocean:
 		var fv := float(h.get("fertility", 0))
@@ -884,16 +888,14 @@ func _show_hex(x: int, y: int) -> void:
 	if h.has("city"):
 		var c: Dictionary = h["city"]
 		var kind := "Столица" if bool(c.get("capital", false)) else ("Город-центр области" if bool(c.get("province", false)) else "Город")
-		b += "\n[font_size=15][color=%s]⌂ %s: %s[/color][/font_size]\n" % [_hx(GOLD), kind, _esc(c.get("name", ""))]
+		b += "\n[font_size=15][color=%s]%s: %s[/color][/font_size]\n" % [_hx(GOLD), kind, _esc(c.get("name", ""))]
 		var founded := int(c.get("founded", 0)); var age := int(c.get("age", 0)); var razed := int(c.get("razed", -1))
 		b += "[color=#bcae93]Основан в %d г. · возраст %d лет" % [founded, age]
 		if bool(c.get("ancient", false)): b += " · [color=%s]ДРЕВНИЙ[/color]" % _hx(GOLD)
 		b += "[/color]\n"
 		if razed >= 0: b += "[color=%s]Разрушен в %d г. — ныне руины.[/color]\n" % [_hx(CRIMSON), razed]
-	b += "\n[url=land:%d,%d][color=%s]▶ Высадиться (локальная карта)[/color][/url]" % [x, y, _hx(GOLD)]
+	b += "\n[url=land:%d,%d][color=%s]» Высадиться (локальная карта)[/color][/url]" % [x, y, _hx(GOLD)]
 	hex_rich.text = b
-	# ограничим высоту панели и покажем
-	hex_panel.custom_minimum_size = Vector2(360, min(get_viewport_rect().size.y * 0.8, 560))
 	hex_panel.visible = true
 
 # ---------------------------------------------------- ТЕКСТ / ЭНЦИКЛОПЕДИЯ
@@ -928,7 +930,7 @@ func _render_overview() -> void:
 		b += "[i][color=#bcae93]“%s”[/color][/i]\n" % _strip(str(e.get("trigger", "")))
 		for t in threats:
 			if int(t.get("start", -1)) >= int(e.get("start", 0)) and int(t.get("start", -1)) <= int(e.get("end", 0)):
-				b += "  [color=%s]☠ %s[/color] [color=#9387ac](%s)[/color]\n" % [_hx(CRIMSON), _strip(str(t.get("name", ""))), str(t.get("outcome", ""))]
+				b += "  [color=%s]• %s[/color] [color=#9387ac](%s)[/color]\n" % [_hx(CRIMSON), _strip(str(t.get("name", ""))), str(t.get("outcome", ""))]
 		var here := []
 		for f in legends:
 			var by := int(f.get("birth", 0)); var dy := int(f.get("death", 0))
@@ -973,7 +975,7 @@ func _render_year(year: int) -> void:
 		var st := int(t.get("start", -1)); var en := int(t.get("end", st))
 		if st >= 0 and st <= year and year <= max(en, st): act.append(t)
 	if act.size() > 0:
-		b += "\n[color=%s]☠ Мировые угрозы:[/color]\n" % _hx(CRIMSON)
+		b += "\n[color=%s]• Мировые угрозы:[/color]\n" % _hx(CRIMSON)
 		for t in act:
 			b += "  • [color=%s]%s[/color] [color=#9387ac](%s–%s, %s)[/color]\n" % [_hx(CRIMSON), _strip(str(t.get("name", ""))), str(t.get("start", "")), str(t.get("end", "")), str(t.get("outcome", ""))]
 	# державы в этот год + правитель
@@ -1127,7 +1129,7 @@ func _render_events(year: int) -> void:
 		var on: bool = active.call(s, en)
 		var col := _hx(_tone(str(e.get("tone", "neutral"))))
 		b += "%s[color=%s]%s–%s[/color] %s%s\n" % [
-			("▶ " if on else "   "), col, str(s), str(en),
+			("» " if on else "   "), col, str(s), str(en),
 			("[b]" if on else ""), _strip(str(e.get("name", "")))]
 		if on: b += "[/b]"
 	# климат
@@ -1139,7 +1141,7 @@ func _render_events(year: int) -> void:
 			var s := int(c.get("start", 0)); var en := int(c.get("end", 0))
 			var on: bool = active.call(s, en)
 			b += "%s[color=#7fb0e6]%s–%s[/color] %s%s%s\n" % [
-				("❄ " if on else "   "), str(s), str(en),
+				("• " if on else "   "), str(s), str(en),
 				("[b]" if on else ""), _strip(str(c.get("name", ""))), ("[/b]" if on else "")]
 	# мировые угрозы (катастрофы)
 	var threats: Array = data.get("threats", [])
@@ -1149,7 +1151,7 @@ func _render_events(year: int) -> void:
 			var s := int(t.get("start", 0)); var en := int(t.get("end", s))
 			var on: bool = active.call(s, en)
 			b += "%s[color=%s]%s–%s[/color] %s%s%s [color=#9387ac](%s)[/color]\n" % [
-				("☠ " if on else "   "), _hx(CRIMSON), str(s), str(en),
+				("• " if on else "   "), _hx(CRIMSON), str(s), str(en),
 				("[b]" if on else ""), _strip(str(t.get("name", ""))), ("[/b]" if on else ""),
 				str(t.get("outcome", ""))]
 	# крупные войны
@@ -1163,8 +1165,8 @@ func _render_events(year: int) -> void:
 			var on: bool = active.call(s, en)
 			if not on and shown >= 40: continue
 			shown += 1
-			b += "%s[color=#d8a24a]%s–%s[/color] %s⚔ %s — %s%s\n" % [
-				("⚔ " if on else "   "), str(s), str(en),
+			b += "%s[color=#d8a24a]%s–%s[/color] %s• %s — %s%s\n" % [
+				("• " if on else "   "), str(s), str(en),
 				("[b]" if on else ""), _strip(str(w.get("a", "?"))), _strip(str(w.get("b", "?"))),
 				("[/b]" if on else "")]
 	hist_events.text = b
@@ -1246,9 +1248,9 @@ func _render_history(year: int) -> void:
 	if founded.size() > 0 or fell.size() > 0:
 		b += "[font_size=18][color=%s]События года[/color][/font_size]\n" % _hx(GOLD)
 		for s in founded:
-			b += "[color=#74c98a]✦ Рождение державы.[/color] %s обрела своё начало в этот самый год.\n" % _state_link(int(s["id"]))
+			b += "[color=#74c98a]• Рождение державы.[/color] %s обрела своё начало в этот самый год.\n" % _state_link(int(s["id"]))
 		for s in fell:
-			b += "[color=%s]✦ Падение державы.[/color] %s угасла, оставив по себе руины и предания" % [_hx(CRIMSON), _state_link(int(s["id"]))]
+			b += "[color=%s]• Падение державы.[/color] %s угасла, оставив по себе руины и предания" % [_hx(CRIMSON), _state_link(int(s["id"]))]
 			var cause := str(s.get("endCause", ""))
 			if cause != "": b += " [color=#9387ac](%s)[/color]" % cause
 			b += ".\n"
@@ -1277,7 +1279,7 @@ func _render_history(year: int) -> void:
 	if warsNow.size() > 0:
 		b += "[font_size=18][color=%s]Войны года[/color][/font_size]\n" % _hx(CRIMSON)
 		for w in warsNow.slice(0, min(12, warsNow.size())):
-			b += "[color=#d8a24a]⚔[/color] %s [color=#9387ac]против[/color] %s [color=#9387ac](с %s г.)[/color]\n" % [
+			b += "[color=#d8a24a]•[/color] %s [color=#9387ac]против[/color] %s [color=#9387ac](с %s г.)[/color]\n" % [
 				_esc(w.get("a", "?")), _esc(w.get("b", "?")), str(w.get("start", 0))]
 		b += "\n"
 
@@ -1406,7 +1408,7 @@ func _open_local(gx: int, gy: int) -> void:
 # ---------------------------------------------------- ПРОЧЕЕ
 func _toggle_play() -> void:
 	playing = not playing
-	play_btn.text = "⏸" if playing else "▶"
+	play_btn.text = "II" if playing else ">"
 
 func _on_save() -> void:
 	if data.is_empty(): return
