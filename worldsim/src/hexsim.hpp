@@ -77,15 +77,21 @@ struct HexSystems {
     void claimHex(int stateId, int hex) {
         auto& D = self();
         if (D.hexOwner[hex]==stateId) return;
+        if (D.hexEconCache.empty()) D.buildHexEconCache();   // нужно для sumMineral
+        double fh = D.map->fertility[hex];
+        double mn = (hex<(int)D.hexEconCache.size()) ? (double)D.hexEconCache[hex] : 0.0;
+        int    pr = (fh>0.12) ? 1 : 0;
         int prev = D.hexOwner[hex];
         if (prev>=0){
-            auto& ph = D.states[prev].hexes;
+            State& P = D.states[prev]; auto& ph = P.hexes;
             ph.erase(std::remove(ph.begin(),ph.end(),hex),ph.end());
-            D.states[prev].territory = (int)ph.size();
+            P.territory = (int)ph.size();
+            P.sumFert -= fh; P.sumMineral -= mn; P.sumProd -= pr;
         }
         D.hexOwner[hex]=stateId;
-        D.states[stateId].hexes.push_back(hex);
-        D.states[stateId].territory = (int)D.states[stateId].hexes.size();
+        State& S = D.states[stateId];
+        S.hexes.push_back(hex); S.territory = (int)S.hexes.size();
+        S.sumFert += fh; S.sumMineral += mn; S.sumProd += pr;
     }
 
     // Стоимость захода в хекс. <0 = непроходимо для ЭТОГО государства сейчас.
@@ -146,121 +152,101 @@ struct HexSystems {
         return owner<0 ? std::max(0.2, cost) : cost;
     }
 
-    // Рост границ: каждое государство пытается прирасти в свободные соседние хексы.
+    // Пригодность гекса для державы: 1 — удобный (плодородный, низкий), ~0 — суровый
+    // (горы/лёд/пустыня), но всё же >0 (территорию можно занять и там). <0 —
+    // непроходимо (океан / пик >5000 м): такое страна не занимает.
+    double hexSuitability(State& s, int hex) {
+        auto& m=*self().map; (void)s;
+        if (m.isOcean(hex)) return -1.0;
+        double meters=std::max(0.0,m.meters(hex));
+        if (meters>5000.0) return -1.0;
+        double f=m.fertility[hex]; int b=m.biome[hex];
+        double cost=1.0 + std::max(0.0,(meters-700.0)/850.0);
+        if (f<0.06) cost+=2.0; else cost-=std::min(0.6,f*0.6);
+        if (b==11||b==34) cost+=3.0; else if (b==12||b==13||b==23) cost+=1.4;
+        return std::clamp(1.0 - cost/6.5, 0.05, 1.0);
+    }
+    // Занять кусок НИЧЕЙНОЙ суши разом (любой рельеф) — заселение пустого края
+    // (как Сибирь/Австралия одним движением). До maxHexes связных гексов.
+    void annexRegion(State& s, int startHex, int maxHexes) {
+        auto& D=self(); auto& m=*D.map;
+        std::vector<int> q; q.push_back(startHex); size_t qi=0; int claimed=0;
+        while (qi<q.size() && claimed<maxHexes){
+            int h=q[qi++];
+            for (int nb : m.neigh(h)){
+                if (claimed>=maxHexes) break;
+                if (D.hexOwner[nb]!=-1 || m.isOcean(nb)) continue;
+                if (std::max(0.0,m.meters(nb))>5000.0) continue;
+                claimHex(s.id, nb); claimed++; q.push_back(nb);
+            }
+        }
+    }
+
+    // Рост границ: страна РАСПРОСТРАНЯЕТСЯ на соседние гексы — чем удобнее гекс, тем
+    // быстрее он переходит к ней (вес = пригодность); суровые тоже занимаются, но
+    // медленнее. Конвертируются СРАЗУ несколько соседей (органичный рост «пятном», без
+    // линий-артефактов). Развитые осваивают пустые края кусками. Так страны к ~2–3 тыс.
+    // лет занимают бо́льшую часть карты, отнимают чужое и спорят за гексы.
     void growFrontiers() {
         auto& D = self(); auto& m = *D.map;
         if (D.hexEconCache.empty()) D.buildHexEconCache();
-        // эпоха: первые ~80 лет племена ползут медленно
         double era = std::min(1.0, D.year/120.0);
+        // Цели экспансии масштабируются под РАЗМЕР КАРТЫ: развитая держава метит занять
+        // ощутимую долю «своей» части суши (земля / число живых держав), поэтому к
+        // зрелости мир покрыт на ~50–60%+ и на большой карте, а не только на средней.
+        // Доля по уровню развития (от равной доли суши на державу).
+        static const double shareByDev[5] = {0.06, 0.18, 0.55, 1.1, 1.8};
+        if (D.landCount<0) D.buildHexEconCache();
+        int aliveR = std::max(1, (int)D.livingCache.size());
+        double landPerRealm = (double)std::max(1,D.landCount) / (double)aliveR;
+        // минимальные «исторические» цели, чтобы ранний мир тоже рос осмысленно
+        static const int floorByDev[5] = {15, 45, 140, 320, 700};
         for (auto& s : D.states) {
-            if (s.ended>=0) continue;
-            if (s.hexes.empty()) continue;
-            // РЕАЛИСТИЧНАЯ ТЕРРИТОРИЯ (средневековая калибровка): держава прирастает к
-            // «целевому размеру» по уровню развития, заполняя пригодные земли ДО
-            // ЕСТЕСТВЕННЫХ ГРАНИЦ (соседи/океан/суровость), а не застывая крошечной.
-            // Гекс ≈ провинция: вождество ~десятки, королевство ~сотня, империя ~сотни.
-            static const int targetByDev[5] = {10, 20, 45, 80, 150};
+            if (s.ended>=0 || s.hexes.empty()) continue;
             int dv = s.devLevel<0?0:(s.devLevel>4?4:s.devLevel);
             int sz = (int)s.hexes.size();
-            // 1 пусто .. ~0 заполнено; пол 0.10 — медленный прирост даже у цели, чтобы
-            // держава продолжала развиваться (территория↑ → развитие↑ → цель↑) и не
-            // застревала крошечной низкоразвитой (без этого пола миры не «раскручиваются»).
-            double fill = std::clamp(1.0 - (double)sz/(double)targetByDev[dv], 0.10, 1.0);
-            double drive = (0.11 + 0.0008*s.population + 0.0025*(s.ethos.militarism-40)) * fill;
+            int target = std::max(floorByDev[dv], (int)(shareByDev[dv]*landPerRealm));
+            double fill = std::clamp(1.0 - (double)sz/(double)target, 0.12, 1.0);
+            double drive = (0.16 + 0.0008*s.population + 0.0025*(s.ethos.militarism-40)) * fill;
             drive *= (0.4 + 0.6*era);
             drive *= (s.stability>40?1.0:0.6);
-            // АСИММЕТРИЯ: племена расширяются медленно (они набегают, а не строят),
-            // оседлые/феодальные державы прирастают увереннее и дальше.
             if (s.devLevel<=DEV_CHIEFDOM) drive *= 0.7;
-            else if (s.devLevel>=DEV_FEUDAL) drive *= 1.4;
-            // дикие орды — набеговые: небольшой домен, дальше почти не растут
+            else if (s.devLevel>=DEV_FEUDAL) drive *= 1.5;
             if (stateSavage(s)){
-                double sfill = std::max(0.0, 1.0 - (double)sz/16.0);
-                drive = (0.06 + 0.002*(s.ethos.militarism-40)) * sfill * (0.4 + 0.6*era);
+                double sfill = std::max(0.0, 1.0 - (double)sz/18.0);
+                drive = (0.07 + 0.002*(s.ethos.militarism-40)) * sfill * (0.4 + 0.6*era);
             }
-            if (!D.rng.chance(std::min(0.95, drive))) continue;
-
-            int bestHex=-1; double bestScore=-1e9;
-            // ПРОИЗВОДИТЕЛЬНОСТЬ: у крупных держав сканируем не всю площадь, а
-            // вращающееся ОКНО гексов (фронтир — это периметр, а не вся область).
-            // Окно прокручивается между тиками → со временем охватывает всю границу.
+            if (drive <= 0.0) continue;
+            // окно фронтира (периметр, а не вся площадь) — производительность
             const int n = (int)s.hexes.size();
-            const int window = (n > 96) ? 96 : n;
+            const int window = (n > 110) ? 110 : n;
             const int start = (n > 0) ? (s.scanCursor % n) : 0;
+            bool grew=false;
             for (int wi = 0; wi < window; ++wi) {
                 int h = s.hexes[(start + wi) % n];
-                for (int nb : m.neigh(h)) {
+                int nb6[6]; int nn=m.neighInto(h,nb6);
+                for (int ki=0; ki<nn; ++ki) { int nb=nb6[ki];
                     int owner = D.hexOwner[nb];
-                    // свободная земля — всегда кандидат; племенная — только для оседлых
-                    bool tribalTakeover = owner>=0 && owner!=s.id &&
-                        s.devLevel>=DEV_SETTLED && D.states[owner].devLevel<=DEV_CHIEFDOM;
-                    if (owner>=0 && !tribalTakeover) continue;
-                    double cost = expandCost(s, nb);
-                    if (cost<0) continue;
-                    // РАЗВИТЫЕ ДЕРЖАВЫ ценят недра: золото/самоцветы/мифрил делают
-                    // даже суровый арктический/пустынный гекс желанным — стоит трат.
-                    double wealth = 0.0;
-                    if (s.devLevel>=DEV_SETTLED && nb<(int)D.hexEconCache.size())
-                        wealth = std::min(4.0, (double)D.hexEconCache[nb]);
-#ifndef Z1_NO_TRIBE_RESOURCE
-                    // Z1: племя тоже тянется к ценному гексу (промысел/жила), но только
-                    // если залежь действительно богата — иначе суровость отпугивает.
-                    else if (nb<(int)D.hexEconCache.size() && D.hexEconCache[nb]>=2.2)
-                        wealth = std::min(3.0, (double)D.hexEconCache[nb]);
-#endif
-                    double score = hexHabitability(nb) - cost*0.5
-                                 + wealth*(s.devLevel>=DEV_FEUDAL?0.9 : s.devLevel>=DEV_SETTLED?0.6 : 0.7)
-                                 + D.rng.real()*0.4;
-#ifndef Z2_NO_TRADE_STRATEGIC
-                    // Z2: гекс на оживлённом торговом коридоре (перевал, оазис, брод)
-                    // стратегически ценен сам по себе — контроль над путём даёт пошлины.
-                    // Тянет только оседлые+ державы (племена путей не облагают).
-                    if (s.devLevel>=DEV_SETTLED && nb<(int)D.tradeCorridorCache.size()){
-                        double corr = D.tradeCorridorCache[nb];
-                        if (corr>1.5) score += std::min(1.3, corr*0.22);
-                    }
-#endif
-                    if (tribalTakeover) score += 0.5; // экспансия в земли варваров привлекательна
-                    if (score>bestScore){bestScore=score; bestHex=nb;}
+                    if (owner == s.id) continue;
+                    // у чужой державы мирно перенять можно лишь слабые племенные земли
+                    if (owner >= 0 && !(s.devLevel>=DEV_SETTLED && D.states[owner].devLevel<=DEV_CHIEFDOM))
+                        continue;
+                    double suit = hexSuitability(s, nb);
+                    if (suit < 0.0) continue;               // океан/непроходимый пик
+                    double pConv = drive * (0.12 + 0.88*suit); // удобный — быстро, суровый — медленно
+                    if (owner >= 0) pConv *= 0.5;            // отнять у племени труднее
+                    if (!D.rng.chance(std::min(0.95, pConv))) continue;
+                    { double me=std::max(0.0,m.meters(nb)); int b=m.biome[nb];
+                      if (me>2500||b==11||b==12||b==13||b==23||b==34){
+                          if (s.devLevel>=DEV_SETTLED) D.harshClaimsDev++; else D.harshClaimsTribe++; } }
+                    claimHex(s.id, nb); grew=true;
+                    // ЧАНК: развитая держава осваивает пустой край куском (Сибирь/Австралия)
+                    if (owner<0 && s.devLevel>=DEV_FEUDAL && D.rng.chance(0.06))
+                        annexRegion(s, nb, D.rng.range(6, 18));
                 }
             }
-            s.scanCursor = (n > 0) ? (s.scanCursor + window) % n : 0;  // прокрутка окна
-            if (bestHex>=0) {
-                int prevOwner = D.hexOwner[bestHex];
-                // АУДИТ: учёт мирного освоения суровых земель (лёд/пустыня/пики)
-                {
-                    double me=std::max(0.0,m.meters(bestHex)); int b=m.biome[bestHex];
-                    bool harsh = me>2500 || b==11||b==12||b==13||b==23||b==34;
-                    if (harsh){
-                        if (s.devLevel>=DEV_SETTLED) D.harshClaimsDev++; else D.harshClaimsTribe++;
-                        double w = bestHex<(int)D.hexEconCache.size()? D.hexEconCache[bestHex]:0;
-                        if (w>0.8){ D.harshRichClaims+=w; D.harshRichN++; }
-                        if (s.devLevel<DEV_SETTLED && w>=2.2) D.tribalResourceClaims++; // Z1
-#ifndef Z2_NO_TRADE_STRATEGIC
-                        if (s.devLevel>=DEV_SETTLED && bestHex<(int)D.tradeCorridorCache.size()
-                            && D.tradeCorridorCache[bestHex]>1.5) D.strategicCorridorClaims++; // Z2
-#endif
-                    }
-                }
-                claimHex(s.id, bestHex);
-                // ТЕРРИТОРИАЛЬНОЕ ОСВОЕНИЕ: феодальные/имперские державы занимают не
-                // один суровый гекс, а целую ПРОВИНЦИЮ — она входит в державу (даёт
-                // размер/престиж), но экономики почти не приносит. Племенам это недоступно.
-                {
-                    double me=std::max(0.0,m.meters(bestHex)); int b=m.biome[bestHex];
-                    bool harsh = me>2500 || b==11||b==12||b==13||b==23||b==34;
-                    if (harsh && s.devLevel>=DEV_FEUDAL)
-                        annexFrontierRegion(s, bestHex, D.rng.range(2,5));
-                }
-                if (prevOwner>=0){
-                    // отняли у племени — фиксируем как поглощение
-                    if (D.states[prevOwner].hexes.size()<=1 && D.aliveCount()>8){
-                        D.chron.log(D.year,"expand","["+s.name+"] absorbs the last lands of the "+
-                            demonymOf(D.states[prevOwner].dominantPeople)+" tribes.");
-                    }
-                }
-                maybeTierUp(s);
-            }
+            s.scanCursor = (n > 0) ? (s.scanCursor + window) % n : 0;
+            if (grew) maybeTierUp(s);
         }
     }
 
@@ -312,7 +298,8 @@ struct HexSystems {
                 if (comp.size()>cap){ tooBig=true; }
                 int c=h%W, r=h/W;
                 if (r==0||r==H-1 || (!m.wrap && (c==0||c==W-1))) edge=true;
-                for (int nb : m.neigh(h)){
+                int nb6[6]; int nn=m.neighInto(h,nb6);
+                for (int ki=0; ki<nn; ++ki){ int nb=nb6[ki];
                     if (m.isOcean(nb)) continue;
                     int o=D.hexOwner[nb];
                     if (o>=0){ if(neigh==-2) neigh=o; else if(neigh!=o) multi=true; continue; }
@@ -481,11 +468,11 @@ struct HexSystems {
         // ищем «приз» на территории b у границы с a
         double bestFert=0; int fertHex=-1; int goldHex=-1; int riverHex=-1;
         for (int h : a.hexes){
-            for (int nb : m.neigh(h)){
+            int nb6[6]; int nn=m.neighInto(h,nb6);
+            for (int ki=0; ki<nn; ++ki){ int nb=nb6[ki];
                 if (D.hexOwner[nb]!=b.id) continue;
                 if (m.fertility[nb]>bestFert){bestFert=m.fertility[nb]; fertHex=nb;}
-                HexMinerals mm=mineralsAtHex(D.map->masterSeed,*D.map,nb);
-                if (mm.gold||mm.rareMetal) goldHex=nb;
+                { int gg=D.hexGoodCached(nb); if (gg==G_GOLD||gg==G_RARE) goldHex=nb; }
                 if (m.isRiver(nb)) riverHex=nb;
             }
         }
@@ -531,10 +518,12 @@ struct HexSystems {
         auto& D = self();
         D.borderAdj.clear();
         auto& m = *D.map;
+        int nb6[6];
         for (int i=0;i<m.N();++i){
             int o=D.hexOwner[i]; if(o<0) continue;
-            for (int nb : m.neigh(i)){
-                int p=D.hexOwner[nb];
+            int nn = m.neighInto(i, nb6);
+            for (int k=0;k<nn;++k){
+                int p=D.hexOwner[nb6[k]];
                 if (p>=0 && p!=o){
                     D.borderAdj.insert(((uint64_t)std::min(o,p)<<32)|(uint32_t)std::max(o,p));
                 }
@@ -2807,7 +2796,8 @@ struct HexSystems {
             QE pr=pq.top(); pq.pop(); double d=pr.first; int h=pr.second;
             auto it=dist.find(h); if(it==dist.end()||d>it->second) continue;
             if(h==to) break; if(++guard>GMAX) break;
-            for(int nb:m.neigh(h)){
+            int nb6[6]; int nn=m.neighInto(h,nb6);
+            for(int ki=0;ki<nn;++ki){ int nb=nb6[ki];
                 if(nb!=to && !inBox(nb)) continue;
                 double sc; if(nb==to) sc=1.0; else { sc=step(nb); if(sc<0) continue; }
                 double nd=d+sc; auto jt=dist.find(nb);

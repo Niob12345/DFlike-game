@@ -854,16 +854,19 @@ struct EconomyModule {
         for (auto& s : eng.states){
             if (s.ended >= 0){ se[s.id].live=false; continue; }
             StateEcon& e = se[s.id]; e.live=true;
-            bool stale = (e.lastCompoHexes != (int)s.hexes.size())
+            // Пересчёт состава дорог (проход по площади) — не каждый +1 гекс при
+            // экспансии, а по времени ИЛИ при заметном изменении территории.
+            int hn = (int)s.hexes.size();
+            bool stale = (e.lastCompoHexes < 0)
                       || (eng.year - e.lastCompoYear >= tune.recalcEvery)
-                      || (e.lastCompoHexes < 0);
+                      || (std::abs(hn - e.lastCompoHexes) > std::max(8, e.lastCompoHexes/6));
             if (!stale) continue;
             for (int g=0; g<G_COUNT; ++g) e.compo[g]=0;
             double fertSum=0; int prodHex=0;
             for (int h : s.hexes){
                 double fh=(double)eng.map->fertility[h];
                 fertSum += fh; if(fh>0.12) prodHex++;
-                int g = hexGood(eng.map->masterSeed, *eng.map, h);
+                int g = eng.hexGoodCached(h);
                 if (g<=0 || g>=15) continue;
                 if (goodPropsExt(g).renewable){
                     // возобновляемое: вклад от плодородия/площади

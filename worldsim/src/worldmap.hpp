@@ -207,6 +207,26 @@ public:
     }
     std::vector<int> neigh(int i) const { return neigh(i % W, i / W); }
 
+    // Безаллокационный вариант соседей: пишет до 6 индексов в out[], возвращает
+    // количество. Та же таблица ODDR, что у neigh(). Используется в горячих
+    // проходах (кэш границ, экспансия, война) — без heap-аллокации vector на хекс.
+    int neighInto(int i, int out[6]) const {
+        int c = i % W, r = i / W;
+        static const int ODD[2][6][2] = {
+            {{+1,0},{0,-1},{-1,-1},{-1,0},{-1,+1},{0,+1}},
+            {{+1,0},{+1,-1},{0,-1},{-1,0},{0,+1},{+1,+1}}
+        };
+        const auto& t = ODD[r & 1];
+        int n = 0;
+        for (int k = 0; k < 6; ++k) {
+            int nc = c + t[k][0], nr = r + t[k][1];
+            if (nr < 0 || nr >= H) continue;
+            if (nc < 0 || nc >= W) { if (wrap) nc = (nc % W + W) % W; else continue; }
+            out[n++] = idx(nc, nr);
+        }
+        return n;
+    }
+
     // агрегатный шанс события на гексе (layer 14), 0..1
     double eventChanceAt(int i) const {
         return eventChance.empty() ? 0.0 : eventChance[i] / 255.0;

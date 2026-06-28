@@ -290,6 +290,11 @@ struct State {
     // --- hex-map integration (v6) ---
     std::vector<int> hexes;       // owned hex indices (idx in WorldMap)
     int scanCursor = 0;           // ротация окна сканирования фронтира (производительность)
+    // кэш сумм по владению (обновляется инкрементально в claimHex/killState) —
+    // чтобы economyTick не суммировал по всей площади каждый тик (производительность).
+    double sumFert = 0.0;         // Σ fertility владения
+    double sumMineral = 0.0;      // Σ hexEconCache (статичен) владения
+    int    sumProd = 0;           // число продуктивных гексов (fert>0.12)
     std::vector<int> cityIds;     // cities of this state (idx in Simulation::cities)
     int capitalCity = -1;         // index into Simulation::cities
     int homelandHex = -1;         // where the people emerged

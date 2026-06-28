@@ -219,6 +219,7 @@ struct HexEngine : HexSystems<HexEngine> {
         }
         for(int h:s.hexes) hexOwner[h]=-1;  // земли освобождаются
         s.hexes.clear(); s.territory=0;
+        s.sumFert=0.0; s.sumMineral=0.0; s.sumProd=0;   // сброс кэша сумм владения
         chron.log(year,"fall","["+s.name+"] falls. Cause: "+cause+".");
         for(auto&o:states){ if(o.ended>=0)continue;
             o.allies.erase(std::remove(o.allies.begin(),o.allies.end(),s.id),o.allies.end());
@@ -686,6 +687,7 @@ struct HexEngine : HexSystems<HexEngine> {
     // Статичная экономическая ценность хекса (плодородие + минералы) —
     // террейн не меняется, поэтому считаем ОДИН раз и кэшируем.
     std::vector<float> hexEconCache;   // mineral value по hex idx
+    std::vector<int8_t> hexGoodCache;  // hexGood() по hex idx (чистая ф-я террейна → кэш)
     // аудит освоения суровых земель за всю историю (мирная экспансия)
     long harshClaimsDev=0, harshClaimsTribe=0, harshRichN=0; double harshRichClaims=0;
     // устойчивость держав: восстановления после спада (война/голод) и гибель в упадке
@@ -731,17 +733,29 @@ struct HexEngine : HexSystems<HexEngine> {
         for(auto&r:routes){ if(!r.active) continue;
             for(int h:r.path){ if(h>=0&&h<map->N()) tradeCorridorCache[h]+=(float)r.volume; } }
     }
+    int landCount=-1;                  // суша всего (для масштаба целей экспансии)
     void buildHexEconCache(){
         hexEconCache.assign(map->N(), 0.f);
-        for(int i=0;i<map->N();++i){ if(map->isOcean(i))continue;
+        hexGoodCache.assign(map->N(), (int8_t)0);
+        int lc=0;
+        for(int i=0;i<map->N();++i){
+            hexGoodCache[i]=(int8_t)hexGood(map->masterSeed,*map,i);
+            if(map->isOcean(i))continue;
+            ++lc;
             hexEconCache[i]=(float)mineralsAtHex(map->masterSeed,*map,i).value; }
+        landCount=lc;
+    }
+    // hexGood с кэшем (чистая функция террейна; строит кэш при первом обращении)
+    int hexGoodCached(int i){
+        if(hexGoodCache.empty()) buildHexEconCache();
+        return (i>=0 && i<(int)hexGoodCache.size()) ? (int)hexGoodCache[i] : 0;
     }
     void economyTick(){
         if(hexEconCache.empty()) buildHexEconCache();
         for(auto&s:states){ if(s.ended>=0)continue;
-            double fert=0, mineral=0; int prodHex=0;
-            for(int h:s.hexes){ double fh=map->fertility[h]; fert+=fh; mineral+=hexEconCache[h];
-                                if(fh>0.12) prodHex++; }   // число продуктивных земель
+            // суммы владения берутся из инкрементального кэша (без прохода по площади)
+            if(hexEconCache.empty()) buildHexEconCache();
+            double fert=s.sumFert, mineral=s.sumMineral; int prodHex=s.sumProd;
             // ЁМКОСТЬ — только с пригодных земель. Суровые гексы (лёд/пустыня/пики)
             // входят в державу как территория, но людей не кормят (как Сибирь/Сахара).
             // K2: выжженные/заражённые земли временно срезают ёмкость; K3: земля

@@ -15,7 +15,7 @@ extends Control
 #  Код держим модульным (отдельные _build_*/_render_*/_on_*) для дальнейшего
 #  расширения: новые вкладки/панели добавляются как самостоятельные функции.
 # =====================================================================
-const VERSION := "0.6.1"
+const VERSION := "0.7.0"
 
 const TONES := {
 	"creation": Color("6fcaa6"), "gods": Color("d8b24a"), "myth": Color("a98be0"),
@@ -285,6 +285,27 @@ const BIOME_COLS := [
 ]
 func _biome_color(bid: int) -> Color:
 	return BIOME_COLS[bid] if bid >= 0 and bid < BIOME_COLS.size() else Color(0.4, 0.4, 0.4)
+
+# цвет одного гекса для векторной отрисовки (рельеф/политика) — как в подложках
+func map_hex_color(i: int, pol: bool, owner) -> Color:
+	var ocean := i < terrain.size() and terrain[i] == 0
+	if not pol:
+		var bid := int(biome[i]) if i < biome.size() else 0
+		var col := _biome_color(bid)
+		if not ocean:
+			var e := (float(elevb[i]) / 255.0) if i < elevb.size() else 0.5
+			var t := (e - 0.57) * 1.4
+			col = col.lightened(clampf(t, 0.0, 0.4)) if t > 0.0 else col.darkened(clampf(-t, 0.0, 0.3))
+			if i < rivers.size() and rivers[i] >= 2: col = col.lerp(Color("3a6ea8"), 0.6)
+		return col
+	if ocean: return Color(0.06, 0.08, 0.11)
+	var e2 := (float(elevb[i]) / 255.0) if i < elevb.size() else 0.5
+	var g := 0.22 + clampf((e2 - 0.57) * 0.9, -0.1, 0.4)
+	var col2 := Color(g, g, g * 0.96)
+	if owner != null and i < owner.size() and owner[i] >= 0:
+		var rc = realm_colors.get(str(owner[i]), null)
+		if rc != null: col2 = col2.lerp(rc, 0.72)
+	return col2
 
 # рельефная подложка: биом + тень по высоте + ocean по биому; реки синим
 func _build_terrain_image() -> Image:
@@ -833,11 +854,20 @@ class LocalCanvas extends Control:
 # ---------------------------------------------------- ХОЛСТ ГЛОБАЛЬНОЙ КАРТЫ
 # Подложка (рельеф/политика) + слои (границы/маршруты/дороги/племёна) с зумом и
 # панорамой (как в HTML-вьюере). Данные берёт из owner_main (главный скрипт).
+# ---------------------------------------------------- ХОЛСТ ГЛОБАЛЬНОЙ КАРТЫ
+# Рендер 1:1 с HTML-вьюером: настоящие ГЕКСЫ (pointy-top) при зуме, прямоугольная
+# растр-подложка при отдалении; чёткие границы стран, выделение гекса по клику;
+# слои маршрутов/дорог/племён; зум колесом, панорама ЛКМ.
 class MapCanvas extends Control:
+	const HEXW := 1.7320508          # sqrt(3) — как в HTML
+	const HEXV := 1.5
+	const NB_EVEN := [Vector2i(1,0),Vector2i(0,-1),Vector2i(-1,-1),Vector2i(-1,0),Vector2i(-1,1),Vector2i(0,1)]
+	const NB_ODD := [Vector2i(1,0),Vector2i(1,-1),Vector2i(0,-1),Vector2i(-1,0),Vector2i(0,1),Vector2i(1,1)]
 	var owner_main
 	var base_tex: ImageTexture
-	var zoom := 0.0          # 0 = ещё не подогнан под окно
-	var pan := Vector2.ZERO
+	var cam := Vector2.ZERO           # центр обзора в world-координатах (hex-единицы)
+	var zoom := 0.0                   # px на hex-единицу (как cam.zoom в HTML)
+	var selected := -1
 	var show_borders := true
 	var show_routes := false
 	var show_roads := false
@@ -847,110 +877,152 @@ class MapCanvas extends Control:
 	var _press := Vector2.ZERO
 
 	func set_base(img: Image) -> void:
-		base_tex = ImageTexture.create_from_image(img)
-		queue_redraw()
+		base_tex = ImageTexture.create_from_image(img); queue_redraw()
 	func _notification(what: int) -> void:
-		if what == NOTIFICATION_RESIZED: _fit(); queue_redraw()
+		if what == NOTIFICATION_RESIZED: queue_redraw()
+	func _wcx(c: int, r: int) -> float: return (c + (0.5 if (r & 1) else 0.0)) * HEXW + HEXW * 0.5
+	func _wcy(r: int) -> float: return r * HEXV + 1.0
+	func _s(wx: float, wy: float) -> Vector2: return (Vector2(wx, wy) - cam) * zoom + size * 0.5
+	func _s2w(p: Vector2) -> Vector2: return (p - size * 0.5) / zoom + cam
+	func _worldW(M) -> float: return M.mw * HEXW + HEXW
+	func _worldH(M) -> float: return (M.mh - 1) * HEXV + 2.0
 	func _fit() -> void:
 		var M = owner_main
-		if M == null or M.mw == 0 or M.mh == 0: return
+		if M == null or M.mw == 0: return
 		if zoom <= 0.0:
-			zoom = minf(size.x / float(M.mw), size.y / float(M.mh))
+			zoom = minf(size.x / _worldW(M), size.y / _worldH(M)) * 0.97
 			if zoom <= 0.0: zoom = 1.0
-			pan = (size - Vector2(M.mw, M.mh) * zoom) * 0.5
-	func _w2s(c: float, r: float) -> Vector2:
-		return pan + Vector2(c, r) * zoom
-	func _path_points(path) -> PackedVector2Array:
-		var pts := PackedVector2Array()
-		for k in range(0, path.size() - 1, 2):
-			pts.append(_w2s(float(path[k]) + 0.5, float(path[k + 1]) + 0.5))
-		return pts
+			cam = Vector2(_worldW(M) * 0.5, _worldH(M) * 0.5)
+	func _hexpoly(center: Vector2, s: float) -> PackedVector2Array:
+		var p := PackedVector2Array()
+		for k in 6:
+			var a := PI / 180.0 * (60.0 * k + 30.0)
+			p.append(center + Vector2(cos(a), sin(a)) * s)
+		return p
 
 	func _draw() -> void:
 		var M = owner_main
-		if M == null or base_tex == null: return
+		if M == null or M.mw == 0: return
+		_fit()
 		var mwi: int = M.mw
 		var mhi: int = M.mh
-		if mwi == 0: return
-		_fit()
-		draw_texture_rect(base_tex, Rect2(pan, Vector2(float(mwi), float(mhi)) * zoom), false)
+		var pol: bool = (M.map_view == "political")
+		var owner := PackedInt32Array()
+		if pol and M.cur_frame >= 0 and M.cur_frame < M.frames.size():
+			owner = M.frames[M.cur_frame]["owner"]
+		var tl := _s2w(Vector2.ZERO)
+		var br := _s2w(size)
+		var cMin: int = maxi(0, int(floor(tl.x / HEXW)) - 1)
+		var cMax: int = mini(mwi - 1, int(ceil(br.x / HEXW)) + 1)
+		var rMin: int = maxi(0, int(floor((tl.y - 1.0) / HEXV)) - 1)
+		var rMax: int = mini(mhi - 1, int(ceil((br.y - 1.0) / HEXV)) + 1)
+		var vis: int = (cMax - cMin + 1) * (rMax - rMin + 1)
+
+		if zoom < 2.4 or vis > 22000:
+			# обзор: растровая подложка (быстро, nearest → чётко)
+			if base_tex:
+				var p0 := _s(0.0, 0.0)
+				var p1 := _s(_worldW(M), _worldH(M))
+				draw_texture_rect(base_tex, Rect2(p0, p1 - p0), false)
+		else:
+			# ГЕКСЫ (как в HTML): заливка тесселированных шестиугольников
+			for r in range(rMin, rMax + 1):
+				for c in range(cMin, cMax + 1):
+					var i := r * mwi + c
+					var ctr := _s(_wcx(c, r), _wcy(r))
+					draw_colored_polygon(_hexpoly(ctr, zoom), M.map_hex_color(i, pol, owner))
+			# чёткие границы стран: обводим приграничные гексы
+			if pol and show_borders and owner.size() >= mwi * mhi:
+				var bcol := Color(0.04, 0.04, 0.03, 0.9)
+				var blw: float = maxf(1.0, zoom * 0.16)
+				for r in range(rMin, rMax + 1):
+					for c in range(cMin, cMax + 1):
+						var o := owner[r * mwi + c]
+						if o < 0: continue
+						var nbs = NB_ODD if (r & 1) else NB_EVEN
+						var edge := false
+						for d in nbs:
+							var nc: int = c + d.x; var nr: int = r + d.y
+							if nc < 0 or nr < 0 or nc >= mwi or nr >= mhi: continue
+							if owner[nr * mwi + nc] != o: edge = true; break
+						if edge:
+							var poly := _hexpoly(_s(_wcx(c, r), _wcy(r)), zoom)
+							poly.append(poly[0])
+							draw_polyline(poly, bcol, blw)
+		# слои поверх (в любом режиме)
+		_draw_paths(M.roads if show_roads else [], true)
+		_draw_paths(M.routes if show_routes else [], false)
+		if show_tribes: _draw_tribes(M, cMin, cMax, rMin, rMax)
+		_draw_cities(M, cMin, cMax, rMin, rMax)
+		# выделение гекса
+		if selected >= 0 and selected < mwi * mhi:
+			var sc := selected % mwi; var sr := selected / mwi
+			var ctr := _s(_wcx(sc, sr), _wcy(sr))
+			draw_polyline(_close(_hexpoly(ctr, zoom * 1.18)), Color(1, 1, 1, 0.95), maxf(1.4, zoom * 0.3))
+			draw_polyline(_close(_hexpoly(ctr, zoom * 1.18)), Color(0.83, 0.33, 0.25), maxf(0.7, zoom * 0.16))
+
+	func _close(p: PackedVector2Array) -> PackedVector2Array:
+		var q := p.duplicate(); q.append(p[0]); return q
+	func _path_pts(path) -> PackedVector2Array:
+		var pts := PackedVector2Array()
+		for k in range(0, path.size() - 1, 2):
+			pts.append(_s(_wcx(int(path[k]), int(path[k + 1])), _wcy(int(path[k + 1]))))
+		return pts
+	func _draw_paths(arr, road: bool) -> void:
+		for e in arr:
+			var pts := _path_pts(e.get("path", []))
+			if pts.size() < 2: continue
+			var sea := int(e.get("sea", 0)) == 1
+			var col: Color
+			if road: col = Color(0.47, 0.59, 0.69, 0.7) if sea else Color(0.63, 0.49, 0.27, 0.85)
+			else: col = Color(0.43, 0.67, 0.9, 0.85) if sea else Color(0.86, 0.63, 0.31, 0.85)
+			draw_polyline(pts, col, maxf(1.0, zoom * (0.16 if road else 0.18)))
+	func _draw_tribes(M, cMin: int, cMax: int, rMin: int, rMax: int) -> void:
+		if M.tribes_terr.size() < M.mw * M.mh or zoom < 2.0: return
+		for r in range(rMin, rMax + 1):
+			for c in range(cMin, cMax + 1):
+				var t: int = M.tribes_terr[r * M.mw + c]
+				if t < 0: continue
+				draw_colored_polygon(_hexpoly(_s(_wcx(c, r), _wcy(r)), zoom),
+					Color.from_hsv(fmod(t * 0.137, 1.0), 0.5, 0.95, 0.30))
+	func _draw_cities(M, cMin: int, cMax: int, rMin: int, rMax: int) -> void:
 		var year: int = int(M.year_slider.value) if M.year_slider else (1 << 30)
-		# видимый диапазон ячеек
-		var c0: int = maxi(0, int(floor((0.0 - pan.x) / zoom)))
-		var c1: int = mini(mwi - 1, int(ceil((size.x - pan.x) / zoom)))
-		var r0: int = maxi(0, int(floor((0.0 - pan.y) / zoom)))
-		var r1: int = mini(mhi - 1, int(ceil((size.y - pan.y) / zoom)))
-		# политические границы (только в политвиде и при достаточном зуме)
-		if show_borders and M.map_view == "political" and zoom >= 1.5 and M.cur_frame >= 0 and M.cur_frame < M.frames.size():
-			var owner: PackedInt32Array = M.frames[M.cur_frame]["owner"]
-			var bc := Color(0.05, 0.05, 0.04, 0.85)
-			var lw: float = maxf(1.0, zoom * 0.12)
-			for r in range(r0, r1 + 1):
-				for c in range(c0, c1 + 1):
-					var i: int = r * mwi + c
-					if i >= owner.size(): continue
-					var o: int = owner[i]
-					if o < 0: continue
-					if c + 1 < mwi and owner[i + 1] != o:
-						draw_line(_w2s(c + 1, r), _w2s(c + 1, r + 1), bc, lw)
-					if r + 1 < mhi and owner[i + mwi] != o:
-						draw_line(_w2s(c, r + 1), _w2s(c + 1, r + 1), bc, lw)
-		# племёна — лёгкая заливка зоны влияния (видимые ячейки)
-		if show_tribes and M.tribes_terr.size() >= mwi * mhi and zoom >= 1.2:
-			for r in range(r0, r1 + 1):
-				for c in range(c0, c1 + 1):
-					var t: int = M.tribes_terr[r * mwi + c]
-					if t < 0: continue
-					var tc := Color.from_hsv(fmod(t * 0.137, 1.0), 0.45, 0.9, 0.28)
-					draw_rect(Rect2(_w2s(c, r), Vector2(zoom, zoom)), tc)
-		# дороги
-		if show_roads:
-			for rd in M.roads:
-				var pts := _path_points(rd.get("path", []))
-				if pts.size() < 2: continue
-				var col := Color(0.47, 0.59, 0.69, 0.7) if int(rd.get("sea", 0)) == 1 else Color(0.63, 0.49, 0.27, 0.85)
-				draw_polyline(pts, col, maxf(1.0, zoom * 0.16))
-		# маршруты
-		if show_routes:
-			for rt in M.routes:
-				var pts := _path_points(rt.get("path", []))
-				if pts.size() < 2: continue
-				var col := Color(0.43, 0.67, 0.9, 0.85) if int(rt.get("sea", 0)) == 1 else Color(0.86, 0.63, 0.31, 0.85)
-				draw_polyline(pts, col, maxf(1.0, zoom * 0.18))
-		# города текущего года
 		for ct in M.cities:
+			var x := int(ct["x"]); var y := int(ct["y"])
+			if x < cMin or x > cMax or y < rMin or y > rMax: continue
 			if int(ct["f"]) > year: continue
 			if int(ct["r"]) >= 0 and int(ct["r"]) <= year: continue
-			var x := int(ct["x"]); var y := int(ct["y"])
-			if x < c0 or x > c1 or y < r0 or y > r1: continue
-			var p := _w2s(x + 0.5, y + 0.5)
+			var p := _s(_wcx(x, y), _wcy(y))
 			if int(ct["cap"]) == 1:
 				draw_circle(p, maxf(2.0, zoom * 0.5), Color(0.96, 0.91, 0.78))
-				draw_arc(p, maxf(2.0, zoom * 0.5), 0, TAU, 12, Color(0.1, 0.1, 0.1, 0.7), 1.0)
-			else:
+				draw_arc(p, maxf(2.0, zoom * 0.5), 0, TAU, 10, Color(0.1, 0.1, 0.1, 0.7), 1.0)
+			elif zoom >= 2.0:
 				draw_circle(p, maxf(1.0, zoom * 0.28), Color(0.82, 0.8, 0.72, 0.9))
 
+	func _cell_at(p: Vector2) -> int:
+		var M = owner_main
+		if M == null or zoom <= 0.0: return -1
+		var w := _s2w(p)
+		var r := int(round((w.y - 1.0) / HEXV)); r = clampi(r, 0, M.mh - 1)
+		var c := int(round((w.x - HEXW * 0.5 - (0.5 if (r & 1) else 0.0) * HEXW) / HEXW)); c = clampi(c, 0, M.mw - 1)
+		return r * M.mw + c
 	func _gui_input(ev: InputEvent) -> void:
 		if ev is InputEventMouseButton:
-			if ev.button_index == MOUSE_BUTTON_WHEEL_UP and ev.pressed: _zoom_at(ev.position, 1.18)
-			elif ev.button_index == MOUSE_BUTTON_WHEEL_DOWN and ev.pressed: _zoom_at(ev.position, 1.0 / 1.18)
+			if ev.button_index == MOUSE_BUTTON_WHEEL_UP and ev.pressed: _zoom_at(ev.position, 1.2)
+			elif ev.button_index == MOUSE_BUTTON_WHEEL_DOWN and ev.pressed: _zoom_at(ev.position, 1.0 / 1.2)
 			elif ev.button_index == MOUSE_BUTTON_LEFT:
 				if ev.pressed: _dragging = true; _moved = false; _press = ev.position
 				else:
 					_dragging = false
-					if not _moved: _click(ev.position)
+					if not _moved:
+						var i := _cell_at(ev.position)
+						if i >= 0: selected = i; queue_redraw(); owner_main._on_hex_click(i % owner_main.mw, i / owner_main.mw)
 		elif ev is InputEventMouseMotion and _dragging:
 			if ev.position.distance_to(_press) > 3.0: _moved = true
-			pan += ev.relative; queue_redraw()
+			if zoom > 0.0: cam -= ev.relative / zoom; queue_redraw()
 	func _zoom_at(p: Vector2, f: float) -> void:
 		if zoom <= 0.0: _fit()
-		var before := (p - pan) / zoom
-		zoom = clampf(zoom * f, 0.4, 48.0)
-		pan = p - before * zoom
-		queue_redraw()
-	func _click(p: Vector2) -> void:
-		var M = owner_main
-		if M == null or zoom <= 0.0: return
-		var c := int(floor((p.x - pan.x) / zoom))
-		var r := int(floor((p.y - pan.y) / zoom))
-		if c >= 0 and r >= 0 and c < M.mw and r < M.mh: M._on_hex_click(c, r)
+		var before := _s2w(p)
+		zoom = clampf(zoom * f, 0.3, 60.0)
+		var after := _s2w(p)
+		cam += before - after; queue_redraw()
