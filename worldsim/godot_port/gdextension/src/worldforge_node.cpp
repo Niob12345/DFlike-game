@@ -292,6 +292,14 @@ Dictionary Worldforge::simulate_and_pack(hist::WorldMap &m, int seed, int years,
     }
     out["wars"] = wars;
 
+    // ---- летопись (хроника событий по годам) для вкладки истории ----
+    Array chronicle;
+    for (auto &en : e.chron.entries) {
+        Dictionary d; d["y"] = en.year; d["tag"] = S(en.tag); d["text"] = S(en.text);
+        chronicle.push_back(d);
+    }
+    out["chronicle"] = chronicle;
+
     // ---- legends (figures with deeds; clickable in the demo) ----
     Array legends;
     for (auto &f : e.figures) {
@@ -426,6 +434,12 @@ Dictionary Worldforge::simulate_and_pack(hist::WorldMap &m, int seed, int years,
         el[i] = (uint8_t)(t * 255.0); } mp2["elev"] = el; }
     { std::vector<uint8_t> rv((size_t)N, 0); for (int i = 0; i < N; ++i) { int rc = m.riverClass(i); rv[i] = (uint8_t)(rc < 0 ? 0 : (rc > 3 ? 3 : rc)); } mp2["rivers"] = rleArray(rv); }
     { Array bn; for (auto &s : m.biomeNames) bn.push_back(S(s)); mp2["biomeNames"] = bn; }
+    // СЛОИ КАРТЫ (как в HTML): температура / влажность / плодородие / магия (u8, квант.)
+    auto q8 = [&](double v){ if (v < 0) v = 0; if (v > 1) v = 1; return (uint8_t)(v * 255.0); };
+    { PackedByteArray a; a.resize(N); for (int i = 0; i < N; ++i) a[i] = q8((m.tempC[i] + 30.0) / 70.0); mp2["temp"] = a; }
+    { PackedByteArray a; a.resize(N); for (int i = 0; i < N; ++i) a[i] = q8((double)m.moist[i]); mp2["moist"] = a; }
+    { PackedByteArray a; a.resize(N); for (int i = 0; i < N; ++i) a[i] = q8((double)m.fertility[i]); mp2["fert"] = a; }
+    { PackedByteArray a; a.resize(N); for (int i = 0; i < N; ++i) a[i] = q8((m.alignmentAt(i) + 1.0) / 2.0); mp2["magic"] = a; }
 
     out["map"] = mp2;
     return out;
@@ -458,6 +472,59 @@ Dictionary Worldforge::hex_info(int x, int y) const {
     d["riverClass"] = M.riverClass(i);   // 0 нет · 1 ручей · 2 река · 3 большая
     d["waterfall"] = M.isWaterfall(i);
     d["salineLake"] = M.isSalineLake(i);
+    // широта (°), тип клетки
+    int lat = (int)std::lround(((((double)y / (m_h - 1)) * 2 - 1)) * -90);
+    d["lat"] = lat;
+    d["kind"] = ocean ? String("океан/море") : (M.isLake(i) ? String("озеро") : (M.isRiver(i) ? String("река") : String("суша")));
+    // сезоны (лето/зима)
+    if (!M.tempMax.empty()) d["tempMax"] = (double)M.tempMax[i];
+    if (!M.tempMin.empty()) d["tempMin"] = (double)M.tempMin[i];
+    // осадки (как в HTML): мм/год, дни, дождь/снег
+    if (!ocean) {
+        double annual = std::pow(M.moist[i], 1.05) * 2800 + 30;
+        double tmin = M.tempMin.empty() ? M.tempC[i] : M.tempMin[i];
+        double latA = std::fabs(((double)y / (m_h - 1)) * 2 - 1);
+        double snowFrac = (tmin < -2) ? std::min(0.92, (0.3 + latA * 0.7) * (1 - M.moist[i] * 0.25)) : 0.0;
+        Dictionary pr; pr["annual"] = (int)std::lround(annual);
+        pr["days"] = (int)std::min(300.0, (double)std::lround(M.moist[i] * 185 + 8));
+        pr["rain"] = (int)std::lround(annual * (1 - snowFrac));
+        pr["snow"] = (int)std::lround(annual * snowFrac);
+        d["precip"] = pr;
+    }
+    // тип берега
+    if (!M.coastType.empty() && M.coastType[i] > 0) d["coastType"] = (int)M.coastType[i];
+    // пригодность для поселений
+    if (!M.settle.empty()) d["settle"] = (double)M.settle[i];
+    // магия/выравнивание (−1 зло … +1 добро)
+    d["magic"] = M.alignmentAt(i);
+    // океанское течение (тёплое/холодное)
+    if (ocean && !M.curAnom.empty()) d["current"] = (double)M.curAnom[i];
+    // литоплита и её граница
+    if (!M.plateId.empty()) { d["plate"] = (int)M.plateId[i];
+        double st = M.stress.empty() ? 0.0 : M.stress[i];
+        d["plateEdge"] = (st > 0.2) ? String("конвергентная") : (st < -0.2 ? String("дивергентная") : String("")); }
+    // регионы: суша / акватория / горы / река (+ порядок реки)
+    auto fname = [&](int rid) -> String { return (rid >= 0 && rid < (int)M.features.size()) ? S(M.features[rid].name) : String(); };
+    if (!M.landReg.empty()  && M.landReg[i]  >= 0) d["landName"]  = fname(M.landReg[i]);
+    if (!M.waterReg.empty() && M.waterReg[i] >= 0) d["waterName"] = fname(M.waterReg[i]);
+    if (!M.rangeReg.empty() && M.rangeReg[i] >= 0) d["rangeName"] = fname(M.rangeReg[i]);
+    if (!M.riverReg.empty() && M.riverReg[i] >= 0) {
+        d["riverName"] = fname(M.riverReg[i]);
+        if (!M.riverOrder.empty()) d["riverOrder"] = (int)M.riverOrder[i];
+    }
+    // именованный пик / вулкан на гексе
+    for (auto &p : M.peaks)    if (p.i == i) { d["peakName"] = S(p.name); break; }
+    for (auto &v : M.volcanoes) if (v.i == i) { d["volcanoName"] = S(v.name); d["volcanoStatus"] = S(v.status); break; }
+    // недра (минералы) — движок считает их детерминированно из сида
+    if (!ocean) {
+        HexMinerals mm = mineralsAtHex(M.masterSeed, M, i);
+        Array mins;
+        auto addm = [&](const char* nm, bool present, int lv){ if (present) { Dictionary md; md["n"] = String::utf8(nm); md["lv"] = lv; mins.push_back(md); } };
+        addm("Редкий металл", mm.rareMetal, 3); addm("Золото", mm.gold, 2); addm("Самоцветы", mm.gems, 2);
+        addm("Железо", mm.iron, 1); addm("Уголь", mm.coal, 1);
+        d["minerals"] = mins;
+        d["mineralValue"] = mm.value;
+    }
     // фауна/промыслы гекса
     HexFauna f = M.faunaAt(i);
     Dictionary fa;

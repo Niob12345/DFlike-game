@@ -21,10 +21,15 @@ extends Control
 #       (мимолётные станы скрыты), климат-события из настроек (ледниковья/засухи),
 #       второе окно «лента эпох/катастроф/войн» с датами, генерация: блокировки
 #       настроек, две кнопки (заданные/случайные), мин/макс высоты, размер «малый».
+#   0.10 полная инфо-панель гекса слева (биом/климат/осадки/почва/магия/недра/
+#        регионы/река/город — паритет с HTML), реки видны (классы по перцентилям),
+#        тематические слои карты (температура/влажность/плодородие/магия), история
+#        года теперь с войнами и летописью, доп. слои генератора (регионы/магия/
+#        берега/сезоны/поселения/течения) и их экспорт.
 #  Код держим модульным (отдельные _build_*/_render_*/_on_*) для дальнейшего
 #  расширения: новые вкладки/панели добавляются как самостоятельные функции.
 # =====================================================================
-const VERSION := "0.9.0"
+const VERSION := "0.10.0"
 
 const TONES := {
 	"creation": Color("6fcaa6"), "gods": Color("d8b24a"), "myth": Color("a98be0"),
@@ -97,6 +102,10 @@ var hist_slider: HSlider
 var hist_year := 0
 var hist_literary := true           # художественное оформление (вкл по умолчанию)
 
+# плавающая панель инфо о гексе (слева над картой), как в HTML
+var hex_panel: PanelContainer
+var hex_rich: RichTextLabel
+
 # локальная карта («высадка»)
 const LOCAL_SIZE := 32              # 32×32 ячеек — баланс детализации/производительности
 var last_hex := Vector2i(-1, -1)    # последний выбранный гекс (для высадки)
@@ -108,6 +117,11 @@ var map_canvas                      # MapCanvas (зум/панорама/сло�
 var map_view := "terrain"           # "terrain" | "political"
 var biome: PackedInt32Array         # биом на гекс
 var elevb: PackedByteArray          # высота 0..255 на гекс
+var lay_temp: PackedByteArray       # слои карты (температура/влажность/плодородие/магия)
+var lay_moist: PackedByteArray
+var lay_fert: PackedByteArray
+var lay_magic: PackedByteArray
+var terrain_layer := "biome"        # активный слой рельефной карты
 var rivers: PackedInt32Array        # класс реки 0..3 на гекс
 var biome_names := []
 var roads := []
@@ -448,6 +462,10 @@ func _decode_map() -> void:
 	biome = _decode_rle(m.get("biome", []))
 	rivers = _decode_rle(m.get("rivers", []))
 	elevb = m.get("elev", PackedByteArray())
+	lay_temp = m.get("temp", PackedByteArray())
+	lay_moist = m.get("moist", PackedByteArray())
+	lay_fert = m.get("fert", PackedByteArray())
+	lay_magic = m.get("magic", PackedByteArray())
 	biome_names = m.get("biomeNames", [])
 	roads = m.get("roads", [])
 	routes = m.get("routes", [])
@@ -487,7 +505,7 @@ func map_hex_color(i: int, pol: bool, owner) -> Color:
 			var e := (float(elevb[i]) / 255.0) if i < elevb.size() else 0.5
 			var t := (e - 0.57) * 1.4
 			col = col.lightened(clampf(t, 0.0, 0.4)) if t > 0.0 else col.darkened(clampf(-t, 0.0, 0.3))
-			if i < rivers.size() and rivers[i] >= 2: col = col.lerp(Color("3a6ea8"), 0.6)
+			if i < rivers.size() and rivers[i] >= 1: col = col.lerp(Color("2f6aa6"), (0.3 if int(rivers[i])==1 else (0.55 if int(rivers[i])==2 else 0.8)))
 		return col
 	if ocean: return Color(0.06, 0.08, 0.11)
 	var e2 := (float(elevb[i]) / 255.0) if i < elevb.size() else 0.5
@@ -498,20 +516,44 @@ func map_hex_color(i: int, pol: bool, owner) -> Color:
 		if rc != null: col2 = col2.lerp(rc, 0.72)
 	return col2
 
-# рельефная подложка: биом + тень по высоте + ocean по биому; реки синим
+# цвет ячейки для тематического слоя (температура/влажность/плодородие/магия)
+func _layer_color(lay: PackedByteArray, i: int, kind: String) -> Color:
+	var v := (float(lay[i]) / 255.0) if i < lay.size() else 0.0
+	match kind:
+		"temp":   # синий(холод) → красный(жар)
+			return Color(0.15, 0.3, 0.8).lerp(Color(0.85, 0.2, 0.15), v)
+		"moist":  # песочный(сухо) → сине-зелёный(влажно)
+			return Color(0.78, 0.72, 0.45).lerp(Color(0.15, 0.45, 0.6), v)
+		"fert":   # бледный → насыщенно-зелёный
+			return Color(0.55, 0.52, 0.4).lerp(Color(0.2, 0.65, 0.25), v)
+		"magic":  # 0..0.5 зло(красный) · 0.5 нейтр(серый) · 1 добро(бирюза)
+			if v < 0.5: return Color(0.45, 0.45, 0.45).lerp(Color(0.85, 0.25, 0.4), (0.5 - v) * 2)
+			return Color(0.45, 0.45, 0.45).lerp(Color(0.3, 0.82, 0.66), (v - 0.5) * 2)
+	return Color(0.3, 0.3, 0.3)
+
+# рельефная подложка: биом + тень по высоте + ocean по биому; реки синим.
+# Либо тематический слой (температура/влажность/плодородие/магия).
 func _build_terrain_image() -> Image:
 	if terrain_img != null: return terrain_img
 	var img := Image.create_empty(mw, mh, false, Image.FORMAT_RGB8)
+	var lay := terrain_layer
 	for i in (mw * mh):
-		var bid := int(biome[i]) if i < biome.size() else 0
-		var col := _biome_color(bid)
 		var is_ocean := i < terrain.size() and terrain[i] == 0
-		if not is_ocean:
-			var e := (float(elevb[i]) / 255.0) if i < elevb.size() else 0.5
-			var t := (e - 0.57) * 1.4   # 0.57 ~ уровень моря в нормировке
-			col = col.lightened(clampf(t, 0.0, 0.4)) if t > 0 else col.darkened(clampf(-t, 0.0, 0.3))
-			if i < rivers.size() and rivers[i] >= 2:
-				col = col.lerp(Color("3a6ea8"), 0.6)   # крупные реки
+		var col: Color
+		if lay != "biome" and not is_ocean:
+			var src: PackedByteArray = lay_temp if lay == "temp" else (lay_moist if lay == "moist" else (lay_fert if lay == "fert" else lay_magic))
+			col = _layer_color(src, i, lay)
+		else:
+			var bid := int(biome[i]) if i < biome.size() else 0
+			col = _biome_color(bid)
+			if not is_ocean:
+				var e := (float(elevb[i]) / 255.0) if i < elevb.size() else 0.5
+				var t := (e - 0.57) * 1.4
+				col = col.lightened(clampf(t, 0.0, 0.4)) if t > 0 else col.darkened(clampf(-t, 0.0, 0.3))
+				if i < rivers.size() and rivers[i] >= 1:
+					var rc := int(rivers[i])
+					var amt := 0.35 if rc == 1 else (0.6 if rc == 2 else 0.85)
+					col = col.lerp(Color("2f6aa6"), amt)
 		img.set_pixel(i % mw, i / mw, col)
 	terrain_img = img
 	return img
@@ -558,7 +600,7 @@ func _build_world() -> void:
 	bar.add_theme_stylebox_override("panel", bs); world_root.add_child(bar)
 	var hb := HBoxContainer.new(); hb.add_theme_constant_override("separation", 12); bar.add_child(hb)
 
-	var back := Button.new(); back.text = "← Меню"; back.pressed.connect(func(): world_root.visible = false; menu_root.visible = true); hb.add_child(back)
+	var back := Button.new(); back.text = "← Меню"; back.pressed.connect(func(): world_root.visible = false; menu_root.visible = true; if hex_panel: hex_panel.visible = false); hb.add_child(back)
 	var ttl := Label.new(); ttl.text = "Хроника сида %d" % int((data.get("meta", {}) as Dictionary).get("seed", 0))
 	ttl.add_theme_color_override("font_color", GOLD); ttl.add_theme_font_size_override("font_size", 18); hb.add_child(ttl)
 
@@ -595,7 +637,17 @@ func _build_world() -> void:
 	var t_pol := Button.new(); t_pol.text = "Политическая"; t_pol.toggle_mode = true
 	t_terr.pressed.connect(func(): _set_map_view("terrain", t_terr, t_pol))
 	t_pol.pressed.connect(func(): _set_map_view("political", t_terr, t_pol))
-	layerbar.add_child(t_terr); layerbar.add_child(t_pol); layerbar.add_child(VSeparator.new())
+	layerbar.add_child(t_terr); layerbar.add_child(t_pol)
+	# выбор ТЕМАТИЧЕСКОГО слоя рельефной карты (как в HTML)
+	var lay_opt := OptionButton.new()
+	lay_opt.add_item("Биомы"); lay_opt.add_item("Температура"); lay_opt.add_item("Влажность"); lay_opt.add_item("Плодородие"); lay_opt.add_item("Магия")
+	lay_opt.tooltip_text = "Тематический слой рельефной карты"
+	var laykeys := ["biome", "temp", "moist", "fert", "magic"]
+	lay_opt.item_selected.connect(func(idx):
+		terrain_layer = laykeys[idx]
+		if map_view != "terrain": _set_map_view("terrain", t_terr, t_pol)
+		else: terrain_img = null; _refresh_map_base())
+	layerbar.add_child(lay_opt); layerbar.add_child(VSeparator.new())
 	var mk_tog := func(txt: String, key: String, on: bool) -> void:
 		var b := Button.new(); b.text = txt; b.toggle_mode = true; b.button_pressed = on
 		b.toggled.connect(func(v): map_canvas.set(key, v); map_canvas.queue_redraw())
@@ -634,8 +686,46 @@ func _build_world() -> void:
 
 	_render_overview()
 	detail.text = "[i][color=#9387ac]Кликните гекс на карте — инфо и высадка; кликните страну/имя в тексте — её история.[/color][/i]"
+	_build_hex_panel()
 	_refresh_map_base()
 	_on_year_changed()
+
+# плавающая панель слева для подробной информации о гексе (как в HTML)
+func _build_hex_panel() -> void:
+	if hex_panel and is_instance_valid(hex_panel): hex_panel.queue_free()
+	hex_panel = PanelContainer.new()
+	var ps := StyleBoxFlat.new(); ps.bg_color = Color(0.055, 0.067, 0.043, 0.96)
+	ps.border_color = Color("3a3550"); ps.set_border_width_all(1); ps.set_corner_radius_all(8)
+	ps.content_margin_left = 14; ps.content_margin_right = 14; ps.content_margin_top = 12; ps.content_margin_bottom = 12
+	hex_panel.add_theme_stylebox_override("panel", ps)
+	# заякорим снизу-слева, поверх карты
+	hex_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	hex_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	hex_panel.position = Vector2(16, -16)
+	hex_panel.custom_minimum_size = Vector2(360, 0)
+	hex_panel.z_index = 50
+	hex_panel.visible = false
+	add_child(hex_panel)
+	var vb := VBoxContainer.new(); vb.add_theme_constant_override("separation", 6); hex_panel.add_child(vb)
+	var hdr := HBoxContainer.new(); vb.add_child(hdr)
+	var sp := Control.new(); sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hdr.add_child(sp)
+	var xb := Button.new(); xb.text = "✕"; xb.flat = true
+	xb.pressed.connect(func(): hex_panel.visible = false)
+	hdr.add_child(xb)
+	var scr := ScrollContainer.new(); scr.custom_minimum_size = Vector2(0, 0)
+	scr.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scr.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(scr)
+	hex_rich = _make_rich(); hex_rich.fit_content = true
+	hex_rich.custom_minimum_size = Vector2(332, 0)
+	hex_rich.meta_clicked.connect(_on_meta)
+	scr.add_child(hex_rich)
+	# ограничим высоту панели ~75% экрана
+	hex_panel.custom_minimum_size = Vector2(360, 0)
+
+# безопасный текст для BBCode: убираем угловые скобки разметки
+func _esc(s) -> String:
+	return str(s).replace("[", "(").replace("]", ")")
 
 func _make_rich() -> RichTextLabel:
 	var r := RichTextLabel.new(); r.bbcode_enabled = true; r.scroll_active = true; r.selection_enabled = true
@@ -692,46 +782,101 @@ func _on_hex_click(x: int, y: int) -> void:
 func _show_hex(x: int, y: int) -> void:
 	if wf == null: return
 	last_hex = Vector2i(x, y)
+	if hex_panel == null or not is_instance_valid(hex_panel): _build_hex_panel()
 	var h: Dictionary = wf.hex_info(x, y)
 	if h.has("error"):
-		detail.text = "[color=#9387ac]%s[/color]" % str(h["error"]); return
-	var b := "[font_size=20][color=%s]Гекс (%d, %d)[/color][/font_size]\n" % [_hx(GOLD), x, y]
-	b += "[color=#bcae93]%s[/color]" % _strip(str(h.get("biomeName", "")))
-	if not bool(h.get("ocean", false)):
-		b += "  [color=#9387ac]· %.0f м · %.1f°C · влажн. %.2f · плодор. %.2f[/color]" % [
-			float(h.get("elevation_m", 0)), float(h.get("tempC", 0)), float(h.get("moisture", 0)), float(h.get("fertility", 0))]
-	b += "\n"
-	var rc := int(h.get("riverClass", 0))
-	if rc > 0:
-		var rn: String = ["", "ручей", "река", "большая река"][clampi(rc, 0, 3)]
-		if bool(h.get("waterfall", false)): rn += " · водопад"
-		if bool(h.get("salineLake", false)): rn += " · солёное озеро"
-		b += "[color=#7fb0e6]%s[/color]\n" % rn
-	var rich := int(h.get("resourceRichness", 0))
-	if rich > 0: b += "[color=#cba45a]Богатство недр/ресурсов: %d[/color]\n" % rich
+		hex_rich.text = "[color=#9387ac]%s[/color]" % _esc(h["error"]); hex_panel.visible = true; return
+	var ocean: bool = bool(h.get("ocean", false))
+	# заголовок: пик/вулкан/биом
+	var title := _esc(h.get("biomeName", ""))
+	if h.has("peakName"): title = _esc(h["peakName"])
+	if h.has("volcanoName"): title = _esc(h["volcanoName"])
+	var b := "[font_size=20][color=%s]%s[/color][/font_size]\n" % [_hx(GOLD), title]
+	b += "[color=#9387ac]гекс %d, %d · широта %d°[/color]\n" % [x, y, int(h.get("lat", 0))]
+	# вспомогательная функция строки «ключ: значение»
+	var rows := ""
+	var add := func(k: String, v: String) -> void:
+		rows += "[color=#8c8470]%s[/color]  [color=#ece3cf]%s[/color]\n" % [k, v]
+	if h.has("volcanoName"):
+		var st := str(h.get("volcanoStatus", ""))
+		var sc := "#e2502f" if st == "active" else ("#e0993a" if st == "dormant" else "#9a948a")
+		var sru: String = {"active": "активный", "dormant": "спящий", "extinct": "потухший"}.get(st, st)
+		add.call("Объект", "🌋 вулкан")
+		rows += "[color=#8c8470]Состояние[/color]  [color=%s]%s[/color]\n" % [sc, sru]
+	add.call("Биом", _esc(h.get("biomeName", "")))
+	add.call("Тип", _esc(h.get("kind", "")))
+	if h.has("coastType"):
+		var cn: Array = ["", "утёс", "пляж", "дельта", "фьорд"]
+		add.call("Берег", str(cn[clampi(int(h["coastType"]), 0, 4)]))
+	add.call("Высота", "%+d м" % int(h.get("elevation_m", 0)))
+	add.call("Темп. (средн.)", "%+d °C" % int(round(float(h.get("tempC", 0)))))
+	if h.has("tempMax") and h.has("tempMin"):
+		add.call("Лето / зима", "%+d° / %+d°C" % [int(round(float(h["tempMax"]))), int(round(float(h["tempMin"])))])
+	add.call("Влажность", "%d %%" % int(round(float(h.get("moisture", 0)) * 100)))
+	if h.has("precip"):
+		var p: Dictionary = h["precip"]
+		var ps := "%d мм/год · %d дн." % [int(p.get("annual", 0)), int(p.get("days", 0))]
+		if int(p.get("rain", 0)) > 20: ps += "\n   🌧 дождь %d мм" % int(p["rain"])
+		if int(p.get("snow", 0)) > 20: ps += "\n   ❄ снег %d мм" % int(p["snow"])
+		add.call("Осадки", ps)
+	if not ocean:
+		var fv := float(h.get("fertility", 0))
+		var fl := "чернозём" if fv > 0.75 else ("высокая" if fv > 0.55 else ("средняя" if fv > 0.32 else ("низкая" if fv > 0.12 else "бедная")))
+		add.call("Плодородие", "%d %% · %s" % [int(round(fv * 100)), fl])
+		if h.has("settle"):
+			var ss := float(h["settle"])
+			var sl := "отличное" if ss > 0.7 else ("хорошее" if ss > 0.5 else ("среднее" if ss > 0.3 else "плохое"))
+			add.call("Для поселений", "%d %% · %s" % [int(round(ss * 100)), sl])
+	var mg := float(h.get("magic", 0))
+	if abs(mg) > 0.05:
+		var al := "добрая" if mg > 0 else "злая"
+		var mcol := "#5ad2aa" if mg > 0 else "#e0506a"
+		rows += "[color=#8c8470]Магия[/color]  [color=%s]%s, %d %%[/color]\n" % [mcol, al, int(round(abs(mg) * 100))]
+	if ocean and h.has("current"):
+		var cr := float(h["current"])
+		add.call("Течение", "тёплое" if cr > 0.3 else ("холодное" if cr < -0.3 else "нейтральное"))
+	if h.has("plate"):
+		add.call("Литоплита", "#%d %s" % [int(h["plate"]), _esc(h.get("plateEdge", ""))])
+	if h.has("landName"): add.call("Суша", _esc(h["landName"]))
+	if h.has("waterName"): add.call("Акватория", _esc(h["waterName"]))
+	if h.has("rangeName"): add.call("Горы", _esc(h["rangeName"]))
+	if h.has("riverName"):
+		var ro := int(h.get("riverOrder", 0))
+		add.call("Река", "%s%s" % [_esc(h["riverName"]), (" (%d-й порядок)" % ro) if ro > 0 else ""])
+	# владелец / племя
+	var owner := int(h.get("owner", -1))
+	if owner >= 0: rows += "[color=#8c8470]Держава[/color]  %s\n" % _state_link(owner)
+	if h.has("tribe"): add.call("Племя", _esc(h["tribe"]))
+	# фауна
 	var fa: Dictionary = h.get("fauna", {})
 	var tags := []
 	if bool(fa.get("bigGame", false)): tags.append("крупная дичь")
-	if bool(fa.get("rareMagical", false)): tags.append("редкая/магическая фауна")
+	if bool(fa.get("rareMagical", false)): tags.append("редкая/магич. фауна")
 	if bool(fa.get("marineHarvest", false)): tags.append("морской промысел")
-	if tags.size() > 0: b += "[color=#bcae93]Фауна:[/color] %s\n" % ", ".join(tags)
-	var owner := int(h.get("owner", -1))
-	if owner >= 0: b += "[color=#bcae93]Владелец:[/color] %s\n" % _state_link(owner)
-	else: b += "[color=#9387ac]Ничейные земли.[/color]\n"
-	if h.has("tribe"): b += "[color=#bcae93]Племя:[/color] %s\n" % _strip(str(h["tribe"]))
-	# ГОРОД на этом гексе: имя (с приставкой «Древний»), возраст, основание/гибель
+	if tags.size() > 0: add.call("Фауна", ", ".join(tags))
+	b += rows
+	# минералы (недра)
+	var mins: Array = h.get("minerals", [])
+	if mins.size() > 0:
+		b += "\n[color=%s]Недра:[/color] " % _hx(GOLD)
+		var mp := []
+		for mm in mins: mp.append(_esc(mm.get("n", "")))
+		b += "[color=#cba45a]%s[/color]\n" % ", ".join(mp)
+	# город
 	if h.has("city"):
 		var c: Dictionary = h["city"]
 		var kind := "Столица" if bool(c.get("capital", false)) else ("Город-центр области" if bool(c.get("province", false)) else "Город")
-		b += "\n[font_size=16][color=%s]⌂ %s: %s[/color][/font_size]\n" % [_hx(GOLD), kind, _strip(str(c.get("name", "")))]
+		b += "\n[font_size=15][color=%s]⌂ %s: %s[/color][/font_size]\n" % [_hx(GOLD), kind, _esc(c.get("name", ""))]
 		var founded := int(c.get("founded", 0)); var age := int(c.get("age", 0)); var razed := int(c.get("razed", -1))
-		b += "[color=#bcae93]Основан в %d году · возраст %d лет" % [founded, age]
+		b += "[color=#bcae93]Основан в %d г. · возраст %d лет" % [founded, age]
 		if bool(c.get("ancient", false)): b += " · [color=%s]ДРЕВНИЙ[/color]" % _hx(GOLD)
 		b += "[/color]\n"
-		if razed >= 0: b += "[color=%s]Разрушен в %d году — ныне руины.[/color]\n" % [_hx(CRIMSON), razed]
-	b += "\n[url=land:%d,%d][font_size=16][color=%s]▶ Высадиться (локальная карта)[/color][/font_size][/url]" % [x, y, _hx(GOLD)]
-	detail.text = b
-	detail.scroll_to_line(0)
+		if razed >= 0: b += "[color=%s]Разрушен в %d г. — ныне руины.[/color]\n" % [_hx(CRIMSON), razed]
+	b += "\n[url=land:%d,%d][color=%s]▶ Высадиться (локальная карта)[/color][/url]" % [x, y, _hx(GOLD)]
+	hex_rich.text = b
+	# ограничим высоту панели и покажем
+	hex_panel.custom_minimum_size = Vector2(360, min(get_viewport_rect().size.y * 0.8, 560))
+	hex_panel.visible = true
 
 # ---------------------------------------------------- ТЕКСТ / ЭНЦИКЛОПЕДИЯ
 func _hx(c: Color) -> String: return "#" + c.to_html(false)
@@ -862,6 +1007,7 @@ func _open_history() -> void:
 	hist_year = int(year_slider.value) if year_slider else years_total()
 	history_root.visible = true
 	if world_root: world_root.visible = false
+	if hex_panel: hex_panel.visible = false
 	_hist_apply_year()
 
 func _build_history_root() -> void:
@@ -1105,6 +1251,29 @@ func _render_history(year: int) -> void:
 			if deeds.size() > 0: b += " [color=#bcae93]— %s[/color]" % _strip(str(deeds[deeds.size() - 1]))
 			b += ".\n"
 		b += "\n"
+
+	# войны, идущие в этот год
+	var warsNow := []
+	for w in (data.get("wars", []) as Array):
+		if int(w.get("start", 0)) <= year and year <= int(w.get("end", year)): warsNow.append(w)
+	if warsNow.size() > 0:
+		b += "[font_size=18][color=%s]Войны года[/color][/font_size]\n" % _hx(CRIMSON)
+		for w in warsNow.slice(0, min(12, warsNow.size())):
+			b += "[color=#d8a24a]⚔[/color] %s [color=#9387ac]против[/color] %s [color=#9387ac](с %s г.)[/color]\n" % [
+				_esc(w.get("a", "?")), _esc(w.get("b", "?")), str(w.get("start", 0))]
+		b += "\n"
+
+	# ЛЕТОПИСЬ этого года (фактические записи хроники)
+	var chron: Array = data.get("chronicle", [])
+	if chron.size() > 0:
+		var lines := []
+		for en in chron:
+			if int(en.get("y", -1)) == year: lines.append(en)
+		if lines.size() > 0:
+			b += "[font_size=18][color=%s]Летопись %d года[/color][/font_size]\n" % [_hx(GOLD), year]
+			for en in lines.slice(0, min(30, lines.size())):
+				b += "[color=#bcae93]·[/color] %s\n" % _esc(en.get("text", ""))
+			b += "\n"
 
 	b += "[i][color=#6f6786]Перелистывайте годы кнопками −100…+100 или ползунком. Имена держав и героев — кликабельны.[/color][/i]"
 	hist_text.text = b

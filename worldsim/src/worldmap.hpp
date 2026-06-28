@@ -126,6 +126,13 @@ public:
     // опциональные регионы (если экспортированы)
     std::vector<int32_t> landReg, waterReg, rangeReg, riverReg;
 
+    // доп. поля генератора для инспектора гекса (паритет с HTML; опциональны)
+    std::vector<float>   tempMin, tempMax;   // сезонные крайности, °C
+    std::vector<uint8_t> coastType;          // 0 нет·1 утёс·2 пляж·3 дельта·4 фьорд
+    std::vector<float>   settle;             // пригодность для поселений 0..1
+    std::vector<uint8_t> riverOrder;         // порядок реки (Strahler) 1..7
+    std::vector<float>   curAnom;            // океан. течение: аномалия T (тёпл/холод)
+
     // разреженные
     std::vector<MapFeature> features;
     std::vector<MapPeak>    peaks;

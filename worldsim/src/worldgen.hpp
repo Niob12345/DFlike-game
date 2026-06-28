@@ -388,6 +388,30 @@ inline WorldMap generateWorld(const GenConfig& cfg){
         if(t>=0&&isRiver[t]){ uint8_t o=riverOrder[i]; if(riverOrder[t]==0)riverOrder[t]=o;
             else if(riverOrder[t]==o)riverOrder[t]=(uint8_t)std::min(7,o+1); else riverOrder[t]=std::max(riverOrder[t],o); } }
 
+    // РЕЧНЫЕ ДЕЛЬТЫ: крупные реки у устья разветвляются на рукава (как в HTML).
+    { std::vector<int> mouths;
+      for(int i=0;i<N;i++) if(isRiver[i]&&flowto[i]>=0&&isOcean[flowto[i]]&&(riverOrder[i]>=2||accum[i]>maxA*0.08)) mouths.push_back(i);
+      std::sort(mouths.begin(),mouths.end(),[&](int a,int b){return accum[a]>accum[b];});
+      int want=(int)std::lround(1+riverD*9), made=0; std::vector<std::pair<int,int>> taken;
+      for(int mth:mouths){ if(made>=want)break; int mc=mth%W,mr=mth/W; bool near=false;
+        for(auto&p:taken){ double dx=wdx(mc,p.first),dy=mr-p.second; if(dx*dx+dy*dy<110){near=true;break;} } if(near)continue;
+        if(rng()>0.30+riverD*0.65)continue;
+        int f=mth; int back=2+(int)(rng()*3);   // подняться вверх к точке разветвления
+        for(int s=0;s<back;s++){ int best=-1; double ba=-1; int fc=f%W,fr=f/W; int nb[6],nn=neighInto(f,nb);
+          for(int k=0;k<nn;k++){ int q=nb[k]; if(isRiver[q]&&flowto[q]==f&&accum[q]>ba){ba=accum[q];best=q;} } (void)fc;(void)fr; if(best<0)break; f=best; }
+        int nCh=1+std::min(2,(int)(rng()*(0.8+riverD*2.4))); uint8_t ord=(uint8_t)std::max(2,(int)riverOrder[mth]); bool carved=false;
+        for(int ch=0;ch<nCh;ch++){ std::vector<int> path; int cur=f,guard=0; bool reached=false;
+          while(guard++<9){ int cc=cur%W,cr=cur/W; int best=-1; double bs=1e9; int sea=-1; int nb[6],nn=neighInto(cur,nb);
+            for(int k=0;k<nn;k++){ int q=nb[k]; if(isOcean[q]){sea=q;continue;}
+              if(isRiver[q]||isLake[q]||std::find(path.begin(),path.end(),q)!=path.end())continue;
+              if(elev[q]>elev[f]+0.012)continue; double sc2=elev[q]+rng()*0.006; if(sc2<bs){bs=sc2;best=q;} } (void)cc;(void)cr;
+            if(sea>=0&&(best<0||((int)path.size()>=2&&rng()<0.6))){ path.push_back(sea); reached=true; break; }
+            if(best<0)break; path.push_back(best); cur=best; }
+          if(!reached||path.size()<2)continue;
+          for(size_t s=0;s+1<path.size();s++){ int a=path[s]; if(isOcean[a])break; isRiver[a]=1; riverOrder[a]=std::max(riverOrder[a],ord); flowto[a]=path[s+1]; }
+          carved=true; }
+        if(carved){ made++; taken.push_back({mc,mr}); } } }
+
     // 7. BIOMES
     auto oceanBiome=[&](double e,double t)->int{ double d=-elevToM(e);
         if(t<-1.7)return 0; if(d<70){ if(t>=21&&t<33)return 1; if(t<=12)return 2; return 3; }
@@ -474,6 +498,57 @@ inline WorldMap generateWorld(const GenConfig& cfg){
     for(int i=0;i<N;i++){ uint8_t f=0; if(isOcean[i])f|=HF_OCEAN; if(isLake[i])f|=HF_LAKE; if(isRiver[i])f|=HF_RIVER;
         if(!isOcean[i]){ int nb[6],nn=neighInto(i,nb); for(int k=0;k<nn;k++) if(isOcean[nb[k]]){ f|=HF_COAST; break; } } flags[i]=f; }
 
+    // статус ближайшего вулкана на гекс (2 активный·1 спящий·0 потухший·-1 нет) — BFS
+    std::vector<int8_t> volcStatusAt(N,-1);
+    { std::vector<double> dv(N,1e9); std::vector<int> vq; size_t vqh=0;
+      for(auto&v:volcanoes){ dv[v.i]=0; vq.push_back(v.i); volcStatusAt[v.i]=v.status=="active"?2:v.status=="dormant"?1:0; }
+      while(vqh<vq.size()){ int i=vq[vqh++]; double nd=dv[i]+1; if(nd>13)continue; int nb[6],nn=neighInto(i,nb);
+        for(int k=0;k<nn;k++) if(nd<dv[nb[k]]){ dv[nb[k]]=nd; volcStatusAt[nb[k]]=volcStatusAt[i]; vq.push_back(nb[k]); } } }
+
+    // СЕЗОНЫ (лето/зима)
+    std::vector<float> tempMin(N,0), tempMax(N,0);
+    for(int i=0;i<N;i++){ int r=i/W; double lat=std::fabs(((double)r/(H-1))*2-1); double meters=std::max(0.0,elevToM(elev[i]));
+        double amp=lat*lat*28*(0.5+continental[i]*0.85)+meters/520.0;
+        tempMax[i]=(float)(tempC[i]+amp/2); tempMin[i]=(float)(tempC[i]-amp/2); }
+
+    // ГРУНТОВЫЕ ВОДЫ → водоносность (0 нет·1 лёгкий·2 тяжёлый)
+    std::vector<double> groundwater(N,0); std::vector<uint8_t> aquifer(N,0);
+    for(int i=0;i<N;i++){ if(isOcean[i]){ groundwater[i]=1; aquifer[i]=2; continue; }
+        double meters=std::max(0.0,elevToM(elev[i])); double g=moist[i]*0.5+(1-std::min(1.0,meters/2500.0))*0.3;
+        int nb[6],nn=neighInto(i,nb); for(int k=0;k<nn;k++){ if(isRiver[nb[k]]||isLake[nb[k]]) g+=0.25; }
+        if(filled[i]-elev[i]>0) g+=0.2; g=std::max(0.0,std::min(1.0,g)); groundwater[i]=g;
+        aquifer[i]=(uint8_t)(g>0.66?2:g>0.4?1:0); }
+
+    // ТИП БЕРЕГА (0 нет·1 утёс·2 пляж·3 дельта·4 фьорд)
+    std::vector<uint8_t> coastType(N,0);
+    for(int i=0;i<N;i++){ if(isOcean[i]||isLake[i])continue; int nb[6],nn=neighInto(i,nb);
+        bool oceanNb=false,riverMouth=false; double sl=0;
+        for(int k=0;k<nn;k++){ if(isOcean[nb[k]])oceanNb=true; if(isRiver[nb[k]])riverMouth=true; sl+=std::fabs(elev[nb[k]]-elev[i]); }
+        if(!oceanNb)continue; sl/=nn; double meters=elevToM(elev[i]);
+        if(isRiver[i]||riverMouth)coastType[i]=3; else if(meters>600&&sl>0.05)coastType[i]=4; else if(sl>0.045)coastType[i]=1; else coastType[i]=2; }
+
+    // МАГИЯ/ВЫРАВНИВАНИЕ (−1 зло … +1 добро)
+    std::vector<float> magic(N,0);
+    if(magicAmt>0){ struct MN{ double x,y,rad; int sign; double strength; }; std::vector<MN> nodes;
+        int nN=(int)std::lround(3+magicAmt*22);
+        for(int n=0;n<nN;n++){ double x=rng()*W,y=rng()*H,rad=(0.04+rng()*0.12)*H*(0.6+magicAmt*0.8);
+            double a=alignBias*0.6+(rng()*2-1)*0.8; nodes.push_back({x,y,rad,a>=0?1:-1,0.4+rng()*0.6}); }
+        for(int r=0;r<H;r++)for(int c=0;c<W;c++){ int i=idx(c,r); double v=0;
+            for(auto&nd:nodes){ double dx=wdx(c,nd.x),dy=r-nd.y,d=std::sqrt(dx*dx+dy*dy)/nd.rad; if(d<1.6)v+=nd.sign*nd.strength*std::exp(-d*d*1.4); }
+            v+=warpedSample(c+333,r+1212,2.0,3)*magicAmt*0.20; v+=alignBias*magicAmt*0.12;
+            double mv=v*magicAmt; mv=(mv<0?-1:1)*std::pow(std::min(1.0,std::fabs(mv)),1.9);
+            magic[i]=(float)std::max(-1.0,std::min(1.0,mv)); } }
+
+    // ПРИГОДНОСТЬ ДЛЯ ПОСЕЛЕНИЙ
+    std::vector<float> settle(N,0);
+    for(int i=0;i<N;i++){ if(isOcean[i]||isLake[i])continue; int c=i%W,r=i/W; double meters=std::max(0.0,elevToM(elev[i])),t=tempC[i];
+        double s=fertility[i]*0.40; int nb[6],nn=neighInto(i,nb); double sl=0; bool river=false,lakeN=false,oceanN=false;
+        for(int k=0;k<nn;k++){ sl+=std::fabs(elev[nb[k]]-elev[i]); if(isRiver[nb[k]])river=true; if(isLake[nb[k]])lakeN=true; if(isOcean[nb[k]])oceanN=true; }
+        sl/=nn; s+=std::max(0.0,1-sl*16)*0.12; if(river)s+=0.18; if(lakeN)s+=0.06; if(oceanN)s+=0.14; s+=groundwater[i]*0.08;
+        s*=0.45+0.55*std::exp(-std::pow((t-16)/16,2)); s*=std::max(0.25,1-meters/4000);
+        if(distVolcano[i]<3&&volcStatusAt[i]==2)s*=0.6; s*=(1-0.25*std::max(0.0,-(double)magic[i])); s+=std::max(0.0,(double)magic[i])*0.05;
+        settle[i]=(float)std::max(0.0,std::min(1.0,s)); (void)c;(void)r; }
+
     // ---- assemble WorldMap -------------------------------------------------
     WorldMap m; m.W=W; m.H=H; m.wrap=wrap; m.masterSeed=seedToU64(cfg.seed);
     m.seaLevelElev=(float)SEA; m.minAlt=(float)minAlt; m.maxAlt=(float)maxAlt;
@@ -483,6 +558,21 @@ inline WorldMap generateWorld(const GenConfig& cfg){
     m.biome=biome; m.flags=flags; m.distVolcano=distVolcano; m.plateId=plateOf;
     m.flowto.assign(N,-1); for(int i=0;i<N;i++) m.flowto[i]=flowto[i];
     m.biomeNames=biomeCatalog();
+    // доп. слои инспектора (паритет с HTML)
+    m.alignment=magic; m.aquifer=aquifer; m.coastType=coastType; m.settle=settle;
+    m.tempMin=tempMin; m.tempMax=tempMax; m.riverOrder=riverOrder;
+    m.curAnom.assign(N,0); for(int i=0;i<N;i++) m.curAnom[i]=(float)curAnom[i];
+    m.landReg.assign(N,-1); m.waterReg.assign(N,-1); m.rangeReg.assign(N,-1); m.riverReg.assign(N,-1);
+
+    // Классы рек (ручей/река/большая) по ПЕРЦЕНТИЛЯМ accum этой карты, а не по
+    // фиксированным порогам — иначе на картах с иным масштабом стока «большие реки»
+    // не появляются. Так широкие реки видны на любой сгенерированной карте.
+    { std::vector<double> ra; for(int i=0;i<N;i++) if(isRiver[i]) ra.push_back(accum[i]);
+      if(ra.size()>=8){ std::sort(ra.begin(),ra.end());
+        auto pct=[&](double p){ return ra[std::min(ra.size()-1,(size_t)(p*ra.size()))]; };
+        m.rcBrook  = (long)std::max(1.0, pct(0.0));
+        m.rcStream = (long)std::max(2.0, pct(0.35));
+        m.rcRiver  = (long)std::max(4.0, pct(0.78)); } }
 
     // ---- features / peaks / volcanoes (display labels) ---------------------
     Namer namer(rng);
@@ -499,16 +589,19 @@ inline WorldMap generateWorld(const GenConfig& cfg){
     std::sort(oceanComps.begin(),oceanComps.end(),[](auto&a,auto&b){return a.area>b.area;});
     for(size_t ci=0;ci<oceanComps.size();ci++){ auto&cp=oceanComps[ci]; std::string type;
         if(cp.area>N*0.07)type="ocean"; else if(cp.area>N*0.008)type="sea"; else if(cp.area>N*0.0025)type="bay"; else continue;
-        m.features.push_back({fid++,type,namer((int)(ci%3)),(int)std::lround(cp.cx),(int)std::lround(cp.cy),cp.area}); }
+        int id=fid++; m.features.push_back({id,type,namer((int)(ci%3)),(int)std::lround(cp.cx),(int)std::lround(cp.cy),cp.area});
+        for(int h:cp.cells) m.waterReg[h]=id; }
     auto landComps=floodComps([&](int s){ return isOcean[s]==0&&isLake[s]==0; });
     std::sort(landComps.begin(),landComps.end(),[](auto&a,auto&b){return a.area>b.area;});
     for(size_t ci=0;ci<landComps.size();ci++){ auto&cp=landComps[ci]; std::string type;
         if(cp.area>N*0.04)type="continent"; else if(cp.area>N*0.004)type="bigisland"; else if(cp.area>N*0.0007)type="island"; else continue;
-        m.features.push_back({fid++,type,namer((int)(ci%3)),(int)std::lround(cp.cx),(int)std::lround(cp.cy),cp.area}); }
+        int id=fid++; m.features.push_back({id,type,namer((int)(ci%3)),(int)std::lround(cp.cx),(int)std::lround(cp.cy),cp.area});
+        for(int h:cp.cells) m.landReg[h]=id; }
     auto rangeComps=floodComps([&](int s){ return !isOcean[s]&&elevToM(elev[s])>2200; });
     std::sort(rangeComps.begin(),rangeComps.end(),[](auto&a,auto&b){return a.area>b.area;});
     { int added=0; for(auto&cp:rangeComps){ if(added>=12)break; if(cp.area<std::max(8.0,N*0.0009))continue;
-        m.features.push_back({fid++,"range",namer(),(int)std::lround(cp.cx),(int)std::lround(cp.cy),cp.area}); added++; } }
+        int id=fid++; m.features.push_back({id,"range",namer(),(int)std::lround(cp.cx),(int)std::lround(cp.cy),cp.area});
+        for(int h:cp.cells) m.rangeReg[h]=id; added++; } }
     // rivers (named by largest accum sources)
     { std::vector<int> src; for(int i=0;i<N;i++) if(isRiver[i])src.push_back(i);
       std::sort(src.begin(),src.end(),[&](int a,int b){return accum[a]>accum[b];});
@@ -516,7 +609,8 @@ inline WorldMap generateWorld(const GenConfig& cfg){
       for(int s:src){ if(named>=want)break; if(visR[s])continue; int i=s; std::vector<int> cells; int guard=0;
         while(i>=0&&!isOcean[i]&&isRiver[i]&&!visR[i]&&guard++<4000){ visR[i]=1; cells.push_back(i); i=flowto[i]; }
         if((int)cells.size()<std::max(4.0,W*0.022))continue; int mid=cells[cells.size()/2];
-        m.features.push_back({fid++,"river",namer(),mid%W,mid/W,(int)cells.size()}); named++; } }
+        int id=fid++; m.features.push_back({id,"river",namer(),mid%W,mid/W,(int)cells.size()});
+        for(int h:cells) m.riverReg[h]=id; named++; } }
     // named peaks
     if(cfg.peaks>0){ std::vector<int> cand; for(int r=1;r<H-1;r++)for(int c=0;c<W;c++){ int i=idx(c,r); if(isOcean[i])continue;
         bool mx=true; int nb[6],nn=neighInto(i,nb); for(int k=0;k<nn;k++) if(elev[nb[k]]>elev[i]){mx=false;break;} if(mx)cand.push_back(i); }
@@ -581,6 +675,12 @@ inline std::vector<uint8_t> serializeWorld(const WorldMap& m){
     layers.push_back({8,U8,  bytesOf(U8 ,[&](int i){return m.distVolcano.empty()?99:m.distVolcano[i];})});
     layers.push_back({9,I32, bytesOf(I32,[&](int i){return m.flowto.empty()?-1:m.flowto[i];})});
     layers.push_back({10,F32,bytesOf(F32,[&](int i){return m.accum.empty()?0.f:m.accum[i];})});
+    if(!m.alignment.empty()) layers.push_back({15,F32,bytesOf(F32,[&](int i){return m.alignment[i];})});
+    if(!m.aquifer.empty())   layers.push_back({16,U8, bytesOf(U8 ,[&](int i){return m.aquifer[i];})});
+    if(!m.landReg.empty())   layers.push_back({20,I32,bytesOf(I32,[&](int i){return m.landReg[i];})});
+    if(!m.waterReg.empty())  layers.push_back({21,I32,bytesOf(I32,[&](int i){return m.waterReg[i];})});
+    if(!m.rangeReg.empty())  layers.push_back({22,I32,bytesOf(I32,[&](int i){return m.rangeReg[i];})});
+    if(!m.riverReg.empty())  layers.push_back({23,I32,bytesOf(I32,[&](int i){return m.riverReg[i];})});
 
     // minimal JSON tail: seed + biomeNames + features/peaks/volcanoes
     std::string j="{";
@@ -606,7 +706,10 @@ inline std::vector<uint8_t> serializeWorld(const WorldMap& m){
         j+="{\"id\":"+std::to_string(c.id)+",\"type\":\""+c.type+"\",\"name\":\""+c.name+"\",\"start\":"
           +std::to_string(c.start)+",\"dur\":"+std::to_string(c.dur)+",\"dT\":"+dT+",\"dP\":"+dP
           +",\"dMag\":"+dMag+",\"profile\":\""+c.profile+"\"}"; }
-    j+="]}}";
+    j+="]}";
+    j+=",\"hydrology\":{\"riverClassThresholds\":{\"brook\":"+std::to_string(m.rcBrook)
+      +",\"stream\":"+std::to_string(m.rcStream)+",\"river\":"+std::to_string(m.rcRiver)+"}}";
+    j+="}";
     std::vector<uint8_t> json(j.begin(),j.end());
 
     const int HEADER=64; uint32_t layersSize=0; for(auto&L:layers) layersSize+=8+(uint32_t)L.b.size();
