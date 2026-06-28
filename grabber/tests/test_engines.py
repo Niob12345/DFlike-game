@@ -1,0 +1,124 @@
+"""Offline tests for the engine adapters and the Post model.
+
+These exercise URL construction and response parsing against captured/synthetic
+payloads, so they run without any network access.
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
+
+from grabber.engines import (  # noqa: E402
+    DanbooruEngine, E621Engine, GelbooruEngine, GelbooruXMLEngine,
+    MoebooruEngine, PhilomenaEngine,
+)
+from grabber.models import Post  # noqa: E402
+
+
+def test_post_filename_sanitizes_and_templates():
+    p = Post(site="danbooru", id=42, url="http://x/y/z.png", md5="abc")
+    assert p.filename("{site}_{id}.{ext}") == "danbooru_42.png"
+    assert p.filename("{md5}.{ext}") == "abc.png"
+    assert p.filename("{site}/{id}.{ext}") == "danbooru/42.png"
+    # invalid chars in a rendered component get scrubbed
+    weird = Post(site="a:b", id="c/d", url="http://x/z.jpg")
+    assert ":" not in weird.filename("{site}_{id}.{ext}")
+
+
+def test_post_ext_inferred_from_url():
+    assert Post(site="s", id=1, url="http://x/a.JPEG?download=1").ext == "jpeg"
+    assert Post(site="s", id=1, url="http://x/noext").ext == "bin"
+
+
+def test_gelbooru_parses_wrapped_and_bare():
+    wrapped = json.dumps({"post": [
+        {"id": 1, "file_url": "http://x/1.jpg", "md5": "m1", "tags": "a b",
+         "rating": "s", "score": 5, "width": 10, "height": 20}]}).encode()
+    bare = json.dumps([
+        {"id": 2, "file_url": "http://x/2.png", "md5": "m2"}]).encode()
+    eng = GelbooruEngine()
+    assert eng.parse(wrapped, "gelbooru")[0].md5 == "m1"
+    assert eng.parse(bare, "rule34")[0].id == "2"
+    assert eng.parse(b"", "x") == []
+    # pid is zero-based and tags are url-encoded
+    url = eng.build_url("https://g", ["a", "b"], 0, 100, {})
+    assert "pid=0" in url and "tags=a+b" in url
+
+
+def test_gelbooru_auth_appended():
+    url = GelbooruEngine().build_url("https://g", ["a"], 0, 40,
+                                    {"api_key": "K", "user_id": "7"})
+    assert "api_key=K" in url and "user_id=7" in url
+
+
+def test_danbooru_skips_urlless_posts():
+    body = json.dumps([
+        {"id": 1, "file_url": "http://x/1.jpg", "md5": "m", "file_ext": "jpg",
+         "tag_string": "a", "rating": "s", "score": 3},
+        {"id": 2, "tag_string": "banned"},  # no file_url -> dropped
+    ]).encode()
+    posts = DanbooruEngine().parse(body, "danbooru")
+    assert len(posts) == 1 and posts[0].ext == "jpg"
+
+
+def test_moebooru_password_hash_auth():
+    url = MoebooruEngine().build_url("https://y", ["a"], 1, 100,
+                                     {"user": "u", "api_key": "h"})
+    assert "login=u" in url and "password_hash=h" in url
+
+
+def test_e621_nested_file_and_basic_auth():
+    body = json.dumps({"posts": [
+        {"id": 9, "file": {"url": "http://x/9.png", "md5": "z", "ext": "png",
+                           "width": 1, "height": 2},
+         "tags": {"general": ["a", "b"], "artist": ["c"]},
+         "score": {"total": 7}, "rating": "s", "sources": ["http://src"]},
+        {"id": 10, "file": {"url": None}},  # blacklisted -> dropped
+    ]}).encode()
+    eng = E621Engine()
+    posts = eng.parse(body, "e621")
+    assert len(posts) == 1
+    assert set(posts[0].tags.split()) == {"a", "b", "c"}
+    assert posts[0].score == 7
+    assert eng.basic_auth({"user": "u", "api_key": "k"}) == ("u", "k")
+    assert eng.basic_auth({}) is None
+
+
+def test_philomena_comma_tags_and_representations():
+    body = json.dumps({"images": [
+        {"id": 5, "representations": {"full": "http://x/5.png"},
+         "format": "png", "tags": ["safe", "pony"], "score": 100,
+         "width": 3, "height": 4, "sha512_hash": "deadbeef" * 8},
+        {"id": 6, "hidden_from_users": True, "view_url": "http://x/6.png"},
+    ]}).encode()
+    eng = PhilomenaEngine()
+    posts = eng.parse(body, "derpibooru")
+    assert len(posts) == 1 and posts[0].ext == "png"
+    url = eng.build_url("https://d", ["safe", "pony"], 1, 50, {"api_key": "K"})
+    assert "q=safe%2Cpony" in url and "key=K" in url
+
+
+def test_gelbooru_xml_parses_attributes_and_fixes_scheme():
+    body = (b'<posts><post id="1" file_url="//x/1.jpg" md5="m" tags="a" '
+            b'rating="s" score="2" width="1" height="1"/></posts>')
+    posts = GelbooruXMLEngine().parse(body, "legacy")
+    assert posts[0].url == "https://x/1.jpg"
+
+
+def _run():
+    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    failed = 0
+    for fn in fns:
+        try:
+            fn()
+            print(f"PASS {fn.__name__}")
+        except Exception as exc:  # noqa: BLE001
+            failed += 1
+            print(f"FAIL {fn.__name__}: {exc!r}")
+    print(f"\n{len(fns) - failed}/{len(fns)} passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_run())
