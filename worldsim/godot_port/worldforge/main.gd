@@ -29,7 +29,7 @@ extends Control
 #  Код держим модульным (отдельные _build_*/_render_*/_on_*) для дальнейшего
 #  расширения: новые вкладки/панели добавляются как самостоятельные функции.
 # =====================================================================
-const VERSION := "0.10.0"
+const VERSION := "0.10.1"
 
 const TONES := {
 	"creation": Color("6fcaa6"), "gods": Color("d8b24a"), "myth": Color("a98be0"),
@@ -201,6 +201,7 @@ func _build_menu() -> void:
 	# карта
 	col.add_child(_row_label("Глобальная карта"))
 	map_option = OptionButton.new(); col.add_child(map_option)
+	map_option.item_selected.connect(func(_i): if gen_mode_check and gen_mode_check.button_pressed: _sync_gen_size())
 
 	# сид + рандом
 	var seedrow := HBoxContainer.new(); seedrow.add_theme_constant_override("separation", 10)
@@ -227,7 +228,9 @@ func _build_menu() -> void:
 	gen_mode_check = CheckBox.new()
 	gen_mode_check.text = "Создать НОВЫЙ мир (свои параметры рельефа)"
 	gen_mode_check.add_theme_color_override("font_color", GOLD)
-	gen_mode_check.toggled.connect(func(on): gen_panel.visible = on; map_option.disabled = on)
+	# при включении генерации переносим выбранный в списке размер карты в настройки,
+	# чтобы «Большая» из привычного списка не превращалась в среднюю при генерации.
+	gen_mode_check.toggled.connect(func(on): gen_panel.visible = on; map_option.disabled = on; if on: _sync_gen_size())
 	col.add_child(gen_mode_check)
 
 	gen_panel = VBoxContainer.new()
@@ -311,6 +314,12 @@ func _build_menu() -> void:
 	gen_rand.pressed.connect(func(): _randomize_gen(); _on_generate())
 	genbar.add_child(gen_given); genbar.add_child(gen_rand)
 	gen_panel.add_child(genbar)
+	# рандомизация настроек БЕЗ создания мира (только меняет ползунки)
+	var gen_roll := Button.new(); gen_roll.text = "🎲 Случайные настройки (без генерации)"
+	gen_roll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gen_roll.tooltip_text = "Перемешать параметры мира (кроме 🔒), мир НЕ создаётся"
+	gen_roll.pressed.connect(func(): _randomize_gen(); status.text = "Настройки случайны. Нажмите «Сгенерировать», когда готовы.")
+	gen_panel.add_child(gen_roll)
 
 	col.add_child(_sep())
 
@@ -355,6 +364,14 @@ func _gen_slider(label: String, key: String, lo: float, hi: float, val: float, s
 	gen_panel.add_child(row)
 	gen_sliders[key] = sld
 	gen_locks[key] = lock
+
+# перенести размер выбранной готовой карты в выпадающий размер генерации
+func _sync_gen_size() -> void:
+	if gen_size == null or maps.is_empty(): return
+	var nm := str(maps[map_option.selected].name).to_lower()
+	if nm.contains("large"): gen_size.selected = 2
+	elif nm.contains("small"): gen_size.selected = 0
+	elif nm.contains("medium"): gen_size.selected = 1
 
 func _rand_seed() -> String:
 	var syl := ["aur","kor","vel","tha","mor","aer","dra","sol","bryn","cael","tor","ish","zan","mei","rho","xan","nor","fjor","sten","vald"]
@@ -601,7 +618,8 @@ func _build_world() -> void:
 	var hb := HBoxContainer.new(); hb.add_theme_constant_override("separation", 12); bar.add_child(hb)
 
 	var back := Button.new(); back.text = "← Меню"; back.pressed.connect(func(): world_root.visible = false; menu_root.visible = true; if hex_panel: hex_panel.visible = false); hb.add_child(back)
-	var ttl := Label.new(); ttl.text = "Хроника сида %d" % int((data.get("meta", {}) as Dictionary).get("seed", 0))
+	var _meta: Dictionary = data.get("meta", {})
+	var ttl := Label.new(); ttl.text = "Хроника сида %s · карта %d×%d" % [str(_meta.get("seed", 0)), int(_meta.get("width", mw)), int(_meta.get("height", mh))]
 	ttl.add_theme_color_override("font_color", GOLD); ttl.add_theme_font_size_override("font_size", 18); hb.add_child(ttl)
 
 	hb.add_child(_row_label("Год"))
