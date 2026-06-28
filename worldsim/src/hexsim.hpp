@@ -233,8 +233,19 @@ struct HexSystems {
                         continue;
                     double suit = hexSuitability(s, nb);
                     if (suit < 0.0) continue;               // океан/непроходимый пик
+                    // ПОДДЕРЖКА: сколько соседей кандидата уже наши. Рост идёт ШИРОКИМ
+                    // фронтом (компактно), а не нитью в 1 гекс: хекс с одной опорой
+                    // (кончик нити) берётся редко, с двумя+ — обычно. Так устраняются
+                    // «ровные линии»-усики, тянущиеся по узким перешейкам.
+                    int support=0; { int sb[6]; int sn=m.neighInto(nb,sb);
+                        for(int si=0;si<sn;si++) if(D.hexOwner[sb[si]]==s.id) ++support; }
                     double pConv = drive * (0.12 + 0.88*suit); // удобный — быстро, суровый — медленно
                     if (owner >= 0) pConv *= 0.5;            // отнять у племени труднее
+                    // малые державы растут от ядра свободно; зрелые — только компактно:
+                    // одиночная опора (кончик нити) ЗАПРЕЩЕНА — никаких усиков в 1 гекс.
+                    if (support<=1 && sz>=8) continue;
+                    else if (support==2)     pConv *= 0.80;
+                    else if (support>=4)     pConv *= 1.25;  // вогнутые «карманы» заполняются охотнее
                     if (!D.rng.chance(std::min(0.95, pConv))) continue;
                     { double me=std::max(0.0,m.meters(nb)); int b=m.biome[nb];
                       if (me>2500||b==11||b==12||b==13||b==23||b==34){
@@ -353,10 +364,14 @@ struct HexSystems {
 
     // Сколько городов «хочет» государство по населению (с жёстким потолком).
     int targetCityCount(State& s) {
-        int byPop = (int)std::floor(s.population/30.0);
-        int byHex = (int)s.hexes.size()/8;
-        int want = std::max(1, std::min(byPop,byHex));
-        return std::min(want, 40);   // потолок: не плодим города бесконечно
+        // ЛОГИЧНОЕ число городов: одна столица + ещё несколько по размеру страны
+        // (≈1 город на 60 гексов), но не больше ~10 на державу. Дополнительно
+        // ограничено населением, чтобы малолюдные земли не плодили города.
+        int sz = (int)s.hexes.size();
+        int bySize = 1 + sz/60;                                   // столица + по площади
+        int byPop  = 1 + (int)std::floor(s.population/80.0);      // и по людям
+        int want = std::min(bySize, byPop);
+        return std::max(1, std::min(want, 10));                   // 1..10
     }
 
     void updateCities() {
@@ -425,6 +440,26 @@ struct HexSystems {
                         D.cities[cid].provinceCenter=true;
                     D.chron.log(D.year,"city","["+s.name+"] founds the city of "+
                                 D.cities[cid].name+".");
+                }
+            }
+            // КОНСОЛИДАЦИЯ: держава не содержит бесконечно много городов. Если живых
+            // городов заметно больше нормы (например, после завоеваний), мельчайший
+            // НЕ столичный/не-областной город постепенно приходит в упадок (хиреет
+            // в деревню). Так число городов на державе остаётся логичным (~1..10+обл.).
+            int cap = want + 2;   // небольшой запас сверх нормы (центры областей)
+            int liveN=0; for(int cid:s.cityIds) if(!D.cities[cid].razed) ++liveN;
+            // чем сильнее превышение (после крупных завоеваний), тем быстрее упадок
+            double consolidP = std::min(0.85, 0.2 + 0.15*(liveN-cap));
+            if (liveN > cap && D.rng.chance(consolidP)){
+                int worst=-1; double wpop=1e18;
+                for(int cid:s.cityIds){ City& c=D.cities[cid];
+                    if(c.razed||c.capital||c.provinceCenter) continue;
+                    if(c.population<wpop){ wpop=c.population; worst=cid; } }
+                if(worst>=0){ City& c=D.cities[worst];
+                    c.razed=true; c.razedYear=D.year; c.population=0.1;
+                    if(c.siteId>=0) D.sites[c.siteId].kind="ruin";
+                    D.chron.log(D.year,"decline","The town of "+c.name+" in ["+s.name+
+                        "] dwindled to a village, its walls left to the wind.");
                 }
             }
         }
@@ -2837,17 +2872,13 @@ struct HexSystems {
         auto addRoad=[&](int ca,int cb,int sa,int sb,bool internal){
             if(ca<0||cb<0||ca==cb) return; long long k=key(ca,cb); if(have.count(k)) return;
             int ha=liveHex(ca), hb=liveHex(cb); if(ha<0||hb<0) return;
+            // ДОРОГИ — ТОЛЬКО ПО СУШЕ (не пролегают по водным гексам). Если сухопутного
+            // пути между городами нет (разные материки/острова), дорога НЕ строится —
+            // такая связь идёт морским ТОРГОВЫМ МАРШРУТОМ, а не дорогой.
             std::vector<int> p=findPath(ha,hb,0,14);
+            if(p.empty()) return;
             Road rd; rd.id=(int)D.roads.size(); rd.cityA=ca; rd.cityB=cb; rd.stateA=sa; rd.stateB=sb;
-            rd.internal=internal; rd.established=D.year;
-            if(!p.empty()){ rd.sea=false; rd.path=std::move(p); }
-            else { // нет суши → морская переправа между гаванями (порт-узлами)
-                int pa=nearestCoastalLand(ha,6), pb=nearestCoastalLand(hb,6); if(pa<0||pb<0) return;
-                int oa=oceanNeighbor(pa), ob=oceanNeighbor(pb); if(oa<0||ob<0) return;
-                std::vector<int> sp=findPath(oa,ob,1,0); if(sp.empty()) return;
-                rd.sea=true; rd.portA=pa; rd.portB=pb;
-                rd.path.push_back(pa); for(int h:sp) rd.path.push_back(h); rd.path.push_back(pb);
-            }
+            rd.internal=internal; rd.established=D.year; rd.sea=false; rd.path=std::move(p);
             D.roads.push_back(rd); have.insert(k);
         };
         // 1) сеть внутри держав (settled+): минимальное остовное дерево (Prim) по городам

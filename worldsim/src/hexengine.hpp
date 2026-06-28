@@ -220,6 +220,11 @@ struct HexEngine : HexSystems<HexEngine> {
         for(int h:s.hexes) hexOwner[h]=-1;  // земли освобождаются
         s.hexes.clear(); s.territory=0;
         s.sumFert=0.0; s.sumMineral=0.0; s.sumProd=0;   // сброс кэша сумм владения
+        // города павшей державы обращаются в руины (а не висят «живыми» без хозяина).
+        // Так на карте остаются только города живых держав + исторические руины.
+        for(int cid:s.cityIds){ if(cid<0||cid>=(int)cities.size())continue; auto& c=cities[cid];
+            if(c.razed) continue; c.razed=true; c.razedYear=year; c.population=0.1;
+            if(c.siteId>=0 && c.siteId<(int)sites.size()) sites[c.siteId].kind="ruin"; }
         chron.log(year,"fall","["+s.name+"] falls. Cause: "+cause+".");
         for(auto&o:states){ if(o.ended>=0)continue;
             o.allies.erase(std::remove(o.allies.begin(),o.allies.end(),s.id),o.allies.end());

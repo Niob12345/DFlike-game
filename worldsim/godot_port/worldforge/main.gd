@@ -11,11 +11,16 @@ extends Control
 #   0.5 локальная гекс-карта высадки (плоскость; задел под раскопки/3D) ·
 #   0.6 рельефная глобальная карта (биомы/реки) с зумом и слоями +
 #       реалистичные средневековые территории стран ·
-#   0.6.1 чёткие гексы при зуме (nearest), поглощение анклавов (без «дыр» в странах).
+#   0.6.1 чёткие гексы при зуме (nearest), поглощение анклавов (без «дыр» в странах) ·
+#   0.7 настоящие гексы 1:1 с HTML + выделение, масштаб территорий, ускорение ·
+#   0.8 ГЕНЕРАЦИЯ мира из всех HTML-настроек (C++-порт), логичные города (имя/
+#       возраст/«Древний»), разреженные дороги (суша) и маршруты, отдельная
+#       вкладка «Хроника мира» с навигацией по годам и художественной прозой,
+#       компактные территории без «линий».
 #  Код держим модульным (отдельные _build_*/_render_*/_on_*) для дальнейшего
 #  расширения: новые вкладки/панели добавляются как самостоятельные функции.
 # =====================================================================
-const VERSION := "0.7.0"
+const VERSION := "0.8.0"
 
 const TONES := {
 	"creation": Color("6fcaa6"), "gods": Color("d8b24a"), "myth": Color("a98be0"),
@@ -39,6 +44,14 @@ var map_option: OptionButton
 var director_check: CheckBox
 var status: Label
 var menu_root: Control
+
+# генерация нового мира (паритет с HTML-настройками)
+var gen_mode_check: CheckBox        # включить генерацию своей карты
+var gen_panel: VBoxContainer        # контейнер настроек генерации
+var gen_seed: LineEdit              # строковый сид мира (как в HTML)
+var gen_size: OptionButton          # размер карты (small/medium/large)
+var gen_sliders := {}               # key -> HSlider (все «константы» мира)
+var last_world_generated := false   # последний мир создан генератором (для «Сохранить мир»)
 
 # мировой вид
 var world_root: Control
@@ -66,6 +79,14 @@ var selected_state := -1
 var enc_mode := "overview"          # "overview" | "year" — режим левой панели
 var overview_btn: Button
 var year_mode_btn: Button
+
+# отдельная вкладка «Хроника мира» (без карты): ползунок + шаговые кнопки + проза
+var history_root: Control
+var hist_text: RichTextLabel
+var hist_year_edit: LineEdit
+var hist_slider: HSlider
+var hist_year := 0
+var hist_literary := true           # художественное оформление (вкл по умолчанию)
 
 # локальная карта («высадка»)
 const LOCAL_SIZE := 32              # 32×32 ячеек — баланс детализации/производительности
@@ -135,9 +156,16 @@ func _build_menu() -> void:
 		pad.add_theme_constant_override(s, 40)
 	menu_root.add_child(pad)
 
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	pad.add_child(scroll)
+
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 16)
-	pad.add_child(col)
+	col.add_theme_constant_override("separation", 14)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(col)
 
 	var title := Label.new(); title.text = "WORLDFORGE"
 	title.add_theme_color_override("font_color", GOLD); title.add_theme_font_size_override("font_size", 40)
@@ -172,6 +200,68 @@ func _build_menu() -> void:
 
 	col.add_child(_sep())
 
+	# ── ГЕНЕРАЦИЯ НОВОГО МИРА: все «константы» из HTML ──────────────────
+	gen_mode_check = CheckBox.new()
+	gen_mode_check.text = "Создать НОВЫЙ мир (свои параметры рельефа)"
+	gen_mode_check.add_theme_color_override("font_color", GOLD)
+	gen_mode_check.toggled.connect(func(on): gen_panel.visible = on; map_option.disabled = on)
+	col.add_child(gen_mode_check)
+
+	gen_panel = VBoxContainer.new()
+	gen_panel.add_theme_constant_override("separation", 7)
+	gen_panel.visible = false
+	col.add_child(gen_panel)
+
+	gen_panel.add_child(_row_label("Сид мира (любой текст)"))
+	var sr := HBoxContainer.new(); sr.add_theme_constant_override("separation", 8)
+	gen_seed = LineEdit.new(); gen_seed.text = "aurora-7"; gen_seed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sr.add_child(gen_seed)
+	var rs := Button.new(); rs.text = "⟳"; rs.tooltip_text = "Случайный сид"
+	rs.pressed.connect(func(): gen_seed.text = _rand_seed())
+	sr.add_child(rs); gen_panel.add_child(sr)
+
+	gen_panel.add_child(_row_label("Размер карты"))
+	gen_size = OptionButton.new()
+	gen_size.add_item("Малая (160×96)"); gen_size.add_item("Средняя (280×168)"); gen_size.add_item("Большая (500×300)")
+	gen_size.selected = 1
+	gen_panel.add_child(gen_size)
+
+	# группы ползунков (label, key, min, max, default, step)
+	_gen_group("Суша и океан", [
+		["Уровень моря", "seaLevel", 0, 100, 50, 1],
+		["Число материков", "continents", 1, 8, 4, 1],
+		["Изрезанность берегов", "coastline", 0, 100, 55, 1],
+		["Перепады глубин океана", "oceanDepth", 0, 100, 50, 1],
+	])
+	_gen_group("Тектоника и горы", [
+		["Тектоническая активность", "tectonics", 0, 100, 50, 1],
+		["Горность", "mountains", 0, 100, 60, 1],
+		["Вулканизм (горячие точки)", "volcanism", 0, 100, 40, 1],
+		["Эрозия (возраст рельефа)", "erosion", 0, 100, 45, 1],
+		["Именных вершин", "peaks", 0, 40, 10, 1],
+		["Вулканы (число)", "volcanoes", 0, 100, 35, 1],
+	])
+	_gen_group("Острова", [
+		["Океанические острова", "islands", 0, 100, 45, 1],
+		["Архипелаги", "archipelago", 0, 100, 50, 1],
+		["Прибрежные островки", "coastIslets", 0, 100, 45, 1],
+	])
+	_gen_group("Климат и воды", [
+		["Средняя T мира, °C", "temperature", -50, 50, 0, 1],
+		["Влажность / осадки", "humidity", 0, 100, 50, 1],
+		["Плотность рек", "rivers", 0, 100, 50, 1],
+		["Плотность озёр", "lakes", 0, 100, 50, 1],
+	])
+	_gen_group("Магия и мораль", [
+		["Магический фон", "magic", 0, 100, 35, 1],
+		["Доброе / Злое равновесие", "alignment", 0, 100, 50, 1],
+	])
+	var rndall := Button.new(); rndall.text = "🎲 Случайные параметры"
+	rndall.pressed.connect(_randomize_gen)
+	gen_panel.add_child(rndall)
+
+	col.add_child(_sep())
+
 	var gen := Button.new(); gen.text = "⬡  Сгенерировать мир"
 	gen.add_theme_font_size_override("font_size", 20); gen.pressed.connect(_on_generate)
 	col.add_child(gen)
@@ -184,6 +274,42 @@ func _sep() -> Control:
 
 func _row_label(t: String) -> Label:
 	var l := Label.new(); l.text = t; l.add_theme_color_override("font_color", MUTED); return l
+
+# группа ползунков генерации в gen_panel
+func _gen_group(title: String, rows: Array) -> void:
+	var h := Label.new(); h.text = "· " + title
+	h.add_theme_color_override("font_color", CRIMSON); h.add_theme_font_size_override("font_size", 12)
+	gen_panel.add_child(h)
+	for r in rows:
+		_gen_slider(r[0], r[1], r[2], r[3], r[4], r[5])
+
+# один именованный ползунок; значение показывается рядом и обновляется на лету
+func _gen_slider(label: String, key: String, lo: float, hi: float, val: float, step: float) -> void:
+	var row := HBoxContainer.new(); row.add_theme_constant_override("separation", 8)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var lbl := Label.new(); lbl.text = label; lbl.custom_minimum_size = Vector2(200, 0)
+	lbl.add_theme_color_override("font_color", VELLUM); lbl.add_theme_font_size_override("font_size", 12)
+	row.add_child(lbl)
+	var sld := HSlider.new(); sld.min_value = lo; sld.max_value = hi; sld.step = step; sld.value = val
+	sld.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sld.custom_minimum_size = Vector2(150, 0)
+	row.add_child(sld)
+	var vl := Label.new(); vl.text = str(int(val)); vl.custom_minimum_size = Vector2(40, 0)
+	vl.add_theme_color_override("font_color", GOLD)
+	sld.value_changed.connect(func(v): vl.text = str(int(v)))
+	row.add_child(vl)
+	gen_panel.add_child(row)
+	gen_sliders[key] = sld
+
+func _rand_seed() -> String:
+	var syl := ["aur","kor","vel","tha","mor","aer","dra","sol","bryn","cael","tor","ish","zan","mei","rho","xan","nor","fjor","sten","vald"]
+	return syl[randi() % syl.size()] + syl[randi() % syl.size()] + "-" + str(randi() % 100)
+
+func _randomize_gen() -> void:
+	gen_seed.text = _rand_seed()
+	gen_size.selected = randi() % 3
+	for key in gen_sliders:
+		var s: HSlider = gen_sliders[key]
+		s.value = randf_range(s.min_value, s.max_value)
 
 # ---------------------------------------------------- карты
 func _discover_maps() -> void:
@@ -218,18 +344,35 @@ func _ensure_on_disk(res_path: String) -> String:
 # ---------------------------------------------------- ГЕНЕРАЦИЯ
 func _on_generate() -> void:
 	if wf == null: status.text = "Расширение не загружено."; return
-	if maps.is_empty(): status.text = "Нет карты."; return
-	var map_path: String = maps[map_option.selected].path
-	var seed := int(seed_spin.value)
 	var years := int(years_spin.value)
 	var use_dir := director_check.button_pressed
-	status.text = "Симуляция %d лет…" % years
-	await get_tree().process_frame
 	var t0 := Time.get_ticks_msec()
-	data = wf.generate(map_path, seed, years, use_dir)
+	if gen_mode_check.button_pressed:
+		# СОБСТВЕННЫЙ мир: построить рельеф по параметрам, затем симулировать историю
+		var settings := {}
+		settings["seed"] = gen_seed.text if gen_seed.text.strip_edges() != "" else "aurora-7"
+		settings["size"] = ["small", "medium", "large"][gen_size.selected]
+		for key in gen_sliders:
+			settings[key] = (gen_sliders[key] as HSlider).value
+		settings["years"] = years
+		settings["director"] = use_dir
+		status.text = "Генерация рельефа + симуляция %d лет…" % years
+		await get_tree().process_frame
+		data = wf.generate_world(settings)
+		last_world_generated = true
+	else:
+		if maps.is_empty(): status.text = "Нет карты."; return
+		var map_path: String = maps[map_option.selected].path
+		var seed := int(seed_spin.value)
+		status.text = "Симуляция %d лет…" % years
+		await get_tree().process_frame
+		data = wf.generate(map_path, seed, years, use_dir)
+		last_world_generated = false
 	var dt := Time.get_ticks_msec() - t0
-	if data.has("error"): status.text = str(data["error"]); return
-	status.text = "Готово: сид %d, %d лет за %d мс." % [seed, years, dt]
+	if data == null or (data is Dictionary and data.has("error")):
+		status.text = str(data["error"]) if (data is Dictionary and data.has("error")) else "Ошибка генерации."
+		return
+	status.text = "Готово за %d мс." % dt
 	_decode_map()
 	_build_world()
 	menu_root.visible = false
@@ -378,6 +521,7 @@ func _build_world() -> void:
 	year_slider.value_changed.connect(func(_v): _on_year_changed()); hb.add_child(year_slider)
 	play_btn = Button.new(); play_btn.text = "▶"; play_btn.pressed.connect(_toggle_play); hb.add_child(play_btn)
 
+	var hist_btn := Button.new(); hist_btn.text = "📖 Хроника мира"; hist_btn.tooltip_text = "Отдельная вкладка истории (без карты)"; hist_btn.pressed.connect(_open_history); hb.add_child(hist_btn)
 	var save_btn := Button.new(); save_btn.text = "💾 Сохранить историю"; save_btn.pressed.connect(_on_save); hb.add_child(save_btn)
 	var saveworld_btn := Button.new(); saveworld_btn.text = "🗺 Сохранить мир"; saveworld_btn.tooltip_text = "Сохранить карту (.world) и историю в папку worlds/"; saveworld_btn.pressed.connect(_on_save_world); hb.add_child(saveworld_btn)
 
@@ -527,6 +671,16 @@ func _show_hex(x: int, y: int) -> void:
 	if owner >= 0: b += "[color=#bcae93]Владелец:[/color] %s\n" % _state_link(owner)
 	else: b += "[color=#9387ac]Ничейные земли.[/color]\n"
 	if h.has("tribe"): b += "[color=#bcae93]Племя:[/color] %s\n" % _strip(str(h["tribe"]))
+	# ГОРОД на этом гексе: имя (с приставкой «Древний»), возраст, основание/гибель
+	if h.has("city"):
+		var c: Dictionary = h["city"]
+		var kind := "Столица" if bool(c.get("capital", false)) else ("Город-центр области" if bool(c.get("province", false)) else "Город")
+		b += "\n[font_size=16][color=%s]⌂ %s: %s[/color][/font_size]\n" % [_hx(GOLD), kind, _strip(str(c.get("name", "")))]
+		var founded := int(c.get("founded", 0)); var age := int(c.get("age", 0)); var razed := int(c.get("razed", -1))
+		b += "[color=#bcae93]Основан в %d году · возраст %d лет" % [founded, age]
+		if bool(c.get("ancient", false)): b += " · [color=%s]ДРЕВНИЙ[/color]" % _hx(GOLD)
+		b += "[/color]\n"
+		if razed >= 0: b += "[color=%s]Разрушен в %d году — ныне руины.[/color]\n" % [_hx(CRIMSON), razed]
 	b += "\n[url=land:%d,%d][font_size=16][color=%s]▶ Высадиться (локальная карта)[/color][/font_size][/url]" % [x, y, _hx(GOLD)]
 	detail.text = b
 	detail.scroll_to_line(0)
@@ -650,6 +804,195 @@ func _render_year(year: int) -> void:
 			b += "[color=%s]Умерли:[/color] " % _hx(CRIMSON) + ", ".join(dpp) + "\n"
 	enc.text = b
 	enc.scroll_to_line(0)
+
+# ============================================================ ВКЛАДКА «ХРОНИКА МИРА»
+# Отдельная страница истории (без карты): крупная проза + год-навигатор
+# (−100 −10 −1 [ввод года] +1 +10 +100) и ползунок. Художественное оформление.
+func _open_history() -> void:
+	if data.is_empty(): return
+	if history_root == null: _build_history_root()
+	hist_year = int(year_slider.value) if year_slider else years_total()
+	history_root.visible = true
+	if world_root: world_root.visible = false
+	_hist_apply_year()
+
+func _build_history_root() -> void:
+	history_root = VBoxContainer.new()
+	history_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	history_root.add_theme_constant_override("separation", 0)
+	add_child(history_root)
+
+	# верхняя панель
+	var bar := PanelContainer.new()
+	var bs := StyleBoxFlat.new(); bs.bg_color = Color("1c1830")
+	bs.content_margin_left = 14; bs.content_margin_right = 14; bs.content_margin_top = 8; bs.content_margin_bottom = 8
+	bar.add_theme_stylebox_override("panel", bs); history_root.add_child(bar)
+	var hb := HBoxContainer.new(); hb.add_theme_constant_override("separation", 10); bar.add_child(hb)
+	var back := Button.new(); back.text = "← Карта"
+	back.pressed.connect(func(): history_root.visible = false; if world_root: world_root.visible = true)
+	hb.add_child(back)
+	var ttl := Label.new(); ttl.text = "Хроника мира"
+	ttl.add_theme_color_override("font_color", GOLD); ttl.add_theme_font_size_override("font_size", 18); hb.add_child(ttl)
+	var lit := CheckBox.new(); lit.text = "Художественно"; lit.button_pressed = hist_literary
+	lit.add_theme_color_override("font_color", VELLUM)
+	lit.toggled.connect(func(on): hist_literary = on; _render_history(hist_year))
+	hb.add_child(lit)
+
+	# навигатор года: −100 −10 −1 [поле] +1 +10 +100
+	var nav := PanelContainer.new()
+	var ns := StyleBoxFlat.new(); ns.bg_color = Color("141020")
+	ns.content_margin_left = 14; ns.content_margin_right = 14; ns.content_margin_top = 6; ns.content_margin_bottom = 6
+	nav.add_theme_stylebox_override("panel", ns); history_root.add_child(nav)
+	var nb := HBoxContainer.new(); nb.add_theme_constant_override("separation", 6); nav.add_child(nb)
+	var mk := func(txt: String, delta: int) -> void:
+		var btn := Button.new(); btn.text = txt; btn.custom_minimum_size = Vector2(52, 0)
+		btn.pressed.connect(func(): _hist_step(delta)); nb.add_child(btn)
+	mk.call("−100", -100); mk.call("−10", -10); mk.call("−1", -1)
+	hist_year_edit = LineEdit.new(); hist_year_edit.custom_minimum_size = Vector2(90, 0)
+	hist_year_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hist_year_edit.tooltip_text = "Введите год и нажмите Enter"
+	hist_year_edit.text_submitted.connect(func(t): _hist_set_year(int(t)))
+	nb.add_child(hist_year_edit)
+	mk.call("+1", 1); mk.call("+10", 10); mk.call("+100", 100)
+	nb.add_child(VSeparator.new())
+	hist_slider = HSlider.new(); hist_slider.min_value = 0; hist_slider.max_value = years_total(); hist_slider.step = 1
+	hist_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hist_slider.custom_minimum_size = Vector2(200, 0)
+	hist_slider.value_changed.connect(func(v): _hist_set_year(int(v), false))
+	nb.add_child(hist_slider)
+
+	# тело — крупный текст
+	var wrap := PanelContainer.new()
+	var ws := StyleBoxFlat.new(); ws.bg_color = Color("0f0c1a")
+	ws.content_margin_left = 26; ws.content_margin_right = 26; ws.content_margin_top = 18; ws.content_margin_bottom = 18
+	wrap.add_theme_stylebox_override("panel", ws)
+	wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL; history_root.add_child(wrap)
+	hist_text = _make_rich(); hist_text.meta_clicked.connect(_on_meta)
+	hist_text.add_theme_constant_override("line_separation", 6)
+	wrap.add_child(hist_text)
+
+func _hist_step(delta: int) -> void:
+	_hist_set_year(hist_year + delta)
+
+func _hist_set_year(y: int, sync_slider := true) -> void:
+	hist_year = clampi(y, 0, years_total())
+	if sync_slider and hist_slider: hist_slider.set_value_no_signal(hist_year)
+	_hist_apply_year()
+
+func _hist_apply_year() -> void:
+	if hist_year_edit: hist_year_edit.text = str(hist_year)
+	if hist_slider: hist_slider.set_value_no_signal(hist_year)
+	_render_history(hist_year)
+
+# мелкий детерминированный выбор из массива по «соли» (стабилен для года)
+func _pick(arr: Array, salt: int) -> String:
+	if arr.is_empty(): return ""
+	return str(arr[abs(salt) % arr.size()])
+
+# ХУДОЖЕСТВЕННАЯ хроника мира в выбранный год
+func _render_history(year: int) -> void:
+	if hist_text == null: return
+	if not hist_literary:
+		# простой фактический режим — переиспользуем сжатую сводку года
+		_render_year_into(hist_text, year); return
+	var meta: Dictionary = data.get("meta", {})
+	# эпоха
+	var era := {}
+	for e in (data.get("eras", []) as Array):
+		if year >= int(e.get("start", 0)) and year <= int(e.get("end", 0)): era = e; break
+	var tone := str(era.get("tone", "neutral"))
+	var tc := _tone(tone)
+	# действующие державы + основанные/павшие в этот год
+	var alive := []; var founded := []; var fell := []
+	for s in (data.get("states", []) as Array):
+		var f := int(s.get("founded", 0)); var en := int(s.get("ended", -1))
+		if f <= year and (en < 0 or en >= year):
+			alive.append(s)
+			if f == year: founded.append(s)
+		if en == year: fell.append(s)
+	# активные угрозы
+	var threats := []
+	for t in (data.get("threats", []) as Array):
+		var st := int(t.get("start", -1)); var en := int(t.get("end", st))
+		if st >= 0 and st <= year and year <= max(en, st): threats.append(t)
+
+	var openers := ["Шёл", "Настал", "Минул", "Тянулся"]
+	var b := "[font_size=30][color=%s]Год %d от сотворения мира[/color][/font_size]\n\n" % [_hx(GOLD), year]
+	# зачин
+	b += "[font_size=16][color=%s]%s %d год. " % [_hx(VELLUM), _pick(openers, year), year]
+	if not era.is_empty():
+		b += "Мир пребывал в эпоху [color=%s]%s[/color]. [i][color=#bcae93]%s[/color][/i] " % [
+			_hx(tc), _strip(str(era.get("name", ""))), _strip(str(era.get("trigger", "")))]
+	b += "[/color][/font_size]\n\n"
+
+	# угрозы — драматично
+	if threats.size() > 0:
+		b += "[font_size=18][color=%s]Тень над миром[/color][/font_size]\n" % _hx(CRIMSON)
+		for t in threats:
+			b += "[color=%s]Над землями нависла [b]%s[/b][/color] [color=#9387ac](с %s года)[/color]. " % [
+				_hx(CRIMSON), _strip(str(t.get("name", ""))), str(t.get("start", ""))]
+			var outc := str(t.get("outcome", ""))
+			if outc != "": b += "[color=#9387ac]Сказано об исходе: %s.[/color]" % outc
+			b += "\n"
+		b += "\n"
+
+	# великие державы
+	b += "[font_size=18][color=%s]Великие державы[/color][/font_size]\n" % _hx(GOLD)
+	if alive.is_empty():
+		b += "[i][color=#9387ac]В этот год ни одна держава не простирала своей власти над миром — лишь разрозненные племена и пустоши.[/color][/i]\n"
+	else:
+		b += "[color=#9387ac]В этот год мир знал %d держав.[/color]\n" % alive.size()
+		# отсортируем по древности (раньше основаны — выше)
+		alive.sort_custom(func(a, c): return int(a.get("founded", 0)) < int(c.get("founded", 0)))
+		for s in alive.slice(0, min(14, alive.size())):
+			var age := year - int(s.get("founded", 0))
+			var epithet := "юная" if age < 200 else ("зрелая" if age < 800 else "древняя")
+			var ruler = _ruler_at(s, year)
+			b += "  • %s [color=#9387ac]— %s держава, основана в %s[/color]" % [
+				_state_link(int(s["id"])), epithet, str(s.get("founded", 0))]
+			if ruler != null:
+				b += ".\n     [color=#ece3cf]Правит %s[/color] [color=#9387ac](%s)[/color]" % [
+					_strip(str(ruler.get("name", ""))), str(ruler.get("archetype", ""))]
+			b += ".\n"
+	b += "\n"
+
+	# события года
+	if founded.size() > 0 or fell.size() > 0:
+		b += "[font_size=18][color=%s]События года[/color][/font_size]\n" % _hx(GOLD)
+		for s in founded:
+			b += "[color=#74c98a]✦ Рождение державы.[/color] %s обрела своё начало в этот самый год.\n" % _state_link(int(s["id"]))
+		for s in fell:
+			b += "[color=%s]✦ Падение державы.[/color] %s угасла, оставив по себе руины и предания" % [_hx(CRIMSON), _state_link(int(s["id"]))]
+			var cause := str(s.get("endCause", ""))
+			if cause != "": b += " [color=#9387ac](%s)[/color]" % cause
+			b += ".\n"
+		b += "\n"
+
+	# легенды года — с деяниями
+	var born := []; var died := []
+	for fg in (data.get("legends", []) as Array):
+		if int(fg.get("birth", 0)) == year: born.append(fg)
+		if int(fg.get("death", -1)) == year: died.append(fg)
+	if born.size() > 0 or died.size() > 0:
+		b += "[font_size=18][color=%s]Герои и легенды[/color][/font_size]\n" % _hx(GOLD)
+		for fg in born.slice(0, min(8, born.size())):
+			b += "[color=#74c98a]Родился(ась)[/color] %s.\n" % _fig_link(int(fg["id"]))
+		for fg in died.slice(0, min(8, died.size())):
+			b += "[color=%s]Ушёл(а) из жизни[/color] %s" % [_hx(CRIMSON), _fig_link(int(fg["id"]))]
+			var deeds: Array = fg.get("deeds", [])
+			if deeds.size() > 0: b += " [color=#bcae93]— %s[/color]" % _strip(str(deeds[deeds.size() - 1]))
+			b += ".\n"
+		b += "\n"
+
+	b += "[i][color=#6f6786]Перелистывайте годы кнопками −100…+100 или ползунком. Имена держав и героев — кликабельны.[/color][/i]"
+	hist_text.text = b
+	hist_text.scroll_to_line(0)
+
+# фактический (не художественный) режим — компактная сводка в заданный RichText
+func _render_year_into(target: RichTextLabel, year: int) -> void:
+	var save_enc := enc
+	enc = target
+	_render_year(year)
+	enc = save_enc
 
 # правитель державы в заданный год (правители идут по возрастанию reignStart)
 func _ruler_at(s: Dictionary, year: int):
@@ -776,7 +1119,12 @@ func _on_save_world() -> void:
 		dir = ProjectSettings.globalize_path("user://worlds"); DirAccess.make_dir_recursive_absolute(dir)
 	var okj := _write_text(dir + "/" + base + ".chronicle.json", JSON.stringify(data, "\t"))
 	var okm := false
-	if maps.size() > 0:
+	if last_world_generated and wf != null and wf.has_method("world_bytes"):
+		# сгенерированный мир: сериализуем карту из движка (.world)
+		var wb: PackedByteArray = wf.world_bytes()
+		if wb.size() > 0:
+			okm = _write_bytes(dir + "/" + base + ".world", wb)
+	elif maps.size() > 0:
 		var src: String = maps[map_option.selected].path
 		if src != "" and FileAccess.file_exists(src):
 			okm = _write_bytes(dir + "/" + base + ".world", FileAccess.get_file_as_bytes(src))

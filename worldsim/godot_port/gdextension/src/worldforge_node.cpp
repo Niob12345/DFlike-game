@@ -8,12 +8,14 @@
 
 // The deterministic simulation engine (header-only domain + systems).
 #include "hexengine.hpp"
+#include "worldgen.hpp"    // C++ port of the terrain generator (HTML parity)
 
 #include <string>
 #include <vector>
 #include <set>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <algorithm>
 
 using namespace godot;
@@ -52,6 +54,8 @@ static Array rleArray(const Vec &v) {
 void Worldforge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("generate", "map_path", "seed", "years", "use_director"),
                          &Worldforge::generate);
+    ClassDB::bind_method(D_METHOD("generate_world", "settings"), &Worldforge::generate_world);
+    ClassDB::bind_method(D_METHOD("world_bytes"), &Worldforge::world_bytes);
     ClassDB::bind_method(D_METHOD("hex_info", "x", "y"), &Worldforge::hex_info);
     ClassDB::bind_method(D_METHOD("local_map", "x", "y", "size"), &Worldforge::local_map);
     ClassDB::bind_method(D_METHOD("engine_version"), &Worldforge::engine_version);
@@ -67,13 +71,73 @@ String Worldforge::engine_version() const {
 Dictionary Worldforge::generate(const String &map_path, int seed, int years, bool use_director) {
     using namespace hist;
     Dictionary out;
+    std::string mp = std::string(map_path.utf8().get_data());
+    WorldMap m;
+    try { m = WorldMap::load(mp); }
+    catch (const std::exception &ex) { out["error"] = String("could not load map: ") + S(ex.what()); return out; }
+    if (m.W <= 0 || m.H <= 0) { out["error"] = String("could not load map: ") + map_path; return out; }
+    return simulate_and_pack(m, seed, years, use_director);
+}
+
+// Build a brand-new world from HTML-parity settings, then simulate it.
+Dictionary Worldforge::generate_world(const Dictionary &settings) {
+    using namespace hist;
+    GenConfig cfg;
+    auto getS=[&](const char*k,const String&dv){ return settings.has(k)? String(settings[k]) : dv; };
+    auto getD=[&](const char*k,double dv){ return settings.has(k)? (double)settings[k] : dv; };
+    cfg.seed = std::string(getS("seed", String("aurora-7")).utf8().get_data());
+    String size = getS("size", String("medium"));
+    if (settings.has("w") && settings.has("h")) { cfg.W=(int)settings["w"]; cfg.H=(int)settings["h"]; }
+    else if (size=="small")  { cfg.W=160; cfg.H=96; }
+    else if (size=="large")  { cfg.W=500; cfg.H=300; }
+    else                      { cfg.W=280; cfg.H=168; }
+    cfg.wrap        = settings.has("wrap") ? (bool)settings["wrap"] : true;
+    cfg.continents  = (int)getD("continents", 4);
+    cfg.minAlt      = getD("minAlt", -11000);
+    cfg.maxAlt      = getD("maxAlt", 8849);
+    cfg.seaLevel    = getD("seaLevel", 50);
+    cfg.coastline   = getD("coastline", 55);
+    cfg.oceanDepth  = getD("oceanDepth", 50);
+    cfg.tectonics   = getD("tectonics", 50);
+    cfg.mountains   = getD("mountains", 60);
+    cfg.volcanism   = getD("volcanism", 40);
+    cfg.erosion     = getD("erosion", 45);
+    cfg.peaks       = getD("peaks", 10);
+    cfg.volcanoes   = getD("volcanoes", 35);
+    cfg.islands     = getD("islands", 45);
+    cfg.archipelago = getD("archipelago", 50);
+    cfg.coastIslets = getD("coastIslets", 45);
+    cfg.temperature = getD("temperature", 0);
+    cfg.humidity    = getD("humidity", 50);
+    cfg.rivers      = getD("rivers", 50);
+    cfg.lakes       = getD("lakes", 50);
+    cfg.magic       = getD("magic", 35);
+    cfg.alignment   = getD("alignment", 50);
+    int years = (int)getD("years", 5000);
+    bool use_director = settings.has("director") ? (bool)settings["director"] : true;
+    // history seed: derive from world seed unless explicitly given.
+    int histSeed = settings.has("histSeed") ? (int)settings["histSeed"]
+                                            : (int)(uint32_t)wg::seedToU64(cfg.seed);
+    WorldMap m = generateWorld(cfg);
+    return simulate_and_pack(m, histSeed, years, use_director);
+}
+
+PackedByteArray Worldforge::world_bytes() const {
+    PackedByteArray pba;
+    if (!m_map) return pba;
+    std::vector<uint8_t> b = hist::serializeWorld(*m_map);
+    pba.resize((int64_t)b.size());
+    if (!b.empty()) std::memcpy(pba.ptrw(), b.data(), b.size());
+    return pba;
+}
+
+Dictionary Worldforge::simulate_and_pack(hist::WorldMap &m, int seed, int years, bool use_director) {
+    using namespace hist;
+    Dictionary out;
 
     if (years < 1) years = 1;
     if (years > 200000) years = 200000;
 
-    std::string mp = std::string(map_path.utf8().get_data());
-    WorldMap m = WorldMap::load(mp);
-    if (m.W <= 0 || m.H <= 0) { out["error"] = String("could not load map: ") + map_path; return out; }
     const int W = m.W, H = m.H, N = m.N();
 
     HexEngine e((uint64_t)(uint32_t)seed, &m);
@@ -87,10 +151,21 @@ Dictionary Worldforge::generate(const String &map_path, int seed, int years, boo
     m_map = new WorldMap(m);
     m_owner.assign(e.hexOwner.begin(), e.hexOwner.end());
     m_w = W; m_h = H; m_years = years; m_seed = seed;
+    // снимок городов (имя/основание/гибель/столица) для hex_info()
+    m_cities.clear();
+    for (auto &c : e.cities) {
+        if (c.hex < 0 || c.hex >= N) continue;
+        CitySnap cs; cs.hex = c.hex; cs.founded = c.founded;
+        cs.razed = c.razed ? c.razedYear : -1; cs.capital = c.capital; cs.province = c.provinceCenter;
+        cs.name = c.name;
+        cs.state = (c.stateId >= 0 && c.stateId < (int)e.states.size()) ? e.states[c.stateId].name : std::string();
+        m_cities.push_back(cs);
+    }
 
     // ---- meta ----
     Dictionary meta;
-    meta["seed"] = seed; meta["years"] = years; meta["map"] = map_path;
+    meta["seed"] = seed; meta["years"] = years;
+    meta["map"] = String::num_int64(W) + String("x") + String::num_int64(H);
     meta["width"] = W; meta["height"] = H;
     meta["figures"] = (int)e.figures.size();
     meta["sites"] = (int)e.sites.size();
@@ -216,9 +291,10 @@ Dictionary Worldforge::generate(const String &map_path, int seed, int years, boo
     for (auto &snap : e.ownerSnapshots) { Dictionary d; d["y"] = snap.year; d["rle"] = rleArray(snap.owner); frames.push_back(d); }
     { Dictionary d; d["y"] = years; d["rle"] = rleArray(e.hexOwner); frames.push_back(d); }
     mp2["frames"] = frames;
-    // routes
+    // routes — ТОЛЬКО действующие (исторические разорванные не засоряют карту:
+    // «один маршрут, а не тысячи»).
     Array routes;
-    for (auto &r : e.routes) { if (r.path.size() < 2) continue;
+    for (auto &r : e.routes) { if (!r.active || r.path.size() < 2) continue;
         int aHex = r.path.front(), bHex = r.path.back();
         if (aHex < 0 || aHex >= N || bHex < 0 || bHex >= N) continue;
         Dictionary d; Array a, b; a.push_back(aHex % W); a.push_back(aHex / W); b.push_back(bHex % W); b.push_back(bHex / W);
@@ -237,9 +313,12 @@ Dictionary Worldforge::generate(const String &map_path, int seed, int years, boo
     { std::vector<int16_t> terr((size_t)N, -1); if (!m.tribeIndexByHex.empty()) for (int i = 0; i < N; ++i) terr[i] = (int16_t)m.tribeIndexByHex[i]; tribes["territory"] = rleArray(terr); }
     mp2["tribes"] = tribes;
 
-    // roads (инфраструктурный слой, как в chronicle.cpp)
+    // roads (инфраструктурный слой) — только действующие (оба города целы).
     Array roads;
     for (auto &rd : e.roads) { if (rd.path.size() < 2) continue;
+        bool aDead = rd.cityA < 0 || rd.cityA >= (int)e.cities.size() || e.cities[rd.cityA].razed;
+        bool bDead = rd.cityB < 0 || rd.cityB >= (int)e.cities.size() || e.cities[rd.cityB].razed;
+        if (aDead || bDead) continue;
         Dictionary d; d["sea"] = rd.sea ? 1 : 0; d["int"] = rd.internal ? 1 : 0;
         Array path; size_t pn = rd.path.size(), stride = (pn > 24) ? (pn / 24) : 1;
         for (size_t k = 0; k < pn; k += stride) { int h = rd.path[k]; if (h < 0 || h >= N) continue; path.push_back(h % W); path.push_back(h / W); }
@@ -296,6 +375,27 @@ Dictionary Worldforge::hex_info(int x, int y) const {
     d["owner"] = (i < (int)m_owner.size()) ? m_owner[i] : -1;
     const Tribe *tr = M.tribeOf(i);
     if (tr) { d["tribe"] = String(tr->name.c_str()); }
+    // ГОРОД на этом гексе: имя (с приставкой «Древний» при возрасте >1000 лет),
+    // возраст, годы основания/разрушения, столица/центр области.
+    for (const auto &c : m_cities) {
+        if (c.hex != i) continue;
+        Dictionary cd;
+        int endYear = (c.razed >= 0) ? c.razed : m_years;   // возраст до гибели либо до «сейчас»
+        int age = endYear - c.founded; if (age < 0) age = 0;
+        bool ancient = age > 1000;
+        std::string disp = (ancient ? std::string("Древний ") : std::string()) + c.name;
+        cd["name"] = S(disp);
+        cd["baseName"] = S(c.name);
+        cd["founded"] = c.founded;
+        cd["razed"] = c.razed;            // -1 если цел
+        cd["age"] = age;
+        cd["ancient"] = ancient;
+        cd["capital"] = c.capital;
+        cd["province"] = c.province;
+        cd["state"] = S(c.state);
+        d["city"] = cd;
+        break;
+    }
     return d;
 }
 
