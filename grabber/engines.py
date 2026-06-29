@@ -18,9 +18,15 @@ from urllib.parse import quote_plus
 
 from .models import Post
 
-# A generic, honest User-Agent. Several sites (notably e621) hard-require a
-# descriptive UA and will return 403 without one.
-USER_AGENT = "grabber-clone/1.0 (image downloader; +https://example.invalid)"
+# Default to a realistic browser User-Agent. Several boorus (rule34, sankaku and
+# others behind bot filters / Cloudflare) return 403 for obviously-scripted or
+# fake UAs (a previous "example.invalid" UA was being rejected). e621 is the
+# exception — it forbids browser-spoofing and needs a descriptive app UA, so it
+# overrides headers() below.
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+# Descriptive, non-spoofed UA for sites that require identifying yourself.
+APP_USER_AGENT = "Grabber/1.5 (booru image downloader)"
 
 
 class Engine:
@@ -234,6 +240,11 @@ class E621Engine(Engine):
     page_start = 1
     default_limit = 320
 
+    def headers(self):
+        # e621 REQUIRES a descriptive User-Agent and bans browser-spoofing;
+        # using the default Chrome UA would get 403'd here.
+        return {"User-Agent": APP_USER_AGENT, "Accept": "application/json"}
+
     def build_url(self, base, tags, page, limit, auth):
         return (f"{base}/posts.json?tags={quote_plus(self.join_tags(tags))}"
                 f"&page={page}&limit={limit}")
@@ -365,6 +376,8 @@ class SankakuEngine(Engine):
     def auth_headers(self, auth, client):
         if auth.get("api_key"):
             return {"Authorization": f"Bearer {auth['api_key']}"}
+        # Without a token Sankaku usually answers 403 to datacenter/anonymous
+        # clients; make that explicit instead of a cryptic error later.
         return {}
 
     def download_headers(self):

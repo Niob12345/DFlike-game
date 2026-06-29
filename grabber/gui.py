@@ -352,9 +352,14 @@ class GrabberGUI:
             try:
                 posts = search(site, opts, cancel=self.cancel)
             except Exception as exc:  # noqa: BLE001
-                self.events.put(("site_result", name, f"ошибка: {exc}"))
+                msg = str(exc)
+                if "403" in msg or "401" in msg:
+                    msg = "доступ запрещён (нужен вход/API-ключ или сайт блокирует)"
+                elif "2 tags" in msg or "more than" in msg:
+                    msg = "слишком много тегов для гостя (Danbooru: максимум 2)"
+                self.events.put(("site_result", name, f"ошибка: {msg}"))
                 continue
-            self.events.put(("site_result", name, f"{len(posts)}"))
+            self.events.put(("site_result", name, f"{len(posts)} найдено"))
             for post in posts:
                 if self.cancel.is_set():
                     break
