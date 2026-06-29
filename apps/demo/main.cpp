@@ -1,9 +1,9 @@
 // demo — a headless console driver for the tactical core.
 //
-// It loads data, deploys a small squad, then runs the real-time-with-pause
-// simulation to completion, printing an ASCII snapshot of the hex field every
-// second. No graphics: this exercises the Model so a future View (SFML/SDL2)
-// has a proven simulation to render.
+// Loads data, deploys a small squad, casts a tile hazard, then runs the
+// real-time-with-pause simulation to completion, printing an ASCII snapshot of
+// the hex field. No graphics: this exercises the Model so a future View
+// (SFML/SDL2) has a proven simulation to render.
 #include "hextactics/data.hpp"
 #include "hextactics/battle.hpp"
 #include <iostream>
@@ -11,6 +11,20 @@
 #include <string>
 
 using namespace ht;
+
+// Glyph for a terrain id (units and sites are drawn on top of this).
+static char terrainGlyph(const std::string& id) {
+    if (id == "forest")     return ',';
+    if (id == "mountain")   return '^';
+    if (id == "highground") return '+';
+    if (id == "water")      return '~';
+    if (id == "ice")        return ':';
+    if (id == "lava")       return '!';
+    if (id == "sanctum")    return '$';
+    if (id == "hole")       return 'O';
+    if (id == "obstacle")   return '#';
+    return '.'; // plain
+}
 
 // Render the hex field as offset rows (odd rows shifted right) so the ASCII
 // view roughly matches the staggered hex layout.
@@ -20,20 +34,18 @@ static void printField(const Battle& b, int W, int H) {
         std::cout << (r % 2 ? "  " : "");
         for (int q = 0; q < W; ++q) {
             Hex h(q, r);
-            char c = '.';
             if (!g.contains(h)) { std::cout << "    "; continue; }
-            switch (g.at(h).terrain) {
-                case Terrain::Forest:   c = ','; break;
-                case Terrain::Mountain: c = '^'; break;
-                case Terrain::Water:    c = '~'; break;
-                case Terrain::Obstacle: c = '#'; break;
-                default:                c = '.'; break;
+            char c = terrainGlyph(g.terrainAt(h).id);
+            switch (g.at(h).site) {
+                case SiteType::EnemyBase:        c = 'E'; break;
+                case SiteType::PlayerBase:       c = '*'; break;
+                case SiteType::NeutralObjective: c = '?'; break;
+                default: break;
             }
-            const Unit* u = b.unitAt(h);
-            if (u) c = (u->faction == Faction::Defender)
-                       ? (char)std::toupper(u->tmpl->name[0])
-                       : (char)std::tolower(u->tmpl->name[0]);
-            if (h == b.mission().goal && !u) c = '*';
+            if (const Unit* u = b.unitAt(h))
+                c = (u->faction == Faction::Defender)
+                        ? (char)std::toupper(u->tmpl->name[0])
+                        : (char)std::tolower(u->tmpl->name[0]);
             std::cout << " " << c << "  ";
         }
         std::cout << "\n";
@@ -42,47 +54,51 @@ static void printField(const Battle& b, int W, int H) {
 
 int main(int argc, char** argv) {
     std::string dataDir = (argc > 1) ? argv[1] : "data";
-    std::string mapPath = dataDir + "/maps/verge_pass.json";
 
     try {
-        DamageCatalog cat = loadDamageCatalogFile(dataDir + "/damage_types.json");
-        auto templates = loadUnitDir(dataDir + "/units");
+        DamageCatalog dmg = loadDamageCatalogFile(dataDir + "/damage_types.json");
+        StatusCatalog fx  = loadStatusCatalogFile(dataDir + "/effects.json");
+        auto templates    = loadUnitDir(dataDir + "/units");
 
         Mission mission;
-        HexGrid grid = loadMapFile(mapPath, mission);
+        HexGrid grid = loadMapFile(dataDir + "/maps/verge_pass.json", mission);
 
-        Battle battle(std::move(grid), mission, cat, templates, /*seed=*/2026);
+        Battle battle(std::move(grid), mission, dmg, fx, templates, /*seed=*/2026);
         battle.onEvent = [](const std::string& s) { std::cout << "  [log] " << s << "\n"; };
 
         std::cout << "=== " << mission.name << " ===\n";
+        std::cout << "Map: 11x11 hexes. Weather: deep cold slows attackers.\n";
+        std::cout << "Legend: A-Z defenders, a-z enemies, * player base, E enemy base,\n"
+                  << "        # wall, O hole, ~ water, : ice, ! lava, $ sanctum, + high, , forest\n";
         std::cout << "Deploy budget: " << battle.deployPointsRemaining() << " points\n\n";
 
-        // Plan a defence: tank the choke gap, flank with ranged DPS.
-        battle.deploy("guardian",   Hex(6, 2));   // holds the single passable gap
-        battle.deploy("ranger",     Hex(4, 1));   // covers the approach
-        battle.deploy("ranger",     Hex(7, 3));   // covers the exit
-        battle.deploy("pyromancer", Hex(7, 1));   // burns the queued attackers
+        // Plan a defence: tank the choke gap (a healing sanctum), put ranged DPS on
+        // the high tiles flanking it, and a mage just behind.
+        battle.deploy("guardian",   Hex(5, 5));   // holds the gap, healed by the sanctum
+        battle.deploy("ranger",     Hex(6, 4));   // high ground → extra range
+        battle.deploy("ranger",     Hex(6, 6));   // high ground → extra range
+        battle.deploy("pyromancer", Hex(7, 5));   // burns the queued attackers
+        std::cout << "\nAfter deployment: " << battle.deployPointsRemaining() << " points left\n";
 
-        std::cout << "\nAfter deployment: " << battle.deployPointsRemaining()
-                  << " points left\n";
+        // An event/spell: ignite an approach tile so enemies walk through fire.
+        battle.applyHexEffect(Hex(1, 5), "burning", 30.0);
 
-        // Demonstrate the time controls: run at x2, pause/inspect, resume.
         battle.setSpeed(2.0);
         std::cout << "\n--- simulation (speed x" << battle.time().speed << ") ---\n";
 
-        const int W = 12, H = 5;
+        const int W = 11, H = 11;
         double nextSnapshot = 0.0;
         const double frame = 1.0 / 30.0;
         int safety = 0;
 
-        while (battle.outcome() == BattleOutcome::Ongoing && safety++ < 100000) {
+        while (battle.outcome() == BattleOutcome::Ongoing && safety++ < 200000) {
             battle.update(frame);
             if (battle.clock() >= nextSnapshot) {
                 std::cout << "\nt=" << std::fixed << std::setprecision(1) << battle.clock()
                           << "s  lives=" << battle.lives()
                           << "  units=" << battle.units().size() << "\n";
                 printField(battle, W, H);
-                nextSnapshot += 3.0;
+                nextSnapshot += 4.0;
             }
         }
 
@@ -92,8 +108,6 @@ int main(int argc, char** argv) {
                       battle.outcome() == BattleOutcome::Defeat   ? "DEFEAT"  : "TIMEOUT")
                   << " (t=" << std::fixed << std::setprecision(1) << battle.clock()
                   << "s, lives=" << battle.lives() << ") ===\n";
-        // The demo is a smoke test: success means the simulation ran to a
-        // terminal state without crashing, regardless of who won.
         return finished ? 0 : 1;
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";

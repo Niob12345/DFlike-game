@@ -1,0 +1,14 @@
+{
+  "// note": "Status-effect catalogue. Tiles, hazards and weather reference these by id.",
+  "// kinds": "damageOverTime | heal | slow | attackMod | defenseMod | stun",
+  "effects": [
+    { "id": "burning",  "kind": "damageOverTime", "magnitude": 18, "damageType": "fire",   "duration": 3, "maxStacks": 3, "display": "Burning" },
+    { "id": "poisoned", "kind": "damageOverTime", "magnitude": 10, "damageType": "arcane",  "duration": 5, "maxStacks": 5, "display": "Poisoned" },
+    { "id": "regen",    "kind": "heal",           "magnitude": 20, "duration": 0,           "maxStacks": 1, "display": "Regenerating" },
+    { "id": "chilled",  "kind": "slow",           "magnitude": 0.40, "duration": 0,         "maxStacks": 1, "display": "Chilled" },
+    { "id": "mired",    "kind": "slow",           "magnitude": 0.55, "duration": 0,         "maxStacks": 1, "display": "Mired" },
+    { "id": "rallied",  "kind": "attackMod",      "magnitude": 15, "duration": 0,           "maxStacks": 3, "display": "Rallied" },
+    { "id": "weakened", "kind": "defenseMod",     "magnitude": -8, "duration": 0,           "maxStacks": 3, "display": "Weakened" },
+    { "id": "stunned",  "kind": "stun",           "magnitude": 0,  "duration": 1.5,         "maxStacks": 1, "display": "Stunned" }
+  ]
+}

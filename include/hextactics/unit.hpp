@@ -2,8 +2,10 @@
 #pragma once
 #include "hex.hpp"
 #include "damage.hpp"
+#include "effects.hpp"
 #include <string>
 #include <unordered_map>
+#include <algorithm>
 
 namespace ht {
 
@@ -63,9 +65,43 @@ struct Unit {
     int blockedBy = -1;         // attacker: id of the defender blocking it, or -1
     int blockingCount = 0;      // defender: how many attackers it currently blocks
 
+    // Active buffs / debuffs / DoTs imposed by skills, tiles or weather.
+    std::vector<ActiveStatus> statuses;
+
+    // --- Effective stats (base template modified by active statuses) --------
+    double slowMultiplier() const {
+        double m = 1.0;
+        for (const auto& s : statuses)
+            if (s.def && s.def->kind == EffectKind::Slow)
+                m *= (1.0 - std::min(0.95, std::max(0.0, s.def->magnitude)));
+        return m;
+    }
+    double attackDelta() const {
+        double d = 0.0;
+        for (const auto& s : statuses)
+            if (s.def && s.def->kind == EffectKind::AttackMod)
+                d += s.def->magnitude * s.stacks;
+        return d;
+    }
+    double armorDelta() const {
+        double d = 0.0;
+        for (const auto& s : statuses)
+            if (s.def && s.def->kind == EffectKind::DefenseMod)
+                d += s.def->magnitude * s.stacks;
+        return d;
+    }
+    bool stunned() const {
+        for (const auto& s : statuses)
+            if (s.def && s.def->kind == EffectKind::Stun) return true;
+        return false;
+    }
+    double effAttack() const { return std::max(0.0, tmpl->attack + attackDelta()); }
+    double effArmor()  const { return std::max(0.0, tmpl->armor + armorDelta()); }
+    double effMoveSpeed() const { return tmpl->moveSpeed * slowMultiplier(); }
+
     Attack makeAttack() const {
         Attack a;
-        a.amount = tmpl->attack;
+        a.amount = effAttack();
         a.type = tmpl->damageType;
         a.penetration = tmpl->penetration;
         a.critChance = tmpl->critChance;
@@ -74,7 +110,7 @@ struct Unit {
     }
     Defense makeDefense(double cover) const {
         Defense d;
-        d.armor = tmpl->armor;
+        d.armor = effArmor();
         d.resist = tmpl->resist;
         d.dodgeChance = tmpl->dodgeChance;
         d.blockChance = tmpl->blockChance;

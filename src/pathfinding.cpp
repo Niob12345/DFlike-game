@@ -11,7 +11,9 @@ std::vector<Hex> findPath(
     const Hex& goal,
     const std::function<bool(const Hex&)>& blocked) {
 
-    if (!grid.passable(start) || !grid.passable(goal)) return {};
+    // Routability (not mere passability) gates pathing, so routes avoid lethal
+    // tiles like holes — a unit only ends up on one if it is pushed there.
+    if (!grid.routable(start) || !grid.routable(goal)) return {};
     if (start == goal) return {start};
 
     struct Node {
@@ -43,7 +45,7 @@ std::vector<Hex> findPath(
         }
 
         double curG = gScore[cur];
-        for (const Hex& nb : grid.passableNeighbors(cur)) {
+        for (const Hex& nb : grid.routableNeighbors(cur)) {
             // A blocked hex is impassable unless it's the goal itself, so a unit
             // can still path up to an enemy it intends to attack.
             if (blocked && blocked(nb) && !(nb == goal)) continue;

@@ -5,6 +5,7 @@
 // (or be modded) without recompiling the core.
 #pragma once
 #include "damage.hpp"
+#include "effects.hpp"
 #include "unit.hpp"
 #include "grid.hpp"
 #include "battle.hpp"
@@ -17,6 +18,11 @@ namespace ht {
 // Parse a damage-type catalogue from JSON (see data/damage_types.json).
 DamageCatalog loadDamageCatalog(const JsonValue& root);
 DamageCatalog loadDamageCatalogFile(const std::string& path);
+
+// Parse a status-effect catalogue from JSON (see data/effects.json). Falls back
+// to the built-in defaults when the file omits the list.
+StatusCatalog loadStatusCatalog(const JsonValue& root);
+StatusCatalog loadStatusCatalogFile(const std::string& path);
 
 // Parse one unit template from a JSON object.
 UnitTemplate loadUnitTemplate(const JsonValue& obj);

@@ -2,24 +2,52 @@
 #include "hextactics/pathfinding.hpp"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <sstream>
 
 namespace ht {
 
 // Fixed simulation slice. Real time is divided into steps no larger than this
-// so movement and cooldowns stay stable regardless of frame rate or speed.
+// so movement, cooldowns and effects stay stable regardless of frame rate/speed.
 static constexpr double kFixedStep = 1.0 / 30.0;
+// How long a continuously-refreshed aura/weather status lingers after its
+// source stops touching the unit (long enough to span frames, short enough to
+// fade promptly once the unit leaves the tile or the weather lifts).
+static constexpr double kAuraRefresh = 0.25;
+
+bool Mission::isBase(const Hex& h) const {
+    for (const Hex& b : playerBases) if (b == h) return true;
+    return false;
+}
+
+Hex Mission::nearestBase(const Hex& from) const {
+    if (playerBases.empty()) return from;
+    Hex best = playerBases.front();
+    int bestD = std::numeric_limits<int>::max();
+    for (const Hex& b : playerBases) {
+        int d = hexDistance(from, b);
+        if (d < bestD) { bestD = d; best = b; }
+    }
+    return best;
+}
 
 Battle::Battle(HexGrid grid, Mission mission, DamageCatalog catalog,
+               StatusCatalog statuses,
                std::unordered_map<std::string, UnitTemplate> templates,
                uint32_t seed)
     : grid_(std::move(grid)),
       mission_(std::move(mission)),
       catalog_(std::move(catalog)),
+      statuses_(std::move(statuses)),
       templates_(std::move(templates)),
       lives_(mission_.lives),
       deployRemaining_(mission_.deployPoints),
-      rng_(seed) {}
+      rng_(seed) {
+    // Neutral objectives begin uncontrolled.
+    for (const auto& kv : grid_.tiles())
+        if (kv.second.site == SiteType::NeutralObjective)
+            objectiveOwner_[kv.first] = -1;
+}
 
 Unit* Battle::findUnit(int id) {
     for (auto& u : units_) if (u.id == id) return &u;
@@ -33,6 +61,16 @@ const Unit* Battle::findUnit(int id) const {
 const Unit* Battle::unitAt(const Hex& h) const {
     for (auto& u : units_) if (u.alive && u.pos == h) return &u;
     return nullptr;
+}
+
+const std::vector<TempHexEffect>* Battle::hexEffectsAt(const Hex& h) const {
+    auto it = hexEffects_.find(h);
+    return it == hexEffects_.end() ? nullptr : &it->second;
+}
+
+int Battle::objectiveOwner(const Hex& h) const {
+    auto it = objectiveOwner_.find(h);
+    return it == objectiveOwner_.end() ? -1 : it->second;
 }
 
 bool Battle::canDeploy(const std::string& templateId, const Hex& at) const {
@@ -65,12 +103,21 @@ int Battle::deploy(const std::string& templateId, const Hex& at) {
     return u.id;
 }
 
-void Battle::update(double realDt) {
-    if (outcome_ != BattleOutcome::Ongoing) return;
-    if (time_.paused) return;
+void Battle::applyHexEffect(const Hex& at, const std::string& effectId, double duration) {
+    if (!statuses_.has(effectId)) return;
+    auto& list = hexEffects_[at];
+    for (auto& e : list) {
+        if (e.effectId == effectId) { e.remaining = std::max(e.remaining, duration); return; }
+    }
+    list.push_back(TempHexEffect{effectId, duration});
+    std::ostringstream os;
+    os << effectId << " spreads across (" << at.q << "," << at.r << ")";
+    log(os.str());
+}
 
+void Battle::update(double realDt) {
+    if (outcome_ != BattleOutcome::Ongoing || time_.paused) return;
     double simDt = realDt * time_.speed;
-    // Step in fixed slices so behaviour is frame-rate independent.
     while (simDt > 1e-9 && outcome_ == BattleOutcome::Ongoing) {
         double dt = std::min(kFixedStep, simDt);
         step(dt);
@@ -81,13 +128,115 @@ void Battle::update(double realDt) {
 void Battle::step(double dt) {
     clock_ += dt;
     spawnDue();
+    applyEnvironment(dt);   // tile auras, temporary hazards, global weather, holes
+    tickStatuses(dt);       // DoT / HoT + status expiry
     updateDefenders(dt);
     updateAttackers(dt);
+    decayHexEffects(dt);
+    reapDead();
+    checkOutcome();
+}
 
-    // Reap the dead and release any blocks they held.
+void Battle::applyEffectList(Unit& u, const std::vector<std::string>& ids, double durationOverride) {
+    for (const auto& id : ids)
+        applyStatus(u.statuses, statuses_.find(id), durationOverride);
+}
+
+void Battle::onEnterTile(Unit& u) {
+    // One-shot effects that fire the moment a unit steps onto the tile.
+    applyEffectList(u, grid_.terrainAt(u.pos).enterEffects, kUseDefDuration);
+}
+
+void Battle::applyEnvironment(double dt) {
+    (void)dt;
     for (auto& u : units_) {
         if (!u.alive) continue;
-        if (u.hp <= 0.0) {
+
+        // A hole kills anything standing on it (units are normally routed around
+        // holes; they only end up here if spawned or pushed onto one).
+        if (grid_.instantDeath(u.pos)) {
+            u.hp = 0.0;
+            std::ostringstream os;
+            os << u.tmpl->name << " plunges into the void at ("
+               << u.pos.q << "," << u.pos.r << ")";
+            log(os.str());
+            continue;
+        }
+
+        // Continuous tile auras (healing tile, lava, liquid slow, …).
+        applyEffectList(u, grid_.terrainAt(u.pos).auraEffects, kAuraRefresh);
+
+        // Temporary, player/event-stamped hazards on this tile.
+        if (auto it = hexEffects_.find(u.pos); it != hexEffects_.end())
+            for (const auto& e : it->second)
+                applyStatus(u.statuses, statuses_.find(e.effectId), kAuraRefresh);
+
+        // Map-wide weather.
+        for (const auto& ge : mission_.globalEffects) {
+            bool match = ge.target == GlobalEffect::All
+                      || (ge.target == GlobalEffect::Attackers && u.faction == Faction::Attacker)
+                      || (ge.target == GlobalEffect::Defenders && u.faction == Faction::Defender);
+            if (match) applyStatus(u.statuses, statuses_.find(ge.effectId), kAuraRefresh);
+        }
+
+        // Neutral objective: whoever stands on it takes control.
+        if (grid_.at(u.pos).site == SiteType::NeutralObjective) {
+            int owner = (u.faction == Faction::Defender) ? 0 : 1;
+            int& cur = objectiveOwner_[u.pos];
+            if (cur != owner) {
+                cur = owner;
+                std::ostringstream os;
+                os << (owner == 0 ? "defenders" : "attackers")
+                   << " seize the objective at (" << u.pos.q << "," << u.pos.r << ")";
+                log(os.str());
+            }
+        }
+    }
+}
+
+void Battle::tickStatuses(double dt) {
+    for (auto& u : units_) {
+        if (!u.alive) continue;
+        std::vector<ActiveStatus> keep;
+        keep.reserve(u.statuses.size());
+        for (auto& s : u.statuses) {
+            if (!s.def) continue;
+            if (s.def->kind == EffectKind::DamageOverTime) {
+                double dmg = s.def->magnitude * s.stacks * dt;
+                // DoT bypasses armour but still respects elemental resistance.
+                if (catalog_.has(s.def->damageType) && !catalog_.get(s.def->damageType).physical) {
+                    double r = 0.0;
+                    auto rit = u.tmpl->resist.find(s.def->damageType);
+                    if (rit != u.tmpl->resist.end()) r = rit->second;
+                    dmg *= (1.0 - std::min(0.95, std::max(-1.0, r)));
+                }
+                u.hp -= dmg;
+            } else if (s.def->kind == EffectKind::HealOverTime) {
+                u.hp = std::min(u.tmpl->maxHp, u.hp + s.def->magnitude * s.stacks * dt);
+            }
+            if (s.remaining >= 0.0) {       // finite: count down, drop when spent
+                s.remaining -= dt;
+                if (s.remaining <= 0.0) continue;
+            }
+            keep.push_back(s);              // permanent (remaining < 0) is always kept
+        }
+        u.statuses.swap(keep);
+    }
+}
+
+void Battle::decayHexEffects(double dt) {
+    for (auto it = hexEffects_.begin(); it != hexEffects_.end(); ) {
+        auto& list = it->second;
+        for (auto& e : list) e.remaining -= dt;
+        list.erase(std::remove_if(list.begin(), list.end(),
+                   [](const TempHexEffect& e) { return e.remaining <= 0.0; }), list.end());
+        if (list.empty()) it = hexEffects_.erase(it); else ++it;
+    }
+}
+
+void Battle::reapDead() {
+    for (auto& u : units_) {
+        if (u.alive && u.hp <= 0.0) {
             u.alive = false;
             std::ostringstream os;
             os << (u.faction == Faction::Defender ? "defender " : "attacker ")
@@ -98,8 +247,6 @@ void Battle::step(double dt) {
     }
     units_.erase(std::remove_if(units_.begin(), units_.end(),
                  [](const Unit& u) { return !u.alive; }), units_.end());
-
-    checkOutcome();
 }
 
 void Battle::releaseBlocks(int deadDefenderId) {
@@ -122,8 +269,7 @@ void Battle::spawnDue() {
             u.pos = ev.spawn;
             u.hp = t.maxHp;
             u.alive = true;
-            // Plan a route to the goal up front; recomputed if it's invalidated.
-            u.path = findPath(grid_, ev.spawn, mission_.goal);
+            u.path = findPath(grid_, ev.spawn, mission_.nearestBase(ev.spawn));
             u.pathIndex = 0;
             units_.push_back(u);
             ++spawnedTotal_;
@@ -135,17 +281,29 @@ void Battle::spawnDue() {
     }
 }
 
+int Battle::attackRangeOf(const Unit& u) const {
+    int r = u.tmpl->attackRange;
+    if (r > 1 && grid_.highGround(u.pos)) r += 1; // high ground extends ranged reach
+    return r;
+}
+
+bool Battle::canSee(const Unit& shooter, const Unit& target) const {
+    if (shooter.tmpl->attackRange <= 1) return true;        // melee: adjacency only
+    if (grid_.highGround(shooter.pos)) return true;         // shoots over from a height
+    return grid_.lineOfSight(shooter.pos, target.pos);
+}
+
 int Battle::nearestEnemyInRange(const Unit& u) const {
     int best = -1;
     int bestDist = std::numeric_limits<int>::max();
+    int range = attackRangeOf(u);
     Faction enemy = (u.faction == Faction::Defender) ? Faction::Attacker : Faction::Defender;
     for (const auto& o : units_) {
         if (!o.alive || o.faction != enemy) continue;
         int d = hexDistance(u.pos, o.pos);
-        if (d > u.tmpl->attackRange) continue;
+        if (d > range) continue;
+        if (!canSee(u, o)) continue;
         if (d < bestDist || (d == bestDist && o.id < best)) {
-            // Ranged attackers need line of sight; melee (range 1) never blocked.
-            if (u.tmpl->attackRange > 1 && !grid_.lineOfSight(u.pos, o.pos)) continue;
             bestDist = d;
             best = o.id;
         }
@@ -157,6 +315,7 @@ void Battle::updateDefenders(double dt) {
     for (auto& u : units_) {
         if (!u.alive || u.faction != Faction::Defender) continue;
         if (u.attackCooldown > 0.0) u.attackCooldown -= dt;
+        if (u.stunned()) continue;
         if (u.attackCooldown > 0.0) continue;
 
         int targetId = nearestEnemyInRange(u);
@@ -180,11 +339,10 @@ void Battle::updateDefenders(double dt) {
 void Battle::updateAttackers(double dt) {
     for (auto& u : units_) {
         if (!u.alive || u.faction != Faction::Attacker) continue;
-
-        // Attack timer always ticks.
         if (u.attackCooldown > 0.0) u.attackCooldown -= dt;
+        if (u.stunned()) continue; // stunned attackers neither move nor strike
 
-        // If currently blocked by a defender, fight it instead of moving.
+        // If blocked by a defender, fight it instead of moving.
         if (u.blockedBy >= 0) {
             Unit* blocker = findUnit(u.blockedBy);
             if (!blocker || !blocker->alive) {
@@ -201,30 +359,29 @@ void Battle::updateAttackers(double dt) {
                        << " for " << (int)std::lround(hit.damage);
                     log(os.str());
                 }
-                continue; // blocked → no movement this step
+                continue;
             }
         }
 
-        // Move along the path toward the goal.
+        auto leak = [&](Unit& a) {
+            lives_ = std::max(0, lives_ - 1);
+            a.alive = false;
+            std::ostringstream os;
+            os << a.tmpl->name << " breached the base (lives left: " << lives_ << ")";
+            log(os.str());
+        };
+
+        // Re-plan if the path ran out and we are not yet at a base.
         if (u.pathIndex + 1 >= u.path.size()) {
-            // No remaining path — either at goal or path was lost; try to (re)plan.
-            if (u.pos == mission_.goal) {
-                lives_ = std::max(0, lives_ - 1);
-                u.alive = false;
-                std::ostringstream os;
-                os << u.tmpl->name << " reached the goal (lives left: " << lives_ << ")";
-                log(os.str());
-                continue;
-            }
-            u.path = findPath(grid_, u.pos, mission_.goal);
+            if (mission_.isBase(u.pos)) { leak(u); continue; }
+            u.path = findPath(grid_, u.pos, mission_.nearestBase(u.pos));
             u.pathIndex = 0;
             if (u.path.size() < 2) continue; // stuck
         }
 
         Hex next = u.path[u.pathIndex + 1];
 
-        // A defender standing on the next hex blocks this attacker if it still
-        // has free block slots (TЗ §2.4 aggro/blocking, Arknights-style).
+        // A defender on the next hex blocks this attacker if it has free slots.
         const Unit* occupant = unitAt(next);
         if (occupant && occupant->faction == Faction::Defender) {
             Unit* def = findUnit(occupant->id);
@@ -233,9 +390,8 @@ void Battle::updateAttackers(double dt) {
                 u.blockedBy = def->id;
                 continue;
             }
-            // Block slots full: route around the obstruction.
             int self = u.id;
-            u.path = findPath(grid_, u.pos, mission_.goal,
+            u.path = findPath(grid_, u.pos, mission_.nearestBase(u.pos),
                               [&](const Hex& h) {
                                   const Unit* o = unitAt(h);
                                   return o && o->faction == Faction::Defender && o->id != self
@@ -245,30 +401,22 @@ void Battle::updateAttackers(double dt) {
             continue;
         }
 
-        // Accumulate movement; cross into the next tile once its cost is paid.
-        u.moveProgress += u.tmpl->moveSpeed * dt;
+        // Accumulate movement (slowed by any active Slow status); cross into the
+        // next tile once its move cost is paid.
+        u.moveProgress += u.effMoveSpeed() * dt;
         double cost = grid_.moveCost(next);
         if (u.moveProgress >= cost) {
             u.moveProgress -= cost;
             u.pos = next;
             u.pathIndex += 1;
-            if (u.pos == mission_.goal) {
-                lives_ = std::max(0, lives_ - 1);
-                u.alive = false;
-                std::ostringstream os;
-                os << u.tmpl->name << " reached the goal (lives left: " << lives_ << ")";
-                log(os.str());
-            }
+            onEnterTile(u);
+            if (mission_.isBase(u.pos)) leak(u);
         }
     }
 }
 
 void Battle::checkOutcome() {
-    if (lives_ <= 0) {
-        outcome_ = BattleOutcome::Defeat;
-        return;
-    }
-    // Victory: every scheduled spawn has been emitted and no attackers remain.
+    if (lives_ <= 0) { outcome_ = BattleOutcome::Defeat; return; }
     bool allSpawned = spawnCursor_ >= mission_.spawns.size();
     bool anyAttackers = std::any_of(units_.begin(), units_.end(),
         [](const Unit& u) { return u.alive && u.faction == Faction::Attacker; });

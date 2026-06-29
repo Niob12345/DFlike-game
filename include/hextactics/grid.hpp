@@ -1,4 +1,9 @@
-// grid.hpp — the battle map: hex tiles, terrain and line-of-sight (TЗ §2.1).
+// grid.hpp — the battle map: data-driven hex tiles, terrain and sites (TЗ §2.1).
+//
+// Terrain kinds are NOT a fixed enum: they live in a data-driven catalogue keyed
+// by string id, so content and mods can add new tile kinds (holes, liquids,
+// high ground, hazards that heal/damage/slow, …) without changing engine code.
+// Each tile also carries a *site* role (player/enemy base, neutral objective).
 #pragma once
 #include "hex.hpp"
 #include <string>
@@ -7,66 +12,95 @@
 
 namespace ht {
 
-// Terrain kinds influence movement cost, line-of-sight and cover. The set is
-// fixed in code but each kind's numbers come from data, so balance is tunable.
-enum class Terrain {
-    Plain,
-    Forest,
-    Mountain,
-    Water,
-    Obstacle  // impassable wall / blocker
+// Static, data-tunable properties of a terrain kind. Behaviour that the user
+// described as distinct "hex types" is expressed as combinations of these flags
+// plus the effect lists — e.g. a "hole" is instantDeath, a "liquid" carries a
+// slow aura, a "high tile" is highGround.
+struct TerrainType {
+    std::string id = "plain";
+    double moveCost = 1.0;     // multiplier added to A* path cost
+    bool   passable = true;    // can a unit occupy this tile at all
+    bool   blocksLos = false;  // blocks line of sight through the tile
+    double cover = 0.0;        // 0..1 damage reduction granted to occupants
+    bool   highGround = false; // ranged units here gain range and shoot over LOS blockers
+    bool   instantDeath = false; // a "hole": any unit standing here dies (pathing avoids it)
+
+    // Status effects (by id) the terrain imposes. `enterEffects` fire once when a
+    // unit steps in; `auraEffects` are continuously refreshed while it stays.
+    std::vector<std::string> enterEffects;
+    std::vector<std::string> auraEffects;
 };
 
-Terrain terrainFromString(const std::string& s);
-const char* terrainToString(Terrain t);
+// Catalogue of terrain kinds. Tiles reference entries by index for cheap access.
+class TerrainCatalog {
+public:
+    TerrainCatalog() { installDefaults(); }
 
-// Static, data-tunable properties of a terrain kind.
-struct TerrainInfo {
-    double moveCost = 1.0;   // multiplier added to A* path cost
-    bool   passable = true;  // can ground units enter
-    bool   blocksLos = false;// blocks line of sight through the tile
-    double cover = 0.0;      // 0..1 damage reduction granted to occupants
+    int index(const std::string& id) const {
+        auto it = byId_.find(id);
+        return it == byId_.end() ? -1 : it->second;
+    }
+    // Adds a new kind or overwrites an existing one with the same id; returns index.
+    int upsert(const TerrainType& t);
+    const TerrainType& at(int idx) const { return types_[(size_t)idx]; }
+    size_t size() const { return types_.size(); }
+
+private:
+    void installDefaults();
+    std::vector<TerrainType> types_;
+    std::unordered_map<std::string, int> byId_;
 };
 
-// One map cell. Elevation feeds high-ground rules (TЗ §2.1 — height levels).
+// Site role of a tile (TЗ §2.5 — bases / objectives).
+enum class SiteType { None, PlayerBase, EnemyBase, NeutralObjective };
+SiteType siteFromString(const std::string& s);
+const char* siteToString(SiteType s);
+
+// One map cell. `terrain` indexes the grid's catalogue.
 struct Tile {
-    Terrain terrain = Terrain::Plain;
+    int terrain = 0;          // catalogue index (0 = first default = "plain")
     int elevation = 0;
-    bool deployable = false; // may the player place a unit here at start
+    bool deployable = false;  // may the player place a unit here
+    SiteType site = SiteType::None;
 };
 
 class HexGrid {
 public:
-    HexGrid() { resetTerrainTable(); }
+    HexGrid() = default;
 
-    // Tile access. Out-of-map hexes report as an impassable obstacle so callers
-    // never need a separate bounds branch.
+    TerrainCatalog& catalog() { return cat_; }
+    const TerrainCatalog& catalog() const { return cat_; }
+
+    // --- Tile access --------------------------------------------------------
     bool contains(const Hex& h) const { return tiles_.count(h) > 0; }
     const Tile& at(const Hex& h) const;
     void set(const Hex& h, const Tile& t) { tiles_[h] = t; }
+    // Convenience: place a tile by terrain id (resolves to plain if unknown).
+    void setTile(const Hex& h, const std::string& terrainId,
+                 bool deployable = false, int elevation = 0,
+                 SiteType site = SiteType::None);
 
     const std::unordered_map<Hex, Tile, HexHash>& tiles() const { return tiles_; }
 
-    // Per-terrain tuning (loaded from data; defaults are sensible).
-    const TerrainInfo& info(Terrain t) const { return terrain_[(int)t]; }
-    void setInfo(Terrain t, const TerrainInfo& i) { terrain_[(int)t] = i; }
+    // --- Terrain queries (off-map reads as an impassable, sight-blocking wall) -
+    const TerrainType& terrainAt(const Hex& h) const;
+    bool passable(const Hex& h) const;        // can be occupied
+    bool routable(const Hex& h) const;        // pathfinding may route through it
+    double moveCost(const Hex& h) const;
+    double cover(const Hex& h) const;
+    bool blocksLos(const Hex& h) const;
+    bool highGround(const Hex& h) const;
+    bool instantDeath(const Hex& h) const;
 
-    bool passable(const Hex& h) const { return contains(h) && info(at(h).terrain).passable; }
-    double moveCost(const Hex& h) const { return info(at(h).terrain).moveCost; }
-    double cover(const Hex& h) const { return contains(h) ? info(at(h).terrain).cover : 0.0; }
+    // Routable neighbours of a hex (the movement graph used by pathfinding).
+    std::vector<Hex> routableNeighbors(const Hex& h) const;
 
-    // Passable neighbours of a hex (movement graph used by pathfinding).
-    std::vector<Hex> passableNeighbors(const Hex& h) const;
-
-    // True if nothing blocks sight from a to b. Terrain that blocks LOS only
-    // counts at intermediate hexes, not at the two endpoints themselves.
+    // True if nothing blocks sight from a to b (endpoints never block).
     bool lineOfSight(const Hex& a, const Hex& b) const;
 
 private:
-    void resetTerrainTable();
-
+    TerrainCatalog cat_;
     std::unordered_map<Hex, Tile, HexHash> tiles_;
-    std::vector<TerrainInfo> terrain_;
 };
 
 } // namespace ht

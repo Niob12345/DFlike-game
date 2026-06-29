@@ -20,6 +20,7 @@ add_library(hextactics_core
   src/grid.cpp
   src/pathfinding.cpp
   src/damage.cpp
+  src/effects.cpp
   src/unit.cpp
   src/battle.cpp
   src/data.cpp
