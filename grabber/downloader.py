@@ -172,7 +172,7 @@ def grab(site: Site, opts: GrabOptions, *, progress: Optional[ProgressCB] = None
     extra = engine.auth_headers(opts.auth, client)
     if extra:
         client.session.headers.update(extra)
-    dl_headers = engine.download_headers()
+    dl_headers = engine.download_headers(site.url)
 
     # Resolve the destination folder: optionally a per-tag subfolder (e.g. an
     # artist folder) created/reused under the chosen output directory.
@@ -243,7 +243,7 @@ def build_session(site: Site, opts: GrabOptions):
     extra = engine.auth_headers(opts.auth, client)
     if extra:
         client.session.headers.update(extra)
-    return client, engine.download_headers()
+    return client, engine.download_headers(site.url)
 
 
 def search(site: Site, opts: GrabOptions, *, cancel: Optional[threading.Event] = None,

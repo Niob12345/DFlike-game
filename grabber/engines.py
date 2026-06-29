@@ -60,10 +60,12 @@ class Engine:
         """
         return {}
 
-    def download_headers(self) -> dict:
+    def download_headers(self, base: str = "") -> dict:
         """Extra headers required to fetch the actual image bytes.
 
-        Some hosts gate their CDN behind a ``Referer`` (Pixiv, Sankaku).
+        Some hosts gate their CDN behind a ``Referer`` (Pixiv, Sankaku, and the
+        Gelbooru image servers). ``base`` is the site's URL so a per-board
+        Referer can be built.
         """
         return {}
 
@@ -121,6 +123,14 @@ class GelbooruEngine(Engine):
 
     name = "gelbooru"
     page_start = 0
+
+    def download_headers(self, base=""):
+        # Gelbooru image CDNs (img*.gelbooru.com etc.) 403 hotlinks without a
+        # Referer pointing at the board. Derive it from the site base.
+        ref = (base or "https://gelbooru.com").rstrip("/")
+        # API host (api.rule34.xxx) -> strip the api. subdomain for the Referer.
+        ref = ref.replace("//api.", "//")
+        return {"Referer": ref + "/"}
 
     def build_url(self, base, tags, page, limit, auth):
         url = (f"{base}/index.php?page=dapi&s=post&q=index&json=1"
@@ -380,7 +390,7 @@ class SankakuEngine(Engine):
         # clients; make that explicit instead of a cryptic error later.
         return {}
 
-    def download_headers(self):
+    def download_headers(self, base=""):
         return {"Referer": "https://www.sankakucomplex.com/"}
 
     def build_url(self, base, tags, page, limit, auth):
@@ -449,7 +459,7 @@ class PixivEngine(Engine):
             "App-Version": "5.0.234",
         }
 
-    def download_headers(self):
+    def download_headers(self, base=""):
         return {"Referer": "https://app-api.pixiv.net/"}
 
     def auth_headers(self, auth, client):

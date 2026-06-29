@@ -226,6 +226,14 @@ def test_sankaku_defaults_empty_tags_and_uses_browser_headers():
     assert "Mozilla" in h["User-Agent"] and "Referer" in h
 
 
+def test_gelbooru_download_referer_per_board():
+    eng = GelbooruEngine()
+    assert eng.download_headers("https://gelbooru.com")["Referer"] == "https://gelbooru.com/"
+    assert eng.download_headers("https://safebooru.org")["Referer"] == "https://safebooru.org/"
+    # api. subdomain stripped so the CDN sees the main board as referer
+    assert eng.download_headers("https://api.rule34.xxx")["Referer"] == "https://rule34.xxx/"
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
