@@ -42,6 +42,22 @@ adapter in `engines.py`.
 
 Run `python -m grabber --list-sites` for the live list.
 
+### Login / API keys
+
+Several sites need credentials. In the GUI use the **Логин / User ID / API-ключ**
+fields (button **«Где взять ключ?»** explains each); on the CLI use `--user`,
+`--user-id`, `--api-key` (or env `GRABBER_USER` / `GRABBER_USER_ID` /
+`GRABBER_API_KEY`).
+
+| Site | What to enter |
+|------|---------------|
+| **rule34 / gelbooru** | **User ID + API key** (Account → Options → *API access credentials*). **Required** — since Aug 2025 rule34's API returns nothing without them. Leave Login empty. |
+| danbooru | Login = username, API key (from profile). Anonymous users are limited to **2 tags**. |
+| e621 | Login = username, API key (Account → Manage API Access). Works anonymously too. |
+| yande.re / konachan | Login = username, API key = password hash. |
+| sankaku | API key = a **Bearer token** copied from the browser after login (DevTools → Network → any API request → `Authorization: Bearer …`). Anonymous access is usually 403. |
+| pixiv | Use the **Pixiv login…** button (OAuth refresh token). |
+
 ### Notes on Pixiv and Sankaku
 
 These two are not booru engines and need authentication:

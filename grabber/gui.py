@@ -41,8 +41,22 @@ from .tagging import TAG_MODES
 
 # status symbols requested: not downloaded / downloading / downloaded
 SYM = {"queued": "○", "downloading": "⟳", "done": "✓", "skip": "✓", "fail": "✗"}
-PREVIEW_PER_SITE = 24   # how many thumbnails to pull per site for the preview
+PREVIEW_PER_SITE = 10   # how many thumbnails to pull per site for the preview
 THUMB = 130             # thumbnail box size in px
+
+
+def _friendly_err(exc) -> str:
+    """Translate a raw request/engine error into a short Russian hint."""
+    msg = str(exc)
+    if "403" in msg or "401" in msg:
+        return "доступ запрещён — нужен вход (API-ключ/User ID или токен)"
+    if "2 tags" in msg or "more than" in msg:
+        return "слишком много тегов для гостя (Danbooru: максимум 2)"
+    if "refresh token" in msg:
+        return "нужен вход в pixiv (кнопка «Pixiv login…»)"
+    if "429" in msg:
+        return "слишком много запросов (rate limit) — увеличь задержку"
+    return msg[:120]
 
 
 # --------------------------------------------------------------------------- #
@@ -129,6 +143,7 @@ class GrabberGUI:
         self.results = []          # list[Post] from the last search
         self._thumbs = {}          # keep PhotoImage refs alive
         self.dl_items = []         # queue rows: list[dict]
+        self._queued_keys = set()  # site:id already in the queue (dedup)
         self.clients = {}          # site name -> (HttpClient, dl_headers)
         self.dl_worker = None
 
@@ -186,12 +201,12 @@ class GrabberGUI:
         # numeric options
         opts = ttk.Frame(frm)
         opts.pack(fill="x", **pad)
-        self.var_limit = tk.StringVar(value="40")
+        self.var_limit = tk.StringVar(value="0")
         self.var_score = tk.StringVar(value="")
         self.var_tagmode = tk.StringVar(value="none")
         self.var_subfolder = tk.BooleanVar(value=False)
         self.var_dedup = tk.BooleanVar(value=True)
-        ttk.Label(opts, text="Лимит:").pack(side="left")
+        ttk.Label(opts, text="Лимит (0=все):").pack(side="left")
         ttk.Entry(opts, textvariable=self.var_limit, width=6).pack(side="left", padx=(2, 12))
         ttk.Label(opts, text="Мин. score:").pack(side="left")
         ttk.Entry(opts, textvariable=self.var_score, width=6).pack(side="left", padx=(2, 12))
@@ -205,12 +220,16 @@ class GrabberGUI:
         auth = ttk.Frame(frm)
         auth.pack(fill="x", **pad)
         self.var_user = tk.StringVar()
+        self.var_userid = tk.StringVar()
         self.var_key = tk.StringVar()
         ttk.Label(auth, text="Логин:").pack(side="left")
-        ttk.Entry(auth, textvariable=self.var_user, width=14).pack(side="left", padx=(2, 10))
+        ttk.Entry(auth, textvariable=self.var_user, width=12).pack(side="left", padx=(2, 8))
+        ttk.Label(auth, text="User ID:").pack(side="left")
+        ttk.Entry(auth, textvariable=self.var_userid, width=8).pack(side="left", padx=(2, 8))
         ttk.Label(auth, text="API-ключ / токен:").pack(side="left")
-        ttk.Entry(auth, textvariable=self.var_key, width=26, show="•").pack(side="left", padx=2)
+        ttk.Entry(auth, textvariable=self.var_key, width=24, show="•").pack(side="left", padx=2)
         ttk.Button(auth, text="Pixiv login…", command=self._pixiv_login).pack(side="left", padx=6)
+        ttk.Button(auth, text="Где взять ключ?", command=self._auth_help).pack(side="left", padx=2)
 
         # sites (multi-select)
         sites_box = ttk.LabelFrame(frm, text="Сайты для поиска (можно несколько)")
@@ -289,16 +308,34 @@ class GrabberGUI:
             return default
 
     def _auth(self):
+        # Separate fields so each engine can pick what it needs:
+        #   danbooru/e621 -> user + api_key;  moebooru -> user + api_key(hash)
+        #   gelbooru/rule34 -> user_id + api_key;  sankaku/pixiv -> api_key
         return {k: v for k, v in (("user", self.var_user.get()),
-                                  ("api_key", self.var_key.get()),
-                                  ("user_id", self.var_user.get())) if v}
+                                  ("user_id", self.var_userid.get()),
+                                  ("api_key", self.var_key.get())) if v}
+
+    def _auth_help(self):
+        messagebox.showinfo(
+            "Как залогиниться / где взять ключ",
+            "rule34 / gelbooru: нужен API key + User ID.\n"
+            "  Настройки аккаунта -> Options -> API access credentials\n"
+            "  (rule34: https://rule34.xxx/index.php?page=account&s=options).\n"
+            "  Логин оставь пустым, заполни User ID и API-ключ.\n\n"
+            "danbooru: Логин = имя пользователя, API-ключ = из профиля (API Key).\n\n"
+            "e621: Логин = имя пользователя, API-ключ = из Account -> Manage API Access.\n\n"
+            "yande.re / konachan: Логин = имя, API-ключ = password hash.\n\n"
+            "sankaku: нужен Bearer-токен (после входа в браузере: DevTools -> "
+            "Network -> любой запрос к API -> заголовок Authorization: Bearer XXX). "
+            "Вставь XXX в поле API-ключ.\n\n"
+            "pixiv: жми кнопку «Pixiv login…».")
 
     def _opts(self, limit):
         score = self.var_score.get().strip()
         return GrabOptions(
             tags=self.var_tags.get().split(),
             output=self.var_out.get() or "downloads",
-            limit=limit, per_page=0, delay=0.5,
+            limit=limit, per_page=0, delay=1.0,
             min_score=int(score) if score else None,
             tag_mode=self.var_tagmode.get(),
             tag_subfolder=self.var_subfolder.get(),
@@ -332,7 +369,8 @@ class GrabberGUI:
         self.var_search_status.set("поиск…")
         # Build options HERE, on the Tk thread — reading Tk variables from a
         # worker thread is unsafe and was causing silent failures.
-        opts = self._opts(min(self._int(self.var_limit, 40), PREVIEW_PER_SITE))
+        # Preview is always a small fixed sample, regardless of the limit field.
+        opts = self._opts(PREVIEW_PER_SITE)
 
         threading.Thread(target=self._search_worker, args=(sites, opts), daemon=True).start()
 
@@ -352,12 +390,7 @@ class GrabberGUI:
             try:
                 posts = search(site, opts, cancel=self.cancel)
             except Exception as exc:  # noqa: BLE001
-                msg = str(exc)
-                if "403" in msg or "401" in msg:
-                    msg = "доступ запрещён (нужен вход/API-ключ или сайт блокирует)"
-                elif "2 tags" in msg or "more than" in msg:
-                    msg = "слишком много тегов для гостя (Danbooru: максимум 2)"
-                self.events.put(("site_result", name, f"ошибка: {msg}"))
+                self.events.put(("site_result", name, f"ошибка: {_friendly_err(exc)}"))
                 continue
             self.events.put(("site_result", name, f"{len(posts)} найдено"))
             for post in posts:
@@ -386,16 +419,50 @@ class GrabberGUI:
 
     # ---- downloads -------------------------------------------------------
     def _add_to_downloads(self):
-        added = 0
-        for post in self.results:
-            self._add_one(post)
-            added += 1
-        self.var_dl_status.set(f"в очереди: {len(self.dl_items)}")
+        # Full fetch (not just the 10 preview thumbnails): for each selected site
+        # search up to the user's limit (0 = ALL pages) and queue everything.
+        sites = self._selected_sites()
+        tags = self.var_tags.get().split()
+        if not sites or not tags:
+            messagebox.showwarning("Grabber", "Выбери сайт(ы) и введи теги.")
+            return
+        self.cancel.clear()
+        opts = self._opts(self._int(self.var_limit, 0))  # 0 = all
+        self.btn_to_dl.configure(state="disabled")
         self.nb.select(self.tab_dl)
-        if added:
-            messagebox.showinfo("Grabber", f"Добавлено в загрузки: {added}")
+        self.var_dl_status.set("сбор полного списка…")
+        threading.Thread(target=self._adddl_worker, args=(sites, opts), daemon=True).start()
+
+    def _adddl_worker(self, sites, opts):
+        total = 0
+        for name in sites:
+            if self.cancel.is_set():
+                break
+            site = self.sites[name]
+            try:
+                if name not in self.clients:
+                    self.clients[name] = build_session(site, opts)
+            except Exception as exc:  # noqa: BLE001
+                self.events.put(("site_result", name, f"ошибка: {_friendly_err(exc)}"))
+                continue
+            try:
+                posts = search(site, opts, cancel=self.cancel)
+            except Exception as exc:  # noqa: BLE001
+                self.events.put(("site_result", name, f"ошибка: {_friendly_err(exc)}"))
+                continue
+            self.events.put(("site_result", name, f"{len(posts)} в очередь"))
+            for post in posts:
+                if self.cancel.is_set():
+                    break
+                self.events.put(("queue_add", post))
+                total += 1
+        self.events.put(("queue_filled", total))
 
     def _add_one(self, post):
+        key = f"{post.site}:{post.id}"
+        if key in self._queued_keys:
+            return
+        self._queued_keys.add(key)
         row = ttk.Frame(self.dl_list.inner)
         row.pack(fill="x", pady=1)
         sym = tk.Label(row, text=SYM["queued"], font=self.symbol_font, width=2)
@@ -413,6 +480,7 @@ class GrabberGUI:
             messagebox.showwarning("Grabber", "Сначала останови загрузку.")
             return
         self.dl_items = []
+        self._queued_keys = set()
         self.dl_list.clear()
         self.var_dl_status.set("очередь пуста")
 
@@ -528,6 +596,12 @@ class GrabberGUI:
             self.btn_stop_search.configure(state="disabled")
             self.btn_to_dl.configure(state=("normal" if ev[1] else "disabled"))
             self.var_search_status.set(f"найдено: {ev[1]} (можно добавить в загрузки)")
+        elif kind == "queue_add":
+            self._add_one(ev[1])
+            self.var_dl_status.set(f"в очереди: {len(self.dl_items)}")
+        elif kind == "queue_filled":
+            self.btn_to_dl.configure(state="normal")
+            self.var_dl_status.set(f"в очереди: {len(self.dl_items)} — жми «Скачать всё»")
         elif kind == "dl_status":
             self._set_status(ev[1], ev[2])
         elif kind == "dl_progress":
