@@ -39,7 +39,7 @@ class Engine:
                   auth: dict) -> str:  # pragma: no cover - abstract
         raise NotImplementedError
 
-    def parse(self, body: bytes, site: str) -> List[Post]:  # pragma: no cover
+    def parse(self, body: bytes, site: str, base: str = "") -> List[Post]:  # pragma: no cover
         raise NotImplementedError
 
     # auth() returns (basic_auth_tuple_or_None) for engines using HTTP basic.
@@ -91,6 +91,21 @@ def _records(data, key: str | None = None):
     return [p for p in data if isinstance(p, dict)]
 
 
+def _api_error(data) -> str | None:
+    """Detect a structured API error envelope and return its message.
+
+    Many boorus answer a rejected query with HTTP 200 + an error object instead
+    of a post list (e.g. Danbooru's ">2 tags" limit for anonymous users, or
+    Gelbooru demanding an API key). Surfacing this beats silently showing zero
+    results.
+    """
+    if isinstance(data, dict):
+        if data.get("success") is False or "error" in data:
+            return str(data.get("message") or data.get("reason")
+                       or data.get("error") or "request rejected by site")
+    return None
+
+
 class GelbooruEngine(Engine):
     """gelbooru.com, rule34.xxx, safebooru.org, realbooru, ...
 
@@ -108,19 +123,32 @@ class GelbooruEngine(Engine):
             url += f"&api_key={quote_plus(auth['api_key'])}&user_id={quote_plus(auth['user_id'])}"
         return url
 
-    def parse(self, body, site):
+    def parse(self, body, site, base=""):
+        data = _load_json(body)
+        err = _api_error(data)
+        if err:
+            raise ValueError(err)
         posts = []
-        for p in _records(_load_json(body), "post"):
+        for p in _records(data, "post"):
+            directory = p.get("directory")
+            image = p.get("image")
             url = p.get("file_url")
+            # safebooru / tbib / xbooru and other Gelbooru-0.2 boards omit
+            # file_url and instead give directory + image; build the URL.
+            if not url and directory is not None and image:
+                url = f"{base}/images/{directory}/{image}"
             if not url:
                 continue
+            preview = p.get("preview_url")
+            if not preview and directory is not None and image:
+                preview = f"{base}/thumbnails/{directory}/thumbnail_{image}"
             posts.append(Post(
                 site=site, id=p.get("id"), url=url,
                 md5=p.get("md5", ""), tags=p.get("tags", ""),
                 rating=p.get("rating", ""), score=int(p.get("score") or 0),
                 width=int(p.get("width") or 0), height=int(p.get("height") or 0),
                 source=p.get("source", ""),
-                preview_url=p.get("preview_url") or p.get("sample_url") or "",
+                preview_url=preview or p.get("sample_url") or "",
             ))
         return posts
 
@@ -139,8 +167,11 @@ class DanbooruEngine(Engine):
             url += f"&login={quote_plus(auth['user'])}&api_key={quote_plus(auth['api_key'])}"
         return url
 
-    def parse(self, body, site):
+    def parse(self, body, site, base=""):
         data = _load_json(body)
+        err = _api_error(data)
+        if err:
+            raise ValueError(err)
         # Danbooru returns a bare list, or {"posts": [...]} on some endpoints.
         records = _records(data, "posts") if isinstance(data, dict) else _records(data)
         posts = []
@@ -174,9 +205,13 @@ class MoebooruEngine(Engine):
             url += f"&login={quote_plus(auth['user'])}&password_hash={quote_plus(auth['api_key'])}"
         return url
 
-    def parse(self, body, site):
+    def parse(self, body, site, base=""):
+        data = _load_json(body)
+        err = _api_error(data)
+        if err:
+            raise ValueError(err)
         posts = []
-        for p in _records(_load_json(body)):
+        for p in _records(data):
             url = p.get("file_url")
             if not url:
                 continue
@@ -208,7 +243,7 @@ class E621Engine(Engine):
             return (auth["user"], auth["api_key"])
         return None
 
-    def parse(self, body, site):
+    def parse(self, body, site, base=""):
         posts = []
         for p in _records(_load_json(body), "posts"):
             f = p.get("file") or {}
@@ -246,7 +281,7 @@ class PhilomenaEngine(Engine):
             url += f"&key={quote_plus(auth['api_key'])}"
         return url
 
-    def parse(self, body, site):
+    def parse(self, body, site, base=""):
         posts = []
         for img in _records(_load_json(body), "images"):
             reps = img.get("representations") or {}
@@ -274,7 +309,7 @@ class GelbooruXMLEngine(GelbooruEngine):
     def headers(self):
         return {"User-Agent": USER_AGENT, "Accept": "application/xml"}
 
-    def parse(self, body, site):
+    def parse(self, body, site, base=""):
         try:
             root = ET.fromstring(body)
         except ET.ParseError:
@@ -283,6 +318,8 @@ class GelbooruXMLEngine(GelbooruEngine):
         for p in root.iter("post"):
             a = p.attrib
             url = a.get("file_url")
+            if not url and a.get("directory") is not None and a.get("image"):
+                url = f"{base}/images/{a['directory']}/{a['image']}"
             if not url:
                 continue
             if url.startswith("//"):
@@ -350,7 +387,7 @@ class SankakuEngine(Engine):
                 names.append(t)
         return " ".join(n for n in names if n)
 
-    def parse(self, body, site):
+    def parse(self, body, site, base=""):
         data = _load_json(body)
         records = _records(data, "data") if isinstance(data, dict) else _records(data)
         posts = []
@@ -445,7 +482,7 @@ class PixivEngine(Engine):
                 f"&search_target=partial_match_for_tags&sort=date_desc"
                 f"&filter=for_ios&offset={offset}")
 
-    def parse(self, body, site):
+    def parse(self, body, site, base=""):
         posts = []
         for il in _records(_load_json(body), "illusts"):
             il_tags = il.get("tags") if isinstance(il.get("tags"), list) else []

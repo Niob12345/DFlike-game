@@ -176,16 +176,40 @@ def test_pixiv_login_url_has_valid_pkce_challenge():
 
 
 def test_engines_survive_malformed_payloads():
-    # Regression for "'str' object has no attribute 'get'": error objects,
-    # lists of non-dicts, bare strings, HTML, and empty bodies must all yield [].
+    # Regression for "'str' object has no attribute 'get'": junk payloads must
+    # never crash with an attribute error; they yield [] (or a clear ValueError
+    # for a structured API-error envelope, which the GUI surfaces per-site).
     from grabber.engines import ENGINES
-    bad = [b'{"success":false}', b'["a","b"]', b'"x"', b'<html>403</html>', b'', b'null']
+    bad = [b'["a","b"]', b'"x"', b'<html>403</html>', b'', b'null', b'{"foo":1}']
     for name, eng in ENGINES.items():
         if name == "gelbooru-xml":
             continue
         for body in bad:
-            out = eng.parse(body, name)
+            out = eng.parse(body, name, "https://x")
             assert isinstance(out, list) and out == []
+
+
+def test_api_error_envelope_is_surfaced():
+    # Danbooru's >2-tag rejection and gelbooru's key requirement come back as
+    # HTTP 200 error objects; these should raise with the message, not show 0.
+    body = json.dumps({"success": False,
+                       "message": "You cannot search for more than 2 tags"}).encode()
+    for eng in (DanbooruEngine(), GelbooruEngine()):
+        try:
+            eng.parse(body, "site", "https://x")
+        except ValueError as exc:
+            assert "2 tags" in str(exc)
+        else:
+            raise AssertionError("expected ValueError for error envelope")
+
+
+def test_gelbooru_builds_file_url_from_directory_image():
+    # safebooru/tbib/xbooru style: no file_url, has directory + image.
+    body = json.dumps([{"id": 9, "directory": "12/34", "image": "abc.jpg",
+                        "md5": "abc", "tags": "x"}]).encode()
+    posts = GelbooruEngine().parse(body, "safebooru", "https://safebooru.org")
+    assert posts[0].url == "https://safebooru.org/images/12/34/abc.jpg"
+    assert posts[0].preview_url == "https://safebooru.org/thumbnails/12/34/thumbnail_abc.jpg"
 
 
 def test_preview_urls_populated():

@@ -216,7 +216,8 @@ class GrabberGUI:
         sites_box = ttk.LabelFrame(frm, text="Сайты для поиска (можно несколько)")
         sites_box.pack(fill="x", **pad)
         self.var_sites = {}
-        default_on = {"danbooru", "gelbooru", "safebooru"}
+        # Default to sites that work without an API key/login.
+        default_on = {"danbooru", "safebooru", "yandere"}
         cols = 5
         for i, name in enumerate(sorted(self.sites)):
             v = tk.BooleanVar(value=name in default_on)
@@ -237,6 +238,12 @@ class GrabberGUI:
         self.btn_to_dl.pack(side="left", padx=6)
         self.var_search_status = tk.StringVar(value="готов")
         ttk.Label(btns, textvariable=self.var_search_status, style="Status.TLabel").pack(side="right")
+
+        # per-site result summary (counts / errors), so zero results is explained
+        self.var_summary = tk.StringVar(value="")
+        self._summary = {}
+        ttk.Label(frm, textvariable=self.var_summary, foreground="#357",
+                  wraplength=1000, justify="left").pack(fill="x", padx=8)
 
         if not _HAS_PIL:
             ttk.Label(frm, foreground="#a60",
@@ -316,12 +323,16 @@ class GrabberGUI:
         self.results = []
         self._thumbs.clear()
         self.clients = {}
+        self._summary = {}
+        self.var_summary.set("")
         self.preview.clear()
         self.btn_search.configure(state="disabled")
         self.btn_to_dl.configure(state="disabled")
         self.btn_stop_search.configure(state="normal")
         self.var_search_status.set("поиск…")
-        opts = self._opts(min(self._int(self.var_limit, 40), PREVIEW_PER_SITE * 4))
+        # Build options HERE, on the Tk thread — reading Tk variables from a
+        # worker thread is unsafe and was causing silent failures.
+        opts = self._opts(min(self._int(self.var_limit, 40), PREVIEW_PER_SITE))
 
         threading.Thread(target=self._search_worker, args=(sites, opts), daemon=True).start()
 
@@ -336,14 +347,14 @@ class GrabberGUI:
                 client, dl_headers = build_session(site, opts)
                 self.clients[name] = (client, dl_headers)
             except Exception as exc:  # e.g. pixiv without token
-                self.events.put(("log", f"[{name}] {exc}"))
+                self.events.put(("site_result", name, f"ошибка: {exc}"))
                 continue
-            site_opts = self._opts(PREVIEW_PER_SITE)
             try:
-                posts = search(site, site_opts, cancel=self.cancel)
+                posts = search(site, opts, cancel=self.cancel)
             except Exception as exc:  # noqa: BLE001
-                self.events.put(("log", f"[{name}] ошибка поиска: {exc}"))
+                self.events.put(("site_result", name, f"ошибка: {exc}"))
                 continue
+            self.events.put(("site_result", name, f"{len(posts)}"))
             for post in posts:
                 if self.cancel.is_set():
                     break
@@ -520,6 +531,10 @@ class GrabberGUI:
             self.btn_download.configure(state="normal")
             self.btn_stop_dl.configure(state="disabled")
             self._refresh_dl_counts()
+        elif kind == "site_result":
+            self._summary[ev[1]] = ev[2]
+            self.var_summary.set("   ".join(f"{k}: {v}" for k, v in self._summary.items()))
+            print(f"[{ev[1]}] {ev[2]}")
         elif kind == "log":
             print(ev[1])
             self.var_search_status.set(ev[1])

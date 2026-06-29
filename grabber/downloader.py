@@ -86,7 +86,7 @@ def _iter_posts(site: Site, client: HttpClient, opts: GrabOptions,
         if progress:
             progress({"type": "page", "page": pages_fetched + 1, "url": url})
         resp = client.get(url, auth=auth_basic)
-        posts = engine.parse(resp.content, site.name)
+        posts = engine.parse(resp.content, site.name, site.url)
         pages_fetched += 1
         if not posts:
             return  # exhausted
