@@ -149,6 +149,7 @@ class GrabberGUI:
         self._thumbs = {}          # keep PhotoImage refs alive
         self.dl_items = []         # queue rows: list[dict]
         self._queued_keys = set()  # site:id already in the queue (dedup)
+        self._dl_cnt = {"done": 0, "fail": 0, "active": 0}  # incremental counters
         self.clients = {}          # site name -> (HttpClient, dl_headers)
         self.dl_worker = None
 
@@ -170,6 +171,8 @@ class GrabberGUI:
         style.configure("TButton", font=("", 12))
         style.configure("Big.TButton", font=("", 13, "bold"), padding=6)
         style.configure("Status.TLabel", font=("", 12))
+        style.configure("Treeview", font=("", 11), rowheight=26)
+        style.configure("Treeview.Heading", font=("", 11, "bold"))
         self.symbol_font = tkfont.Font(size=15)
 
     # ---- layout ----------------------------------------------------------
@@ -288,18 +291,35 @@ class GrabberGUI:
         self.btn_stop_dl = ttk.Button(bar, text="Стоп", command=self._stop, state="disabled")
         self.btn_stop_dl.pack(side="left", padx=6)
         ttk.Button(bar, text="Очистить", command=self._clear_downloads).pack(side="left", padx=6)
+
+        # big live progress counter
+        self.var_dl_count = tk.StringVar(value="0 / 0")
+        ttk.Label(bar, textvariable=self.var_dl_count,
+                  font=("", 16, "bold")).pack(side="left", padx=20)
+        self.dl_bar = ttk.Progressbar(bar, mode="determinate", length=200)
+        self.dl_bar.pack(side="left")
         self.var_dl_status = tk.StringVar(value="очередь пуста")
         ttk.Label(bar, textvariable=self.var_dl_status, style="Status.TLabel").pack(side="right")
 
-        # header
-        hdr = ttk.Frame(frm)
-        hdr.pack(fill="x", padx=8)
-        ttk.Label(hdr, text="  ", width=3).pack(side="left")
-        ttk.Label(hdr, text="Файл").pack(side="left")
-        ttk.Label(hdr, text="Прогресс").pack(side="right", padx=40)
-
-        self.dl_list = ScrollFrame(frm)
-        self.dl_list.pack(fill="both", expand=True, padx=8, pady=(2, 8))
+        # A single virtualized Treeview scales to thousands of rows smoothly
+        # (the old per-row Frame+Progressbar approach lagged badly past ~1k).
+        wrap = ttk.Frame(frm)
+        wrap.pack(fill="both", expand=True, padx=8, pady=(4, 8))
+        cols = ("st", "file", "prog")
+        tv = ttk.Treeview(wrap, columns=cols, show="headings")
+        tv.heading("st", text="")
+        tv.heading("file", text="Файл")
+        tv.heading("prog", text="Прогресс")
+        tv.column("st", width=44, anchor="center", stretch=False)
+        tv.column("file", width=620, anchor="w")
+        tv.column("prog", width=130, anchor="center", stretch=False)
+        vsb = ttk.Scrollbar(wrap, orient="vertical", command=tv.yview)
+        tv.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        tv.pack(side="left", fill="both", expand=True)
+        tv.tag_configure("done", foreground="#2a7")
+        tv.tag_configure("fail", foreground="#c33")
+        self.tree = tv
 
     def _build_logins(self, frm):
         top = ttk.Frame(frm)
@@ -514,17 +534,11 @@ class GrabberGUI:
         if key in self._queued_keys:
             return
         self._queued_keys.add(key)
-        row = ttk.Frame(self.dl_list.inner)
-        row.pack(fill="x", pady=1)
-        sym = tk.Label(row, text=SYM["queued"], font=self.symbol_font, width=2)
-        sym.pack(side="left")
+        idx = len(self.dl_items)
         name = f"{post.site}_{post.name}.{post.ext}"
-        ttk.Label(row, text=name).pack(side="left", padx=4)
-        var = tk.DoubleVar(value=0)
-        bar = ttk.Progressbar(row, maximum=100, variable=var, length=220)
-        bar.pack(side="right", padx=8)
-        self.dl_items.append({"post": post, "status": "queued", "sym": sym,
-                              "bar": var, "name": name})
+        self.dl_items.append({"post": post, "status": "queued", "name": name})
+        # One row in a single virtualized Treeview — fast even with thousands.
+        self.tree.insert("", "end", iid=str(idx), values=(SYM["queued"], name, ""))
 
     def _clear_downloads(self):
         if self.dl_worker and self.dl_worker.is_alive():
@@ -532,7 +546,10 @@ class GrabberGUI:
             return
         self.dl_items = []
         self._queued_keys = set()
-        self.dl_list.clear()
+        self._dl_cnt = {"done": 0, "fail": 0, "active": 0}
+        self.tree.delete(*self.tree.get_children())
+        self.dl_bar.configure(value=0)
+        self.var_dl_count.set("0 / 0")
         self.var_dl_status.set("очередь пуста")
 
     def _start_downloads(self):
@@ -542,6 +559,8 @@ class GrabberGUI:
             messagebox.showinfo("Grabber", "Очередь пуста. Сначала найди и добавь картинки.")
             return
         self.cancel.clear()
+        self._dl_cnt = {"done": 0, "fail": 0, "active": 0}
+        self.dl_bar.configure(maximum=max(len(self.dl_items), 1), value=0)
         self.btn_download.configure(state="disabled")
         self.btn_stop_dl.configure(state="normal")
         opts = self._opts(0)
@@ -549,7 +568,7 @@ class GrabberGUI:
         self.dl_worker.start()
 
     def _download_worker(self, opts):
-        pool = ThreadPoolExecutor(max_workers=4)
+        pool = ThreadPoolExecutor(max_workers=max(opts.concurrency, 4))
         futures = []
         for i, item in enumerate(self.dl_items):
             if item["status"] in ("done", "skip"):
@@ -581,9 +600,16 @@ class GrabberGUI:
         dest = os.path.join(out, post.filename(opts.filename))
         self.events.put(("dl_status", i, "downloading"))
 
+        # Throttle progress: emit only on ~10% steps, not every 64 KB chunk
+        # (per-chunk events for 1000s of files flooded the Tk thread).
+        last = [-10]
+
         def on_progress(done, total):
             if total > 0:
-                self.events.put(("dl_progress", i, done / total * 100))
+                pct = done / total * 100
+                if pct - last[0] >= 10 or pct >= 100:
+                    last[0] = pct
+                    self.events.put(("dl_progress", i, pct))
 
         status = download_post(client, post, dest, dl_headers, cancel=self.cancel,
                                on_progress=on_progress, tag_mode=opts.tag_mode)
@@ -652,14 +678,16 @@ class GrabberGUI:
             self.var_search_status.set(f"найдено: {ev[1]} (можно добавить в загрузки)")
         elif kind == "queue_add":
             self._add_one(ev[1])
+            self.var_dl_count.set(f"0 / {len(self.dl_items)}")
             self.var_dl_status.set(f"в очереди: {len(self.dl_items)}")
         elif kind == "queue_filled":
             self.btn_to_dl.configure(state="normal")
+            self.var_dl_count.set(f"0 / {len(self.dl_items)}")
             self.var_dl_status.set(f"в очереди: {len(self.dl_items)} — жми «Скачать всё»")
         elif kind == "dl_status":
             self._set_status(ev[1], ev[2])
         elif kind == "dl_progress":
-            self.dl_items[ev[1]]["bar"].set(ev[2])
+            self.tree.set(str(ev[1]), "prog", f"{int(ev[2])}%")
         elif kind == "dl_done":
             self.btn_download.configure(state="normal")
             self.btn_stop_dl.configure(state="disabled")
@@ -694,17 +722,34 @@ class GrabberGUI:
 
     def _set_status(self, i, status):
         item = self.dl_items[i]
+        old = item["status"]
         item["status"] = status
-        item["sym"].configure(text=SYM.get(status, "○"))
-        if status in ("done", "skip"):
-            item["bar"].set(100)
+        iid = str(i)
+        self.tree.set(iid, "st", SYM.get(status, "○"))
+        # Incremental counters (no O(n) scans): queued -> downloading -> final.
+        if status == "downloading":
+            self._dl_cnt["active"] += 1
+        elif status in ("done", "skip"):
+            if old == "downloading":
+                self._dl_cnt["active"] -= 1
+            self._dl_cnt["done"] += 1
+            self.tree.set(iid, "prog", "100%")
+            self.tree.item(iid, tags=("done",))
+        elif status == "fail":
+            if old == "downloading":
+                self._dl_cnt["active"] -= 1
+            self._dl_cnt["fail"] += 1
+            self.tree.set(iid, "prog", "ошибка")
+            self.tree.item(iid, tags=("fail",))
         self._refresh_dl_counts()
 
     def _refresh_dl_counts(self):
-        done = sum(1 for it in self.dl_items if it["status"] in ("done", "skip"))
-        fail = sum(1 for it in self.dl_items if it["status"] == "fail")
+        c = self._dl_cnt
+        total = len(self.dl_items)
+        self.var_dl_count.set(f"{c['done']} / {total}")
+        self.dl_bar.configure(maximum=max(total, 1), value=c["done"] + c["fail"])
         self.var_dl_status.set(
-            f"всего {len(self.dl_items)} · скачано {done} · ошибок {fail}")
+            f"скачано {c['done']} · качается {c['active']} · ошибок {c['fail']}")
 
 
 def run() -> int:
