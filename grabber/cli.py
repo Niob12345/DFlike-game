@@ -26,8 +26,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("tags", nargs="*", help="tags to search for")
     p.add_argument("-s", "--site", default="danbooru", help="site name (see --list-sites)")
     p.add_argument("-o", "--output", default="downloads", help="output directory")
-    p.add_argument("-f", "--filename", default="{site}_{id}.{ext}",
-                   help="filename template; fields: site,id,md5,ext,rating,score,width,height")
+    p.add_argument("-f", "--filename", default="{site}_{name}.{ext}",
+                   help="filename template; fields: site,id,name,title,md5,ext,rating,score,width,height")
     p.add_argument("-l", "--limit", type=int, default=0, help="max images (0 = unlimited)")
     p.add_argument("-p", "--max-pages", type=int, default=0, help="max API pages (0 = until empty)")
     p.add_argument("--per-page", type=int, default=0, help="posts per API request (0 = engine default)")
@@ -35,6 +35,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--min-score", type=int, default=None, help="skip posts below this score")
     p.add_argument("-t", "--tag-mode", choices=TAG_MODES, default="none",
                    help="assign the post's tags to each image: txt/json sidecar or embed")
+    p.add_argument("--subfolder", action="store_true",
+                   help="save into <output>/<tag>/ (reuses an existing folder named "
+                        "after the tag, case-insensitive; else creates it)")
+    p.add_argument("--subfolder-tag", default="",
+                   help="which tag names the subfolder (default: the first search tag)")
+    p.add_argument("--no-dedup", action="store_true",
+                   help="do not skip images already present in the folder (by md5)")
     p.add_argument("--delay", type=float, default=1.0, help="min seconds between requests")
     p.add_argument("--retries", type=int, default=4, help="retries per request")
     p.add_argument("--user", default=None, help="account username (for auth)")
@@ -67,8 +74,8 @@ def _cli_progress(event: dict) -> None:
     if event["type"] == "item":
         r = event["result"]
         post = event["post"]
-        done = r.downloaded + r.skipped + r.failed
-        label = {"ok": "✓", "skip": "·", "fail": "✗"}[event["status"]]
+        done = r.downloaded + r.skipped + r.failed + r.duplicates
+        label = {"ok": "✓", "skip": "·", "dupe": "=", "fail": "✗"}[event["status"]]
         print(f"  [{done}/{r.found}] {label} {post.site}_{post.id}.{post.ext}")
 
 
@@ -106,8 +113,9 @@ def main(argv=None) -> int:
         tags=args.tags, output=args.output, filename=args.filename,
         limit=args.limit, max_pages=args.max_pages, per_page=args.per_page,
         concurrency=args.concurrency, min_score=args.min_score, delay=args.delay,
-        retries=args.retries, tag_mode=args.tag_mode, dry_run=args.dry_run,
-        verbose=args.verbose, auth=_auth_from_args(args),
+        retries=args.retries, tag_mode=args.tag_mode, tag_subfolder=args.subfolder,
+        subfolder_tag=args.subfolder_tag, dedup=not args.no_dedup,
+        dry_run=args.dry_run, verbose=args.verbose, auth=_auth_from_args(args),
     )
 
     print(f"Site: {site.name} [{site.engine_name}]  tags: {' '.join(args.tags)}")
@@ -120,8 +128,10 @@ def main(argv=None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    print(f"\nDone. found={result.found} downloaded={result.downloaded} "
-          f"skipped={result.skipped} failed={result.failed}")
+    print(f"\nDone -> {result.output_dir}\n"
+          f"found={result.found} downloaded={result.downloaded} "
+          f"skipped={result.skipped} duplicates={result.duplicates} "
+          f"failed={result.failed}")
     return 0 if result.failed == 0 else 1
 
 

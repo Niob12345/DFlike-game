@@ -423,6 +423,7 @@ class PixivEngine(Engine):
             tags = " ".join(t.get("name", "") for t in il.get("tags", []) if t.get("name"))
             base = dict(
                 site=site, tags=tags, rating="r18" if il.get("x_restrict") else "s",
+                title=il.get("title", ""),
                 score=int(il.get("total_bookmarks") or 0),
                 width=int(il.get("width") or 0), height=int(il.get("height") or 0),
                 source=f"https://www.pixiv.net/artworks/{il.get('id')}",

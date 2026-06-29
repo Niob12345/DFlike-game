@@ -30,6 +30,7 @@ class Post:
     width: int = 0
     height: int = 0
     source: str = ""
+    title: str = ""
     extra: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -37,14 +38,29 @@ class Post:
             self.ext = _ext_from_url(self.url)
         self.id = str(self.id)
 
+    @property
+    def name(self) -> str:
+        """The original picture name (the URL's filename stem).
+
+        For most boorus this is the md5; for Pixiv it's ``<illust>_p<n>``.
+        Falls back to md5, then id, so it is never empty. Keeping it in the
+        saved filename preserves the source name and helps avoid duplicates.
+        """
+        import os
+        stem = os.path.splitext(os.path.basename(urlparse(self.url).path))[0]
+        return stem or self.md5 or self.id
+
     def filename(self, template: str) -> str:
         """Render an output filename from a `{field}` template.
 
-        Available fields: site, id, md5, ext, rating, score, width, height.
+        Available fields: site, id, name, title, md5, ext, rating, score,
+        width, height.
         """
-        name = template.format(
+        rendered = template.format(
             site=self.site,
             id=self.id,
+            name=self.name,
+            title=self.title or self.name,
             md5=self.md5 or self.id,
             ext=self.ext,
             rating=self.rating or "unknown",
@@ -54,7 +70,7 @@ class Post:
         )
         # Sanitize each path component but keep directory separators from the
         # template so users can do e.g. "{site}/{md5}.{ext}".
-        parts = [_INVALID_FS.sub("_", p) for p in name.replace("\\", "/").split("/")]
+        parts = [_INVALID_FS.sub("_", p) for p in rendered.replace("\\", "/").split("/")]
         return "/".join(p for p in parts if p not in ("", ".", ".."))
 
     @property

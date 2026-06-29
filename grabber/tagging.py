@@ -42,6 +42,7 @@ def _write_txt(dest: str, tags: list[str]) -> None:
 
 def _write_json(dest: str, post: Post) -> None:
     data = asdict(post)
+    data["name"] = post.name  # property, not included by asdict
     data["tag_list"] = split_tags(post)
     with open(dest + ".json", "w", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, indent=2)

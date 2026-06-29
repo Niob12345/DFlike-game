@@ -79,6 +79,17 @@ class GrabberGUI:
         ttk.Combobox(opts, textvariable=self.var_tagmode, values=list(TAG_MODES),
                      state="readonly", width=7).pack(side="left")
 
+        # toggles row
+        r += 1
+        toggles = ttk.Frame(frm)
+        toggles.grid(row=r, column=0, columnspan=3, sticky="ew", **pad)
+        self.var_subfolder = tk.BooleanVar(value=False)
+        self.var_dedup = tk.BooleanVar(value=True)
+        ttk.Checkbutton(toggles, text="Subfolder per tag (artist)",
+                        variable=self.var_subfolder).pack(side="left", padx=(0, 16))
+        ttk.Checkbutton(toggles, text="Skip duplicates in folder",
+                        variable=self.var_dedup).pack(side="left")
+
         # auth row
         r += 1
         auth = ttk.Frame(frm)
@@ -179,6 +190,7 @@ class GrabberGUI:
             limit=self._int(self.var_limit, 0), concurrency=self._int(self.var_conc, 4),
             min_score=int(score) if score else None, delay=delay,
             tag_mode=self.var_tagmode.get(),
+            tag_subfolder=self.var_subfolder.get(), dedup=self.var_dedup.get(),
             auth={k: v for k, v in (("user", self.var_user.get()),
                                     ("api_key", self.var_key.get()),
                                     ("user_id", self.var_user.get())) if v},
@@ -222,12 +234,12 @@ class GrabberGUI:
         elif kind == "item":
             r = ev["result"]
             post = ev["post"]
-            done = r.downloaded + r.skipped + r.failed
+            done = r.downloaded + r.skipped + r.failed + r.duplicates
             self.bar.configure(maximum=max(r.found, 1), value=done)
             self.var_status.set(
                 f"found {r.found} · downloaded {r.downloaded} · "
-                f"skipped {r.skipped} · failed {r.failed}")
-            mark = {"ok": "✓", "skip": "·", "fail": "✗"}[ev["status"]]
+                f"skipped {r.skipped} · dup {r.duplicates} · failed {r.failed}")
+            mark = {"ok": "✓", "skip": "·", "dupe": "=", "fail": "✗"}[ev["status"]]
             self._log(f"{mark} {post.site}_{post.id}.{post.ext}")
         elif kind == "error":
             self._finish()
@@ -237,8 +249,8 @@ class GrabberGUI:
             r = ev["result"]
             self._finish()
             self.bar.configure(value=self.bar["maximum"])
-            self._log(f"--- done: downloaded {r.downloaded}, skipped {r.skipped}, "
-                      f"failed {r.failed} ---")
+            self._log(f"--- done -> {r.output_dir}: downloaded {r.downloaded}, "
+                      f"skipped {r.skipped}, dup {r.duplicates}, failed {r.failed} ---")
             self.var_status.set("done")
 
     def _finish(self) -> None:

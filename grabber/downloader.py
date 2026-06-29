@@ -9,7 +9,8 @@ from dataclasses import dataclass, field
 from typing import Callable, Iterable, List, Optional
 
 from .client import HttpClient
-from .models import Post
+from .dedup import DedupIndex
+from .models import _INVALID_FS, Post
 from .sites import Site
 from .tagging import write_tags
 
@@ -18,7 +19,7 @@ from .tagging import write_tags
 class GrabOptions:
     tags: List[str]
     output: str = "downloads"
-    filename: str = "{site}_{id}.{ext}"
+    filename: str = "{site}_{name}.{ext}"
     limit: int = 0            # 0 == unlimited
     max_pages: int = 0        # 0 == until exhausted
     per_page: int = 0         # 0 == engine default
@@ -27,6 +28,9 @@ class GrabOptions:
     delay: float = 1.0
     retries: int = 4
     tag_mode: str = "none"    # none | txt | json | embed
+    tag_subfolder: bool = False   # save into <output>/<tag>/
+    subfolder_tag: str = ""       # which tag names the subfolder ("" = first tag)
+    dedup: bool = True            # skip images already present in the folder (by md5)
     dry_run: bool = False
     verbose: bool = False
     auth: dict = field(default_factory=dict)
@@ -38,6 +42,23 @@ class GrabResult:
     downloaded: int = 0
     skipped: int = 0
     failed: int = 0
+    duplicates: int = 0
+    output_dir: str = ""
+
+
+def resolve_subfolder(root: str, tag: str) -> str:
+    """Return ``<root>/<tag>``, reusing an existing subfolder whose name matches
+    the tag case-insensitively (so an artist folder "Foo" is reused for tag
+    "foo"). Does not create anything."""
+    clean = _INVALID_FS.sub("_", tag).strip()
+    if not clean:
+        return root
+    if os.path.isdir(root):
+        low = clean.lower()
+        for entry in os.listdir(root):
+            if entry.lower() == low and os.path.isdir(os.path.join(root, entry)):
+                return os.path.join(root, entry)
+    return os.path.join(root, clean)
 
 
 # A progress callback receives small event dicts:
@@ -86,15 +107,22 @@ def _iter_posts(site: Site, client: HttpClient, opts: GrabOptions,
 
 
 def _download_one(client: HttpClient, post: Post, opts: GrabOptions,
-                  dl_headers: dict, cancel: threading.Event) -> str:
-    """Return 'ok', 'skip', or 'fail' for a single post."""
+                  output_dir: str, dl_headers: dict, index: Optional[DedupIndex],
+                  cancel: threading.Event) -> str:
+    """Return 'ok', 'skip', 'dupe', or 'fail' for a single post."""
     if cancel.is_set():
         return "skip"
-    dest = os.path.join(opts.output, post.filename(opts.filename))
+    # Content-level duplicate already in the folder under a different name?
+    if index is not None and index.contains(post.md5):
+        return "dupe"
+    dest = os.path.join(output_dir, post.filename(opts.filename))
     if os.path.exists(dest) and os.path.getsize(dest) > 0:
-        # Already have the image; still (re)write sidecar tags if requested.
+        # Already have this exact file; still (re)write sidecar tags if asked,
+        # and make sure the dedup index knows about it.
         if opts.tag_mode in ("txt", "json") and not opts.dry_run:
             write_tags(dest, post, opts.tag_mode)
+        if index is not None:
+            index.add(post.md5, dest)
         return "skip"
     if opts.dry_run:
         print(f"  would download {post.url} -> {dest}")
@@ -112,6 +140,8 @@ def _download_one(client: HttpClient, post: Post, opts: GrabOptions,
                     fh.write(chunk)
         os.replace(tmp, dest)
         write_tags(dest, post, opts.tag_mode)
+        if index is not None:
+            index.add(post.md5, dest)
         return "ok"
     except Exception as exc:  # noqa: BLE001 - report and continue
         if opts.verbose and not isinstance(exc, InterruptedError):
@@ -137,13 +167,29 @@ def grab(site: Site, opts: GrabOptions, *, progress: Optional[ProgressCB] = None
         client.session.headers.update(extra)
     dl_headers = engine.download_headers()
 
-    result = GrabResult()
+    # Resolve the destination folder: optionally a per-tag subfolder (e.g. an
+    # artist folder) created/reused under the chosen output directory.
+    output_dir = opts.output
+    if opts.tag_subfolder:
+        tagname = opts.subfolder_tag or (opts.tags[0] if opts.tags else "")
+        output_dir = resolve_subfolder(opts.output, tagname)
+    if not opts.dry_run:
+        os.makedirs(output_dir, exist_ok=True)
+
+    # Build the folder duplicate index (md5 -> path), seeded from disk.
+    index = None
+    if opts.dedup:
+        index = DedupIndex(output_dir).load().scan()
+
+    result = GrabResult(output_dir=output_dir)
     lock = threading.Lock()
 
     def report(status: str, post: Post) -> None:
         with lock:
             if status == "ok":
                 result.downloaded += 1
+            elif status == "dupe":
+                result.duplicates += 1
             elif status == "skip":
                 result.skipped += 1
             else:
@@ -159,7 +205,8 @@ def grab(site: Site, opts: GrabOptions, *, progress: Optional[ProgressCB] = None
             for post in _iter_posts(site, client, opts, progress, cancel):
                 with lock:
                     result.found += 1
-                fut = pool.submit(_download_one, client, post, opts, dl_headers, cancel)
+                fut = pool.submit(_download_one, client, post, opts, output_dir,
+                                  dl_headers, index, cancel)
                 futures[fut] = post
                 if len(futures) >= opts.concurrency * 4:
                     for done in as_completed(list(futures)):
@@ -169,6 +216,8 @@ def grab(site: Site, opts: GrabOptions, *, progress: Optional[ProgressCB] = None
                 report(done.result(), futures[done])
     finally:
         client.close()
+        if index is not None and not opts.dry_run:
+            index.save()
     if progress:
         progress({"type": "done", "result": result})
     return result

@@ -88,6 +88,36 @@ python -m grabber -s pixiv --api-key REFRESH_TOKEN -t json -l 60 風景
 python -m grabber --gui
 ```
 
+## Filenames & avoiding duplicates
+
+The default template is `{site}_{name}.{ext}`, where `{name}` is the **original
+picture name** (the URL's filename stem — usually the md5 on boorus,
+`<illust>_p<n>` on Pixiv). Keeping the source name in the file makes repeated
+downloads land on the same path, so the same image is never saved twice.
+
+On top of that, the grabber keeps a small `.grabber-index.json` in the output
+folder mapping each image's **md5** to its path. Before downloading, it checks
+this index (rebuilt from disk each run by scanning md5-named files and `.json`
+sidecars), so the *same image* is skipped even if it appears under a different
+id, site, or filename. Disable with `--no-dedup`.
+
+Template fields: `site, id, name, title, md5, ext, rating, score, width, height`.
+
+## Save into a per-tag (artist) subfolder
+
+`--subfolder` saves into `<output>/<tag>/`. It **reuses an existing subfolder**
+whose name matches the tag (case-insensitive), otherwise it creates one. So you
+can point `--output` at your "A" folder, search the artist tag, and the images
+land in (or create) that artist's folder automatically:
+
+```bash
+# -> A/artist_name/...   (reuses "A/Artist_Name" if it already exists)
+python -m grabber -s danbooru --subfolder -o "/art/A" artist_name
+```
+
+Use `--subfolder-tag <tag>` to pick which tag names the folder (default: the
+first search tag). In the GUI it's the **"Subfolder per tag (artist)"** checkbox.
+
 ## Tagging images
 
 `--tag-mode` (`-t`) assigns each post's own tags to the downloaded image:
@@ -118,6 +148,9 @@ standalone executable with PyInstaller. See [`../DESKTOP.md`](../DESKTOP.md).
 | `-c, --concurrency` | parallel downloads (default 4) |
 | `--min-score` | skip posts below this score |
 | `-t, --tag-mode` | tag images: `none`/`txt`/`json`/`embed` |
+| `--subfolder` | save into `<output>/<tag>/` (reuse or create) |
+| `--subfolder-tag` | which tag names the subfolder |
+| `--no-dedup` | don't skip images already in the folder (by md5) |
 | `--gui` | launch the desktop GUI |
 | `--delay` | min seconds between requests (politeness) |
 | `-f, --filename` | template, e.g. `{site}/{md5}.{ext}` |
