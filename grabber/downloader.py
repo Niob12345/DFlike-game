@@ -48,6 +48,30 @@ class GrabResult:
     output_dir: str = ""
 
 
+def scan_tag_folders(root: str, recursive: bool = True) -> List[tuple]:
+    """Find tag-named folders under ``root``. Returns [(tag_name, abs_path), …].
+
+    recursive=True treats every *leaf* directory (one with no subdirectories) as
+    a tag folder — so a ``Library/A/ArtistName`` layout yields the artist
+    folders and ignores the ``A`` letter buckets. recursive=False uses the
+    immediate subfolders of ``root``.
+    """
+    out = []
+    if not os.path.isdir(root):
+        return out
+    if recursive:
+        root_abs = os.path.abspath(root)
+        for dirpath, dirs, _files in os.walk(root):
+            if not dirs and os.path.abspath(dirpath) != root_abs:
+                out.append((os.path.basename(dirpath), dirpath))
+    else:
+        for name in sorted(os.listdir(root)):
+            p = os.path.join(root, name)
+            if os.path.isdir(p):
+                out.append((name, p))
+    return sorted(out, key=lambda t: t[0].lower())
+
+
 def resolve_subfolder(root: str, tag: str) -> str:
     """Return ``<root>/<tag>``, reusing an existing subfolder whose name matches
     the tag case-insensitively (so an artist folder "Foo" is reused for tag
@@ -162,7 +186,8 @@ def _download_one(client: HttpClient, post: Post, opts: GrabOptions,
 
 
 def grab(site: Site, opts: GrabOptions, *, progress: Optional[ProgressCB] = None,
-         cancel: Optional[threading.Event] = None) -> GrabResult:
+         cancel: Optional[threading.Event] = None,
+         index: Optional[DedupIndex] = None) -> GrabResult:
     cancel = cancel or threading.Event()
     engine = site.engine
     headers = engine.headers()
@@ -183,9 +208,11 @@ def grab(site: Site, opts: GrabOptions, *, progress: Optional[ProgressCB] = None
     if not opts.dry_run:
         os.makedirs(output_dir, exist_ok=True)
 
-    # Build the folder duplicate index (md5 -> path), seeded from disk.
-    index = None
-    if opts.dedup:
+    # Build the folder duplicate index (md5 -> path), seeded from disk. A caller
+    # (e.g. update_library) may pass a shared, content-hashed index, in which
+    # case we use it as-is and let the caller persist it.
+    manage_index = index is None and opts.dedup
+    if manage_index:
         index = DedupIndex(output_dir).load().scan()
 
     result = GrabResult(output_dir=output_dir)
@@ -223,7 +250,7 @@ def grab(site: Site, opts: GrabOptions, *, progress: Optional[ProgressCB] = None
                 report(done.result(), futures[done])
     finally:
         client.close()
-        if index is not None and not opts.dry_run:
+        if manage_index and index is not None and not opts.dry_run:
             index.save()
     if progress:
         progress({"type": "done", "result": result})
@@ -304,3 +331,56 @@ def download_post(client: HttpClient, post: Post, dest_path: str, dl_headers: di
             except OSError:
                 pass
         return "skip" if cancel.is_set() else "fail"
+
+
+def update_library(sites: List[Site], root: str, opts: GrabOptions, *,
+                   recursive: bool = True, progress=None, auth_for=None,
+                   cancel: Optional[threading.Event] = None) -> GrabResult:
+    """Update an existing archive of per-tag folders.
+
+    Every tag-named folder under ``root`` (see :func:`scan_tag_folders`) is
+    refreshed: its name is used as the search tag, existing files are recognized
+    by **content md5** (so hand-named files count), and only images not already
+    present are downloaded back into that same folder.
+
+    ``progress`` receives the same dicts as :func:`grab` plus library events:
+    ``{"type": "scan", "folders": n}``, ``{"type": "folder_start", "tag", "folder"}``
+    and ``{"type": "folder_done", "tag", "folder", "added"}``.
+    """
+    from dataclasses import replace
+    cancel = cancel or threading.Event()
+    folders = scan_tag_folders(root, recursive)
+    if progress:
+        progress({"type": "scan", "folders": len(folders)})
+    overall = GrabResult()
+    for tag_name, folder in folders:
+        if cancel.is_set():
+            break
+        tag = tag_name.strip().replace(" ", "_")
+        if not tag:
+            continue
+        if progress:
+            progress({"type": "folder_start", "tag": tag, "folder": folder})
+        # Hash existing files once per folder; share the index across all sites.
+        idx = DedupIndex(folder).load().scan_content()
+        fopts = replace(opts, tags=[tag], output=folder,
+                        tag_subfolder=False, dedup=True)
+        added = 0
+        for site in sites:
+            if cancel.is_set():
+                break
+            sopts = replace(fopts, auth=auth_for(site.name)) if auth_for else fopts
+            try:
+                r = grab(site, sopts, progress=progress, cancel=cancel, index=idx)
+                added += r.downloaded
+                overall.downloaded += r.downloaded
+                overall.skipped += r.skipped
+                overall.duplicates += r.duplicates
+                overall.failed += r.failed
+            except Exception as exc:  # noqa: BLE001
+                if progress:
+                    progress({"type": "folder_error", "tag": tag, "error": str(exc)})
+        idx.save()
+        if progress:
+            progress({"type": "folder_done", "tag": tag, "folder": folder, "added": added})
+    return overall

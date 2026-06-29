@@ -110,6 +110,31 @@ def test_credentials_parse_pasted_snippet():
     assert "api_key" not in out2 and out2["user_id"] == "250285"
 
 
+def test_scan_tag_folders_leaf_vs_immediate():
+    from grabber.downloader import scan_tag_folders
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "A", "ArtistFoo"))
+        os.makedirs(os.path.join(d, "B", "ArtistBar"))
+        rec = scan_tag_folders(d, recursive=True)
+        assert sorted(n for n, _ in rec) == ["ArtistBar", "ArtistFoo"]  # leaves only
+        imm = scan_tag_folders(d, recursive=False)
+        assert sorted(n for n, _ in imm) == ["A", "B"]  # letter buckets
+
+
+def test_scan_content_recognizes_arbitrary_named_file():
+    import hashlib
+    from grabber.dedup import DedupIndex
+    with tempfile.TemporaryDirectory() as d:
+        data = b"hello-image-bytes"
+        md5 = hashlib.md5(data).hexdigest()
+        open(os.path.join(d, "whatever_name.jpg"), "wb").write(data)
+        idx = DedupIndex(d).scan_content()
+        assert idx.contains(md5)            # found by content, not filename
+        idx.save()
+        # reload uses the cache; still recognized
+        assert DedupIndex(d).load().scan_content().contains(md5)
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

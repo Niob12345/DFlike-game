@@ -37,7 +37,7 @@ except Exception:  # pragma: no cover - Pillow optional
 
 from . import credentials
 from .downloader import (GrabOptions, build_session, download_post, fetch_bytes,
-                         resolve_subfolder, search)
+                         resolve_subfolder, search, update_library)
 from .sites import load_sites
 from .tagging import TAG_MODES
 
@@ -150,6 +150,7 @@ class GrabberGUI:
         self.dl_items = []         # queue rows: list[dict]
         self._queued_keys = set()  # site:id already in the queue (dedup)
         self._dl_cnt = {"done": 0, "fail": 0, "active": 0}  # incremental counters
+        self._upd_added = self._upd_total = self._upd_done_folders = 0
         self.clients = {}          # site name -> (HttpClient, dl_headers)
         self.dl_worker = None
 
@@ -182,12 +183,15 @@ class GrabberGUI:
         self.nb = nb
         self.tab_search = ttk.Frame(nb)
         self.tab_dl = ttk.Frame(nb)
+        self.tab_update = ttk.Frame(nb)
         self.tab_login = ttk.Frame(nb)
         nb.add(self.tab_search, text="  Поиск  ")
         nb.add(self.tab_dl, text="  Загрузки  ")
+        nb.add(self.tab_update, text="  Обновление  ")
         nb.add(self.tab_login, text="  Логины / ключи  ")
         self._build_search(self.tab_search)
         self._build_downloads(self.tab_dl)
+        self._build_update(self.tab_update)
         self._build_logins(self.tab_login)
 
     def _build_search(self, frm):
@@ -320,6 +324,96 @@ class GrabberGUI:
         tv.tag_configure("done", foreground="#2a7")
         tv.tag_configure("fail", foreground="#c33")
         self.tree = tv
+
+    def _build_update(self, frm):
+        ttk.Label(frm, wraplength=920, justify="left",
+                  text="Обновление библиотеки. Выбери корневую папку с папками-тегами "
+                       "(например твою папку с подпапками по художникам). Программа возьмёт "
+                       "имена подпапок как теги, сверит по СОДЕРЖИМОМУ (md5) и докачает только "
+                       "то, чего ещё нет — даже если файлы названы по-своему. Сайты берутся с "
+                       "вкладки «Поиск» (отмеченные), ключи — с «Логины», чёрный список тоже "
+                       "применяется.").pack(fill="x", padx=8, pady=6)
+
+        row = ttk.Frame(frm)
+        row.pack(fill="x", padx=8, pady=4)
+        ttk.Label(row, text="Папка-библиотека:").pack(side="left")
+        self.var_lib = tk.StringVar()
+        ttk.Entry(row, textvariable=self.var_lib).pack(side="left", fill="x", expand=True, padx=6)
+        ttk.Button(row, text="Обзор…", command=self._browse_lib).pack(side="left")
+
+        row2 = ttk.Frame(frm)
+        row2.pack(fill="x", padx=8, pady=4)
+        self.var_recursive = tk.BooleanVar(value=True)
+        ttk.Checkbutton(row2, variable=self.var_recursive,
+                        text="Рекурсивно (конечные подпапки на всех уровнях, напр. A/Художник)"
+                        ).pack(side="left")
+
+        row3 = ttk.Frame(frm)
+        row3.pack(fill="x", padx=8, pady=6)
+        self.btn_update = ttk.Button(row3, text="🔄 Сканировать и обновить",
+                                     style="Big.TButton", command=self._start_update)
+        self.btn_update.pack(side="left")
+        ttk.Button(row3, text="Стоп", command=self._stop).pack(side="left", padx=6)
+        self.var_upd_status = tk.StringVar(value="готов")
+        ttk.Label(row3, textvariable=self.var_upd_status, style="Status.TLabel").pack(side="right")
+
+        self.upd_log = ScrolledText(frm, height=16, state="disabled", wrap="none")
+        self.upd_log.pack(fill="both", expand=True, padx=8, pady=(2, 8))
+
+    def _browse_lib(self):
+        d = filedialog.askdirectory()
+        if d:
+            self.var_lib.set(d)
+
+    def _log_upd(self, text):
+        self.upd_log.configure(state="normal")
+        self.upd_log.insert("end", text + "\n")
+        self.upd_log.see("end")
+        self.upd_log.configure(state="disabled")
+
+    def _start_update(self):
+        root = self.var_lib.get().strip()
+        if not os.path.isdir(root):
+            messagebox.showwarning("Grabber", "Укажи существующую папку-библиотеку.")
+            return
+        sites = self._selected_sites()
+        if not sites:
+            messagebox.showwarning("Grabber", "Отметь сайты на вкладке «Поиск».")
+            return
+        self.cancel.clear()
+        self._upd_added = 0
+        self._upd_total = 0
+        self._upd_done_folders = 0
+        opts = self._opts(0)  # 0 = all per folder
+        recursive = self.var_recursive.get()
+        self.btn_update.configure(state="disabled")
+        self.var_upd_status.set("сканирую папки…")
+        self._log_upd(f"--- старт: {root} (сайты: {', '.join(sites)}) ---")
+        threading.Thread(target=self._update_worker,
+                         args=(sites, root, opts, recursive), daemon=True).start()
+
+    def _update_worker(self, sites, root, opts, recursive):
+        site_objs = [self.sites[n] for n in sites]
+
+        def prog(ev):
+            t = ev.get("type")
+            if t == "scan":
+                self.events.put(("upd_scan", ev["folders"]))
+            elif t == "folder_start":
+                self.events.put(("upd_fstart", ev["tag"]))
+            elif t == "folder_done":
+                self.events.put(("upd_fdone", ev["tag"], ev["added"]))
+            elif t == "folder_error":
+                self.events.put(("upd_ferr", ev["tag"], ev["error"]))
+            elif t == "item" and ev["status"] == "ok":
+                self.events.put(("upd_added",))
+
+        try:
+            update_library(site_objs, root, opts, recursive=recursive, progress=prog,
+                           cancel=self.cancel, auth_for=self._auth_for)
+        except Exception as exc:  # noqa: BLE001
+            self.events.put(("upd_ferr", "—", str(exc)))
+        self.events.put(("upd_finish",))
 
     def _build_logins(self, frm):
         top = ttk.Frame(frm)
@@ -692,6 +786,26 @@ class GrabberGUI:
             self.btn_download.configure(state="normal")
             self.btn_stop_dl.configure(state="disabled")
             self._refresh_dl_counts()
+        elif kind == "upd_scan":
+            self._upd_total = ev[1]
+            self.var_upd_status.set(f"папок найдено: {ev[1]}")
+            self._log_upd(f"папок-тегов найдено: {ev[1]}")
+        elif kind == "upd_fstart":
+            self.var_upd_status.set(
+                f"[{self._upd_done_folders + 1}/{self._upd_total}] обновляю: {ev[1]} …")
+        elif kind == "upd_added":
+            self._upd_added += 1
+        elif kind == "upd_fdone":
+            self._upd_done_folders += 1
+            if ev[2]:
+                self._log_upd(f"  {ev[1]}: +{ev[2]} новых")
+        elif kind == "upd_ferr":
+            self._log_upd(f"  {ev[1]}: ошибка — {ev[2]}")
+        elif kind == "upd_finish":
+            self.btn_update.configure(state="normal")
+            self.var_upd_status.set(
+                f"готово: добавлено {self._upd_added} (папок {self._upd_done_folders})")
+            self._log_upd(f"--- готово: всего добавлено {self._upd_added} ---")
         elif kind == "site_result":
             self._summary[ev[1]] = ev[2]
             self.var_summary.set("   ".join(f"{k}: {v}" for k, v in self._summary.items()))

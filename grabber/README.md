@@ -135,6 +135,24 @@ python -m grabber -s danbooru --subfolder -o "/art/A" artist_name
 Use `--subfolder-tag <tag>` to pick which tag names the folder (default: the
 first search tag). In the GUI it's the **"Subfolder per tag (artist)"** checkbox.
 
+## Updating an existing archive (library update)
+
+If you keep images in per-tag folders (e.g. `Library/A/ArtistName/…`), the
+**«Обновление»** tab (CLI: `--update DIR`) refreshes them automatically: it uses
+each folder's **name as the tag**, recognizes what you already have by **content
+md5** (so hand-named files count — no re-downloads), and pulls only the missing
+images back into that same folder. No need to type hundreds of tags.
+
+```bash
+# update every artist folder under /art for rule34 (recursive: leaf folders)
+python -m grabber --update /art -s rule34 --user-id 250285 --api-key KEY
+# only the immediate subfolders of /art/A:
+python -m grabber --update /art/A -s danbooru --no-recursive
+```
+
+The md5 index is cached per folder (size+mtime), so repeated updates don't
+re-hash unchanged files.
+
 ## Tagging images
 
 `--tag-mode` (`-t`) assigns each post's own tags to the downloaded image:

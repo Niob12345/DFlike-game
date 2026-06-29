@@ -26,10 +26,24 @@ _MD5_RE = re.compile(r"(?<![0-9a-fA-F])([0-9a-fA-F]{32})(?![0-9a-fA-F])")
 _IMAGE_EXTS = {"jpg", "jpeg", "png", "gif", "webp", "bmp", "mp4", "webm", "zip"}
 
 
+def _md5_file(path: str) -> str:
+    import hashlib
+    h = hashlib.md5()
+    try:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return ""
+
+
 class DedupIndex:
     def __init__(self, root: str):
         self.root = root
         self._by_md5: dict[str, str] = {}
+        # cache for content hashing: relpath -> [size, mtime, md5]
+        self._cache: dict[str, list] = {}
         self._lock = threading.Lock()
 
     # ---- persistence ------------------------------------------------------
@@ -38,7 +52,12 @@ class DedupIndex:
         if os.path.exists(path):
             try:
                 with open(path, "r", encoding="utf-8") as fh:
-                    self._by_md5.update(json.load(fh))
+                    data = json.load(fh)
+                if isinstance(data, dict) and "by_md5" in data:
+                    self._by_md5.update(data.get("by_md5") or {})
+                    self._cache.update(data.get("cache") or {})
+                elif isinstance(data, dict):  # legacy flat {md5: path}
+                    self._by_md5.update(data)
             except (OSError, ValueError):
                 pass
         return self
@@ -50,12 +69,48 @@ class DedupIndex:
         tmp = path + ".tmp"
         try:
             with self._lock:
-                snapshot = dict(self._by_md5)
+                snapshot = {"by_md5": dict(self._by_md5), "cache": dict(self._cache)}
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(snapshot, fh)
             os.replace(tmp, path)
         except OSError:
             pass
+
+    def scan_content(self, progress=None) -> "DedupIndex":
+        """Index existing files by the **md5 of their content** (with a
+        size+mtime cache so unchanged files are not re-hashed). This recognizes
+        already-downloaded images even when they were saved under arbitrary
+        names with no md5 in the filename — needed to "update" a hand-named
+        archive without re-downloading what's already there."""
+        if not os.path.isdir(self.root):
+            return self
+        new_cache: dict[str, list] = {}
+        for dirpath, _dirs, files in os.walk(self.root):
+            for fn in files:
+                if fn == INDEX_NAME or fn.endswith((".json", ".txt", ".part", ".tmp")):
+                    continue
+                ext = fn.rsplit(".", 1)[-1].lower() if "." in fn else ""
+                if ext not in _IMAGE_EXTS:
+                    continue
+                full = os.path.join(dirpath, fn)
+                rel = os.path.relpath(full, self.root)
+                try:
+                    st = os.stat(full)
+                except OSError:
+                    continue
+                ent = self._cache.get(rel)
+                if ent and ent[0] == st.st_size and abs(ent[1] - st.st_mtime) < 1e-6:
+                    md5 = ent[2]
+                else:
+                    md5 = _md5_file(full)
+                    if not md5:
+                        continue
+                    if progress:
+                        progress()
+                new_cache[rel] = [st.st_size, st.st_mtime, md5]
+                self._by_md5.setdefault(md5, rel)
+        self._cache = new_cache
+        return self
 
     # ---- disk scan --------------------------------------------------------
     def scan(self) -> "DedupIndex":

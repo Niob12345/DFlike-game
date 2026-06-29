@@ -44,6 +44,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="do not skip images already present in the folder (by md5)")
     p.add_argument("-x", "--blacklist", nargs="*", default=[], metavar="TAG",
                    help="skip posts that have any of these tags")
+    p.add_argument("--update", metavar="DIR",
+                   help="update mode: use each tag-named folder under DIR as a tag and "
+                        "download only files not already there (matched by content md5)")
+    p.add_argument("--no-recursive", action="store_true",
+                   help="with --update, only the immediate subfolders of DIR (not leaf folders)")
     p.add_argument("--delay", type=float, default=1.0, help="min seconds between requests")
     p.add_argument("--retries", type=int, default=4, help="retries per request")
     p.add_argument("--user", default=None, help="account username (for auth)")
@@ -106,9 +111,6 @@ def main(argv=None) -> int:
     if args.site not in sites:
         print(f"error: unknown site '{args.site}'. Try --list-sites.", file=sys.stderr)
         return 2
-    if not args.tags:
-        print("error: no tags given. See --help.", file=sys.stderr)
-        return 2
 
     site = sites[args.site]
     opts = GrabOptions(
@@ -120,6 +122,32 @@ def main(argv=None) -> int:
         blacklist=args.blacklist, dry_run=args.dry_run, verbose=args.verbose,
         auth=_auth_from_args(args),
     )
+
+    # Library-update mode: derive tags from existing folder names under DIR.
+    if args.update:
+        from .downloader import update_library
+
+        def upd_progress(ev):
+            if ev.get("type") == "scan":
+                print(f"folders: {ev['folders']}")
+            elif ev.get("type") == "folder_done" and ev["added"]:
+                print(f"  {ev['tag']}: +{ev['added']} new")
+            elif ev.get("type") == "folder_error":
+                print(f"  {ev['tag']}: error {ev['error']}", file=sys.stderr)
+
+        print(f"Updating library: {args.update} [{site.name}]")
+        try:
+            res = update_library([site], args.update, opts,
+                                  recursive=not args.no_recursive, progress=upd_progress)
+        except KeyboardInterrupt:
+            print("\ninterrupted.", file=sys.stderr)
+            return 130
+        print(f"\nDone. added={res.downloaded} duplicates={res.duplicates} failed={res.failed}")
+        return 0 if res.failed == 0 else 1
+
+    if not args.tags:
+        print("error: no tags given. See --help.", file=sys.stderr)
+        return 2
 
     print(f"Site: {site.name} [{site.engine_name}]  tags: {' '.join(args.tags)}")
     try:
