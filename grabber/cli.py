@@ -42,6 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="which tag names the subfolder (default: the first search tag)")
     p.add_argument("--no-dedup", action="store_true",
                    help="do not skip images already present in the folder (by md5)")
+    p.add_argument("-x", "--blacklist", nargs="*", default=[], metavar="TAG",
+                   help="skip posts that have any of these tags")
     p.add_argument("--delay", type=float, default=1.0, help="min seconds between requests")
     p.add_argument("--retries", type=int, default=4, help="retries per request")
     p.add_argument("--user", default=None, help="account username (for auth)")
@@ -115,7 +117,8 @@ def main(argv=None) -> int:
         concurrency=args.concurrency, min_score=args.min_score, delay=args.delay,
         retries=args.retries, tag_mode=args.tag_mode, tag_subfolder=args.subfolder,
         subfolder_tag=args.subfolder_tag, dedup=not args.no_dedup,
-        dry_run=args.dry_run, verbose=args.verbose, auth=_auth_from_args(args),
+        blacklist=args.blacklist, dry_run=args.dry_run, verbose=args.verbose,
+        auth=_auth_from_args(args),
     )
 
     print(f"Site: {site.name} [{site.engine_name}]  tags: {' '.join(args.tags)}")

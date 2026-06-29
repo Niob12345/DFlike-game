@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -31,6 +32,7 @@ class GrabOptions:
     tag_subfolder: bool = False   # save into <output>/<tag>/
     subfolder_tag: str = ""       # which tag names the subfolder ("" = first tag)
     dedup: bool = True            # skip images already present in the folder (by md5)
+    blacklist: List[str] = field(default_factory=list)  # skip posts having any of these tags
     dry_run: bool = False
     verbose: bool = False
     auth: dict = field(default_factory=dict)
@@ -78,6 +80,7 @@ def _iter_posts(site: Site, client: HttpClient, opts: GrabOptions,
     pages_fetched = 0
     yielded = 0
     seen = set()
+    blacklist = {t.lower() for t in (opts.blacklist or []) if t}
 
     while not cancel.is_set():
         if opts.max_pages and pages_fetched >= opts.max_pages:
@@ -99,6 +102,10 @@ def _iter_posts(site: Site, client: HttpClient, opts: GrabOptions,
             seen.add(p.dedup_key)
             if opts.min_score is not None and p.score < opts.min_score:
                 continue
+            if blacklist:
+                tagset = {t.lower() for t in re.split(r"[,\s]+", p.tags or "") if t}
+                if tagset & blacklist:
+                    continue
             yield p
             yielded += 1
             if opts.limit and yielded >= opts.limit:

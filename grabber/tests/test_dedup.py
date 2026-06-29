@@ -67,6 +67,49 @@ def test_dedup_scan_picks_up_md5_filenames_and_sidecars():
         assert idx.contains("ffffffffffffffffffffffffffffffff")
 
 
+def test_blacklist_filters_posts():
+    import grabber.downloader as dl
+    from grabber.downloader import GrabOptions, _iter_posts
+    from grabber.models import Post
+    from grabber.sites import Site
+    from grabber import engines
+
+    class FakeEngine(engines.Engine):
+        name = "fake"; page_start = 0; default_limit = 10
+        def build_url(self, base, tags, page, limit, auth):
+            return f"p{page}"
+        def parse(self, body, site, base=""):
+            if body == b"p0":
+                return [Post(site=site, id=1, url="http://x/1.png", tags="cat cute"),
+                        Post(site=site, id=2, url="http://x/2.png", tags="dog scary"),
+                        Post(site=site, id=3, url="http://x/3.png", tags="cat scary")]
+            return []
+    engines.ENGINES["fake"] = FakeEngine()
+
+    class FakeResp:
+        content = b"p0"
+    class FakeClient:
+        def get(self, url, auth=None, stream=False, headers=None):
+            return FakeResp() if url == "p0" else type("R", (), {"content": b""})()
+    site = Site("fake", "fake", "http://x")
+    import threading
+    opts = GrabOptions(tags=["x"], blacklist=["scary"])
+    got = list(_iter_posts(site, FakeClient(), opts, None, threading.Event()))
+    ids = sorted(p.id for p in got)
+    assert ids == ["1"]  # 2 and 3 have 'scary' -> filtered
+
+
+def test_credentials_parse_pasted_snippet():
+    from grabber.credentials import for_site
+    creds = {"rule34": {"api_key": "&api_key=ABC123&user_id=250285"}}
+    out = for_site(creds, "rule34")
+    assert out["api_key"] == "ABC123" and out["user_id"] == "250285"
+    # empty key in the snippet -> treated as missing (so we can warn)
+    creds2 = {"rule34": {"api_key": "&api_key=&user_id=250285", "user_id": "250285"}}
+    out2 = for_site(creds2, "rule34")
+    assert "api_key" not in out2 and out2["user_id"] == "250285"
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

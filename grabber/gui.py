@@ -45,6 +45,7 @@ from .tagging import TAG_MODES
 SYM = {"queued": "○", "downloading": "⟳", "done": "✓", "skip": "✓", "fail": "✗"}
 PREVIEW_PER_SITE = 10   # how many thumbnails to pull per site for the preview
 THUMB = 130             # thumbnail box size in px
+NEEDS_KEY = {"rule34", "gelbooru"}  # API returns nothing without api_key+user_id
 
 
 def _friendly_err(exc) -> str:
@@ -223,6 +224,13 @@ class GrabberGUI:
         ttk.Checkbutton(opts, text="Подпапка по тегу", variable=self.var_subfolder).pack(side="left", padx=(0, 12))
         ttk.Checkbutton(opts, text="Без дублей", variable=self.var_dedup).pack(side="left")
 
+        # blacklist
+        bl = ttk.Frame(frm)
+        bl.pack(fill="x", **pad)
+        ttk.Label(bl, text="Чёрный список тегов (через пробел):").pack(side="left")
+        self.var_blacklist = tk.StringVar()
+        ttk.Entry(bl, textvariable=self.var_blacklist).pack(side="left", fill="x", expand=True, padx=6)
+
         # auth note (actual per-site credentials live on the "Логины / ключи" tab)
         auth = ttk.Frame(frm)
         auth.pack(fill="x", **pad)
@@ -373,6 +381,7 @@ class GrabberGUI:
             tag_mode=self.var_tagmode.get(),
             tag_subfolder=self.var_subfolder.get(),
             dedup=self.var_dedup.get(),
+            blacklist=self.var_blacklist.get().split(),
         )
 
     def _selected_sites(self):
@@ -414,6 +423,10 @@ class GrabberGUI:
                 break
             site = self.sites[name]
             site_opts = replace(opts, auth=self._auth_for(name))  # per-site login
+            if name in NEEDS_KEY and not site_opts.auth.get("api_key"):
+                self.events.put(("site_result", name,
+                                 "нужен API-ключ + User ID — вкладка «Логины / ключи»"))
+                continue
             try:
                 client, dl_headers = build_session(site, site_opts)
                 self.clients[name] = (client, dl_headers)
@@ -473,6 +486,10 @@ class GrabberGUI:
                 break
             site = self.sites[name]
             site_opts = replace(opts, auth=self._auth_for(name))  # per-site login
+            if name in NEEDS_KEY and not site_opts.auth.get("api_key"):
+                self.events.put(("site_result", name,
+                                 "нужен API-ключ + User ID — вкладка «Логины / ключи»"))
+                continue
             try:
                 if name not in self.clients:
                     self.clients[name] = build_session(site, site_opts)

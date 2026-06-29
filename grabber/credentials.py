@@ -44,8 +44,27 @@ def save(creds: dict) -> bool:
 
 
 def for_site(creds: dict, site: str) -> dict:
-    """Return the non-empty credential dict for a site (safe for any thread)."""
-    return {k: v for k, v in (creds.get(site) or {}).items() if k in FIELDS and v}
+    """Return the non-empty credential dict for a site (safe for any thread).
+
+    Convenience: if the API-key field actually holds a pasted query snippet like
+    ``&api_key=ABC&user_id=123`` (which is exactly what rule34/gelbooru show on
+    their *API access credentials* page), split it into the real api_key/user_id.
+    """
+    from urllib.parse import parse_qs
+
+    d = {k: v for k, v in (creds.get(site) or {}).items() if k in FIELDS and v}
+    ak = d.get("api_key", "")
+    if ak and ("api_key=" in ak or "user_id=" in ak):
+        q = parse_qs(ak.lstrip("?& "))
+        key = (q.get("api_key") or [""])[0].strip()
+        uid = (q.get("user_id") or [""])[0].strip()
+        if key:
+            d["api_key"] = key
+        else:
+            d.pop("api_key", None)   # snippet had an empty key -> treat as missing
+        if uid and not d.get("user_id"):
+            d["user_id"] = uid
+    return d
 
 
 # What each site actually needs, shown as a hint in the logins tab.
@@ -59,7 +78,10 @@ HINTS = {
     "konachan":  "Логин = имя пользователя, API key = password hash.",
     "derpibooru": "API key из настроек аккаунта (необязательно).",
     "furbooru":  "API key из настроек аккаунта (необязательно).",
-    "sankaku":   "API key = Bearer-токен из браузера (F12 → Network → Authorization: Bearer …).",
+    "sankaku":   ("API key = Bearer-токен. F12 → вкладка Network → ОБНОВИ страницу (F5) → "
+                  "фильтр Fetch/XHR → клик по запросу к sankakuapi.com → Headers → "
+                  "Request Headers → строка 'authorization: Bearer XXXX' (или Application → "
+                  "Local Storage). Токен живёт недолго — может скоро протухнуть."),
     "pixiv":     "Жми «Pixiv login» — заполнит refresh-токен автоматически.",
     "safebooru": "Обычно работает без ключа.",
     "tbib":      "Обычно работает без ключа.",

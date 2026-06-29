@@ -52,7 +52,7 @@ env `GRABBER_USER` / `GRABBER_USER_ID` / `GRABBER_API_KEY`).
 
 | Site | What to enter |
 |------|---------------|
-| **rule34 / gelbooru** | **User ID + API key** (Account → Options → *API access credentials*). **Required** — since Aug 2025 rule34's API returns nothing without them. Leave Login empty. |
+| **rule34 / gelbooru** | **User ID + API key** (Account → Options → *API access credentials*). **Required** — since Aug 2025 rule34's API returns nothing without them. Leave Login empty. You can paste the whole `&api_key=…&user_id=…` snippet into the API-key field — it's parsed automatically. |
 | danbooru | Login = username, API key (from profile). Anonymous users are limited to **2 tags**. |
 | e621 | Login = username, API key (Account → Manage API Access). Works anonymously too. |
 | yande.re / konachan | Login = username, API key = password hash. |
@@ -179,6 +179,7 @@ OAuth flow and fills in the refresh token.
 | `-p, --max-pages` | cap API pages fetched |
 | `-c, --concurrency` | parallel downloads (default 4) |
 | `--min-score` | skip posts below this score |
+| `-x, --blacklist` | skip posts that have any of these tags |
 | `-t, --tag-mode` | tag images: `none`/`txt`/`json`/`embed` |
 | `--subfolder` | save into `<output>/<tag>/` (reuse or create) |
 | `--subfolder-tag` | which tag names the subfolder |
