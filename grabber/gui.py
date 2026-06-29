@@ -1,142 +1,463 @@
 """Tkinter desktop front-end for the grabber.
 
-Pure-stdlib GUI (no extra dependencies) so it runs anywhere Python does and
-packages cleanly with PyInstaller. The actual download runs on a worker thread;
-progress events are funneled back to the UI through a queue and drained by a
-periodic ``after`` poll, keeping the event loop responsive and cancellable.
+Layout mirrors the classic imgbrd-grabber workflow:
+
+  * a Search tab where you type tags, pick one or more sites, and see preview
+    thumbnails of what will be downloaded, then push the results into a queue;
+  * a Downloads tab listing each image as a row with a status symbol
+    (not downloaded / downloading / done / failed) and its own progress bar,
+    with a Download button that starts the queue.
+
+Pure-stdlib except for Pillow, which is used only for the preview thumbnails
+and is optional (the app degrades to text placeholders without it). Network and
+file work run on worker threads; all widget updates are marshalled back to the
+Tk thread through a queue drained by a periodic ``after`` poll.
 """
 from __future__ import annotations
 
+import os
 import queue
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 try:
     import tkinter as tk
+    import tkinter.font as tkfont
     from tkinter import filedialog, messagebox, simpledialog, ttk
     from tkinter.scrolledtext import ScrolledText
 except Exception as exc:  # pragma: no cover - headless environments
     raise SystemExit(f"Tkinter is not available: {exc}")
 
-from .downloader import GrabOptions, grab
+try:
+    from PIL import Image, ImageTk
+    _HAS_PIL = True
+except Exception:  # pragma: no cover - Pillow optional
+    _HAS_PIL = False
+
+from .downloader import (GrabOptions, build_session, download_post, fetch_bytes,
+                         resolve_subfolder, search)
 from .sites import load_sites
 from .tagging import TAG_MODES
+
+# status symbols requested: not downloaded / downloading / downloaded
+SYM = {"queued": "○", "downloading": "⟳", "done": "✓", "skip": "✓", "fail": "✗"}
+PREVIEW_PER_SITE = 24   # how many thumbnails to pull per site for the preview
+THUMB = 130             # thumbnail box size in px
+
+
+# --------------------------------------------------------------------------- #
+# Right-click context menu (cut/copy/paste/select-all) for text inputs.
+# --------------------------------------------------------------------------- #
+def install_context_menu(root: "tk.Misc") -> None:
+    menu = tk.Menu(root, tearoff=0)
+
+    def do(event_name):
+        w = menu.focus_widget
+        if w is not None:
+            try:
+                w.event_generate(event_name)
+            except Exception:
+                pass
+
+    menu.add_command(label="Вырезать", command=lambda: do("<<Cut>>"))
+    menu.add_command(label="Копировать", command=lambda: do("<<Copy>>"))
+    menu.add_command(label="Вставить", command=lambda: do("<<Paste>>"))
+    menu.add_separator()
+    menu.add_command(label="Выделить всё", command=lambda: do("<<SelectAll>>"))
+
+    def popup(event):
+        w = event.widget
+        try:
+            w.focus_set()
+        except Exception:
+            return
+        menu.focus_widget = w
+        menu.tk_popup(event.x_root, event.y_root)
+
+    # Bind to every entry/text widget class. Button-3 = right click (Win/Linux),
+    # Button-2 = right click on macOS.
+    for cls in ("TEntry", "Entry", "Text", "TCombobox"):
+        root.bind_class(cls, "<Button-3>", popup, add="+")
+        root.bind_class(cls, "<Button-2>", popup, add="+")
+    # Make Ctrl+A select-all work everywhere too.
+    for cls in ("TEntry", "Entry"):
+        root.bind_class(cls, "<Control-a>",
+                        lambda e: (e.widget.select_range(0, "end"), "break")[1], add="+")
+
+
+# --------------------------------------------------------------------------- #
+# A vertically scrollable frame (used for the thumbnail grid and the queue).
+# --------------------------------------------------------------------------- #
+class ScrollFrame(ttk.Frame):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.canvas = tk.Canvas(self, highlightthickness=0)
+        vsb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.inner = ttk.Frame(self.canvas)
+        self._win = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
+        self.inner.bind("<Configure>",
+                        lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>",
+                         lambda e: self.canvas.itemconfigure(self._win, width=e.width))
+        for w in (self.canvas, self.inner):
+            w.bind("<MouseWheel>", self._wheel)
+            w.bind("<Button-4>", lambda e: self.canvas.yview_scroll(-1, "units"))
+            w.bind("<Button-5>", lambda e: self.canvas.yview_scroll(1, "units"))
+
+    def _wheel(self, event):
+        self.canvas.yview_scroll(int(-event.delta / 120), "units")
+
+    def clear(self):
+        for child in self.inner.winfo_children():
+            child.destroy()
 
 
 class GrabberGUI:
     def __init__(self, root: "tk.Tk") -> None:
         self.root = root
-        self.root.title("Grabber — booru image downloader")
-        self.root.geometry("760x600")
-        self.root.minsize(640, 520)
+        self.root.title("Grabber — booru / Pixiv / Sankaku image downloader")
+        self.root.geometry("1040x760")
+        self.root.minsize(820, 560)
 
         self.sites = load_sites()
-        self.events: "queue.Queue[dict]" = queue.Queue()
+        self.events: "queue.Queue[tuple]" = queue.Queue()
         self.cancel = threading.Event()
-        self.worker: threading.Thread | None = None
 
+        self.results = []          # list[Post] from the last search
+        self._thumbs = {}          # keep PhotoImage refs alive
+        self.dl_items = []         # queue rows: list[dict]
+        self.clients = {}          # site name -> (HttpClient, dl_headers)
+        self.dl_worker = None
+
+        self._make_fonts()
         self._build()
-        self.root.after(100, self._drain)
+        install_context_menu(self.root)
+        self.root.after(80, self._drain)
 
-    # ---- layout -----------------------------------------------------------
-    def _build(self) -> None:
+    # ---- fonts (bigger everywhere) ---------------------------------------
+    def _make_fonts(self):
+        for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont",
+                     "TkHeadingFont", "TkComboboxListFont"):
+            try:
+                tkfont.nametofont(name).configure(size=12)
+            except tk.TclError:
+                pass
+        style = ttk.Style()
+        style.configure(".", font=("", 12))
+        style.configure("TButton", font=("", 12))
+        style.configure("Big.TButton", font=("", 13, "bold"), padding=6)
+        style.configure("Status.TLabel", font=("", 12))
+        self.symbol_font = tkfont.Font(size=15)
+
+    # ---- layout ----------------------------------------------------------
+    def _build(self):
+        nb = ttk.Notebook(self.root)
+        nb.pack(fill="both", expand=True, padx=8, pady=8)
+        self.nb = nb
+        self.tab_search = ttk.Frame(nb)
+        self.tab_dl = ttk.Frame(nb)
+        nb.add(self.tab_search, text="  Поиск  ")
+        nb.add(self.tab_dl, text="  Загрузки  ")
+        self._build_search(self.tab_search)
+        self._build_downloads(self.tab_dl)
+
+    def _build_search(self, frm):
         pad = {"padx": 6, "pady": 4}
-        frm = ttk.Frame(self.root, padding=10)
-        frm.pack(fill="both", expand=True)
-        frm.columnconfigure(1, weight=1)
+        top = ttk.Frame(frm)
+        top.pack(fill="x", **pad)
 
-        r = 0
-        ttk.Label(frm, text="Site").grid(row=r, column=0, sticky="w", **pad)
-        self.var_site = tk.StringVar(value="danbooru")
-        ttk.Combobox(frm, textvariable=self.var_site, values=sorted(self.sites),
-                     state="readonly", width=20).grid(row=r, column=1, sticky="w", **pad)
-
-        r += 1
-        ttk.Label(frm, text="Tags").grid(row=r, column=0, sticky="w", **pad)
+        ttk.Label(top, text="Теги:").grid(row=0, column=0, sticky="w")
         self.var_tags = tk.StringVar()
-        ttk.Entry(frm, textvariable=self.var_tags).grid(row=r, column=1, columnspan=2,
-                                                        sticky="ew", **pad)
+        ent = ttk.Entry(top, textvariable=self.var_tags)
+        ent.grid(row=0, column=1, columnspan=3, sticky="ew", padx=6)
+        ent.bind("<Return>", lambda e: self._do_search())
+        top.columnconfigure(1, weight=1)
 
-        r += 1
-        ttk.Label(frm, text="Output").grid(row=r, column=0, sticky="w", **pad)
+        ttk.Label(top, text="Папка:").grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.var_out = tk.StringVar(value="downloads")
-        ttk.Entry(frm, textvariable=self.var_out).grid(row=r, column=1, sticky="ew", **pad)
-        ttk.Button(frm, text="Browse…", command=self._browse).grid(row=r, column=2, **pad)
+        ttk.Entry(top, textvariable=self.var_out).grid(row=1, column=1, columnspan=2,
+                                                       sticky="ew", padx=6, pady=(6, 0))
+        ttk.Button(top, text="Обзор…", command=self._browse).grid(row=1, column=3,
+                                                                  sticky="e", pady=(6, 0))
 
-        # numeric / option row
-        r += 1
+        # numeric options
         opts = ttk.Frame(frm)
-        opts.grid(row=r, column=0, columnspan=3, sticky="ew", **pad)
-        self.var_limit = tk.StringVar(value="50")
-        self.var_conc = tk.StringVar(value="4")
+        opts.pack(fill="x", **pad)
+        self.var_limit = tk.StringVar(value="40")
         self.var_score = tk.StringVar(value="")
-        self.var_delay = tk.StringVar(value="1.0")
         self.var_tagmode = tk.StringVar(value="none")
-        for label, var, w in (("Limit", self.var_limit, 6), ("Threads", self.var_conc, 4),
-                              ("Min score", self.var_score, 6), ("Delay s", self.var_delay, 5)):
-            ttk.Label(opts, text=label).pack(side="left", padx=(0, 2))
-            ttk.Entry(opts, textvariable=var, width=w).pack(side="left", padx=(0, 10))
-        ttk.Label(opts, text="Tags →").pack(side="left", padx=(0, 2))
-        ttk.Combobox(opts, textvariable=self.var_tagmode, values=list(TAG_MODES),
-                     state="readonly", width=7).pack(side="left")
-
-        # toggles row
-        r += 1
-        toggles = ttk.Frame(frm)
-        toggles.grid(row=r, column=0, columnspan=3, sticky="ew", **pad)
         self.var_subfolder = tk.BooleanVar(value=False)
         self.var_dedup = tk.BooleanVar(value=True)
-        ttk.Checkbutton(toggles, text="Subfolder per tag (artist)",
-                        variable=self.var_subfolder).pack(side="left", padx=(0, 16))
-        ttk.Checkbutton(toggles, text="Skip duplicates in folder",
-                        variable=self.var_dedup).pack(side="left")
+        ttk.Label(opts, text="Лимит:").pack(side="left")
+        ttk.Entry(opts, textvariable=self.var_limit, width=6).pack(side="left", padx=(2, 12))
+        ttk.Label(opts, text="Мин. score:").pack(side="left")
+        ttk.Entry(opts, textvariable=self.var_score, width=6).pack(side="left", padx=(2, 12))
+        ttk.Label(opts, text="Теги→файл:").pack(side="left")
+        ttk.Combobox(opts, textvariable=self.var_tagmode, values=list(TAG_MODES),
+                     state="readonly", width=7).pack(side="left", padx=(2, 12))
+        ttk.Checkbutton(opts, text="Подпапка по тегу", variable=self.var_subfolder).pack(side="left", padx=(0, 12))
+        ttk.Checkbutton(opts, text="Без дублей", variable=self.var_dedup).pack(side="left")
 
-        # auth row
-        r += 1
+        # auth
         auth = ttk.Frame(frm)
-        auth.grid(row=r, column=0, columnspan=3, sticky="ew", **pad)
+        auth.pack(fill="x", **pad)
         self.var_user = tk.StringVar()
         self.var_key = tk.StringVar()
-        ttk.Label(auth, text="User").pack(side="left", padx=(0, 2))
-        ttk.Entry(auth, textvariable=self.var_user, width=16).pack(side="left", padx=(0, 10))
-        ttk.Label(auth, text="API key / token").pack(side="left", padx=(0, 2))
-        ttk.Entry(auth, textvariable=self.var_key, width=28, show="•").pack(side="left")
+        ttk.Label(auth, text="Логин:").pack(side="left")
+        ttk.Entry(auth, textvariable=self.var_user, width=14).pack(side="left", padx=(2, 10))
+        ttk.Label(auth, text="API-ключ / токен:").pack(side="left")
+        ttk.Entry(auth, textvariable=self.var_key, width=26, show="•").pack(side="left", padx=2)
         ttk.Button(auth, text="Pixiv login…", command=self._pixiv_login).pack(side="left", padx=6)
 
-        # buttons
-        r += 1
+        # sites (multi-select)
+        sites_box = ttk.LabelFrame(frm, text="Сайты для поиска (можно несколько)")
+        sites_box.pack(fill="x", **pad)
+        self.var_sites = {}
+        default_on = {"danbooru", "gelbooru", "safebooru"}
+        cols = 5
+        for i, name in enumerate(sorted(self.sites)):
+            v = tk.BooleanVar(value=name in default_on)
+            self.var_sites[name] = v
+            ttk.Checkbutton(sites_box, text=name, variable=v).grid(
+                row=i // cols, column=i % cols, sticky="w", padx=8, pady=2)
+
+        # action buttons
         btns = ttk.Frame(frm)
-        btns.grid(row=r, column=0, columnspan=3, sticky="w", **pad)
-        self.btn_start = ttk.Button(btns, text="Download", command=self._start)
-        self.btn_start.pack(side="left")
-        self.btn_stop = ttk.Button(btns, text="Stop", command=self._stop, state="disabled")
-        self.btn_stop.pack(side="left", padx=6)
+        btns.pack(fill="x", **pad)
+        self.btn_search = ttk.Button(btns, text="🔍 Найти / превью", style="Big.TButton",
+                                     command=self._do_search)
+        self.btn_search.pack(side="left")
+        self.btn_stop_search = ttk.Button(btns, text="Стоп", command=self._stop, state="disabled")
+        self.btn_stop_search.pack(side="left", padx=6)
+        self.btn_to_dl = ttk.Button(btns, text="⬇ Добавить в загрузки", style="Big.TButton",
+                                    command=self._add_to_downloads, state="disabled")
+        self.btn_to_dl.pack(side="left", padx=6)
+        self.var_search_status = tk.StringVar(value="готов")
+        ttk.Label(btns, textvariable=self.var_search_status, style="Status.TLabel").pack(side="right")
 
-        # progress + counters
-        r += 1
-        self.bar = ttk.Progressbar(frm, mode="determinate")
-        self.bar.grid(row=r, column=0, columnspan=3, sticky="ew", **pad)
-        r += 1
-        self.var_status = tk.StringVar(value="idle")
-        ttk.Label(frm, textvariable=self.var_status).grid(row=r, column=0, columnspan=3,
-                                                          sticky="w", **pad)
+        if not _HAS_PIL:
+            ttk.Label(frm, foreground="#a60",
+                      text="(Pillow не найден — превью будет текстовым; в собранном .exe оно есть)"
+                      ).pack(anchor="w", padx=8)
 
-        # log
-        r += 1
-        frm.rowconfigure(r, weight=1)
-        self.log = ScrolledText(frm, height=14, state="disabled", wrap="none")
-        self.log.grid(row=r, column=0, columnspan=3, sticky="nsew", **pad)
+        # preview grid
+        self.preview = ScrollFrame(frm)
+        self.preview.pack(fill="both", expand=True, padx=8, pady=(2, 8))
 
-    # ---- actions ----------------------------------------------------------
-    def _browse(self) -> None:
+    def _build_downloads(self, frm):
+        bar = ttk.Frame(frm)
+        bar.pack(fill="x", padx=8, pady=6)
+        self.btn_download = ttk.Button(bar, text="⬇ Скачать всё", style="Big.TButton",
+                                       command=self._start_downloads)
+        self.btn_download.pack(side="left")
+        self.btn_stop_dl = ttk.Button(bar, text="Стоп", command=self._stop, state="disabled")
+        self.btn_stop_dl.pack(side="left", padx=6)
+        ttk.Button(bar, text="Очистить", command=self._clear_downloads).pack(side="left", padx=6)
+        self.var_dl_status = tk.StringVar(value="очередь пуста")
+        ttk.Label(bar, textvariable=self.var_dl_status, style="Status.TLabel").pack(side="right")
+
+        # header
+        hdr = ttk.Frame(frm)
+        hdr.pack(fill="x", padx=8)
+        ttk.Label(hdr, text="  ", width=3).pack(side="left")
+        ttk.Label(hdr, text="Файл").pack(side="left")
+        ttk.Label(hdr, text="Прогресс").pack(side="right", padx=40)
+
+        self.dl_list = ScrollFrame(frm)
+        self.dl_list.pack(fill="both", expand=True, padx=8, pady=(2, 8))
+
+    # ---- small helpers ---------------------------------------------------
+    def _browse(self):
         d = filedialog.askdirectory()
         if d:
             self.var_out.set(d)
 
-    def _pixiv_login(self) -> None:
-        """Walk the user through the Pixiv OAuth flow and capture the token."""
+    def _int(self, var, default):
+        try:
+            return int(var.get())
+        except (ValueError, tk.TclError):
+            return default
+
+    def _auth(self):
+        return {k: v for k, v in (("user", self.var_user.get()),
+                                  ("api_key", self.var_key.get()),
+                                  ("user_id", self.var_user.get())) if v}
+
+    def _opts(self, limit):
+        score = self.var_score.get().strip()
+        return GrabOptions(
+            tags=self.var_tags.get().split(),
+            output=self.var_out.get() or "downloads",
+            limit=limit, per_page=0, delay=0.5,
+            min_score=int(score) if score else None,
+            tag_mode=self.var_tagmode.get(),
+            tag_subfolder=self.var_subfolder.get(),
+            dedup=self.var_dedup.get(),
+            auth=self._auth(),
+        )
+
+    def _selected_sites(self):
+        return [name for name, v in self.var_sites.items() if v.get()]
+
+    # ---- search ----------------------------------------------------------
+    def _do_search(self):
+        tags = self.var_tags.get().split()
+        sites = self._selected_sites()
+        if not sites:
+            messagebox.showwarning("Grabber", "Выбери хотя бы один сайт.")
+            return
+        if not tags:
+            messagebox.showwarning("Grabber", "Введи хотя бы один тег.")
+            return
+        self.cancel.clear()
+        self.results = []
+        self._thumbs.clear()
+        self.clients = {}
+        self.preview.clear()
+        self.btn_search.configure(state="disabled")
+        self.btn_to_dl.configure(state="disabled")
+        self.btn_stop_search.configure(state="normal")
+        self.var_search_status.set("поиск…")
+        opts = self._opts(min(self._int(self.var_limit, 40), PREVIEW_PER_SITE * 4))
+
+        threading.Thread(target=self._search_worker, args=(sites, opts), daemon=True).start()
+
+    def _search_worker(self, sites, opts):
+        pool = ThreadPoolExecutor(max_workers=6)
+        total = 0
+        for name in sites:
+            if self.cancel.is_set():
+                break
+            site = self.sites[name]
+            try:
+                client, dl_headers = build_session(site, opts)
+                self.clients[name] = (client, dl_headers)
+            except Exception as exc:  # e.g. pixiv without token
+                self.events.put(("log", f"[{name}] {exc}"))
+                continue
+            site_opts = self._opts(PREVIEW_PER_SITE)
+            try:
+                posts = search(site, site_opts, cancel=self.cancel)
+            except Exception as exc:  # noqa: BLE001
+                self.events.put(("log", f"[{name}] ошибка поиска: {exc}"))
+                continue
+            for post in posts:
+                if self.cancel.is_set():
+                    break
+                idx = len(self.results)
+                self.results.append(post)
+                total += 1
+                self.events.put(("thumb_cell", idx, post))
+                if post.preview_url and _HAS_PIL:
+                    pool.submit(self._load_thumb, idx, post, name)
+            self.events.put(("search_progress", total))
+        pool.shutdown(wait=False)
+        self.events.put(("search_done", total))
+
+    def _load_thumb(self, idx, post, site_name):
+        try:
+            client, dl_headers = self.clients[site_name]
+            data = fetch_bytes(client, post.preview_url, dl_headers)
+            import io
+            img = Image.open(io.BytesIO(data))
+            img.thumbnail((THUMB, THUMB))
+            self.events.put(("thumb_img", idx, img))
+        except Exception:
+            pass  # leave the text placeholder
+
+    # ---- downloads -------------------------------------------------------
+    def _add_to_downloads(self):
+        added = 0
+        for post in self.results:
+            self._add_one(post)
+            added += 1
+        self.var_dl_status.set(f"в очереди: {len(self.dl_items)}")
+        self.nb.select(self.tab_dl)
+        if added:
+            messagebox.showinfo("Grabber", f"Добавлено в загрузки: {added}")
+
+    def _add_one(self, post):
+        row = ttk.Frame(self.dl_list.inner)
+        row.pack(fill="x", pady=1)
+        sym = tk.Label(row, text=SYM["queued"], font=self.symbol_font, width=2)
+        sym.pack(side="left")
+        name = f"{post.site}_{post.name}.{post.ext}"
+        ttk.Label(row, text=name).pack(side="left", padx=4)
+        var = tk.DoubleVar(value=0)
+        bar = ttk.Progressbar(row, maximum=100, variable=var, length=220)
+        bar.pack(side="right", padx=8)
+        self.dl_items.append({"post": post, "status": "queued", "sym": sym,
+                              "bar": var, "name": name})
+
+    def _clear_downloads(self):
+        if self.dl_worker and self.dl_worker.is_alive():
+            messagebox.showwarning("Grabber", "Сначала останови загрузку.")
+            return
+        self.dl_items = []
+        self.dl_list.clear()
+        self.var_dl_status.set("очередь пуста")
+
+    def _start_downloads(self):
+        if self.dl_worker and self.dl_worker.is_alive():
+            return
+        if not self.dl_items:
+            messagebox.showinfo("Grabber", "Очередь пуста. Сначала найди и добавь картинки.")
+            return
+        self.cancel.clear()
+        self.btn_download.configure(state="disabled")
+        self.btn_stop_dl.configure(state="normal")
+        opts = self._opts(0)
+        self.dl_worker = threading.Thread(target=self._download_worker, args=(opts,), daemon=True)
+        self.dl_worker.start()
+
+    def _download_worker(self, opts):
+        pool = ThreadPoolExecutor(max_workers=4)
+        futures = []
+        for i, item in enumerate(self.dl_items):
+            if item["status"] in ("done", "skip"):
+                continue
+            futures.append(pool.submit(self._download_item, i, item, opts))
+        for f in futures:
+            f.result()
+        pool.shutdown(wait=True)
+        self.events.put(("dl_done",))
+
+    def _download_item(self, i, item, opts):
+        if self.cancel.is_set():
+            return
+        post = item["post"]
+        site = self.sites[post.site]
+        client, dl_headers = self.clients.get(post.site, (None, None))
+        if client is None:
+            try:
+                client, dl_headers = build_session(site, opts)
+                self.clients[post.site] = (client, dl_headers)
+            except Exception as exc:  # noqa: BLE001
+                self.events.put(("dl_status", i, "fail"))
+                self.events.put(("log", f"[{post.site}] {exc}"))
+                return
+        out = opts.output
+        if opts.tag_subfolder:
+            tag = opts.subfolder_tag or (opts.tags[0] if opts.tags else "")
+            out = resolve_subfolder(out, tag)
+        dest = os.path.join(out, post.filename(opts.filename))
+        self.events.put(("dl_status", i, "downloading"))
+
+        def on_progress(done, total):
+            if total > 0:
+                self.events.put(("dl_progress", i, done / total * 100))
+
+        status = download_post(client, post, dest, dl_headers, cancel=self.cancel,
+                               on_progress=on_progress, tag_mode=opts.tag_mode)
+        self.events.put(("dl_status", i, status))
+
+    # ---- pixiv login -----------------------------------------------------
+    def _pixiv_login(self):
         import webbrowser
         from .pixiv_auth import build_login_url, exchange_code
-
         url, verifier = build_login_url()
         try:
             webbrowser.open(url)
@@ -144,118 +465,98 @@ class GrabberGUI:
             pass
         messagebox.showinfo(
             "Pixiv login",
-            "A login page is opening in your browser.\n\n"
-            "Open devtools -> Network ('Preserve log'), log in, then find the "
-            "blocked request to:\n    pixiv://account/login?code=...\n\n"
-            "Copy the 'code' value and paste it on the next screen.")
-        code = simpledialog.askstring("Pixiv login", "Paste the 'code' value:")
+            "Открывается страница входа Pixiv.\n\n"
+            "Открой инструменты разработчика (F12) → вкладка Network, включи "
+            "'Preserve log', войди в аккаунт, найди запрос вида\n"
+            "    pixiv://account/login?code=...\n"
+            "и скопируй значение 'code'. Затем вставь его на следующем шаге.")
+        code = simpledialog.askstring("Pixiv login", "Вставь значение 'code':")
         if not code:
             return
         try:
             token = exchange_code(code, verifier)
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror("Pixiv login", f"Failed: {exc}")
+            messagebox.showerror("Pixiv login", f"Не получилось: {exc}")
             return
         self.var_key.set(token)
-        self.var_site.set("pixiv")
-        messagebox.showinfo("Pixiv login", "Got it — refresh token filled in.")
+        if "pixiv" in self.var_sites:
+            self.var_sites["pixiv"].set(True)
+        messagebox.showinfo("Pixiv login", "Готово — refresh-токен подставлен.")
 
-    def _log(self, text: str) -> None:
-        self.log.configure(state="normal")
-        self.log.insert("end", text + "\n")
-        self.log.see("end")
-        self.log.configure(state="disabled")
-
-    def _int(self, var, default):
-        try:
-            return int(var.get())
-        except ValueError:
-            return default
-
-    def _start(self) -> None:
-        if self.worker and self.worker.is_alive():
-            return
-        tags = self.var_tags.get().split()
-        if not tags:
-            messagebox.showwarning("Grabber", "Enter at least one tag.")
-            return
-        site = self.sites[self.var_site.get()]
-        score = self.var_score.get().strip()
-        try:
-            delay = float(self.var_delay.get())
-        except ValueError:
-            delay = 1.0
-        opts = GrabOptions(
-            tags=tags, output=self.var_out.get() or "downloads",
-            limit=self._int(self.var_limit, 0), concurrency=self._int(self.var_conc, 4),
-            min_score=int(score) if score else None, delay=delay,
-            tag_mode=self.var_tagmode.get(),
-            tag_subfolder=self.var_subfolder.get(), dedup=self.var_dedup.get(),
-            auth={k: v for k, v in (("user", self.var_user.get()),
-                                    ("api_key", self.var_key.get()),
-                                    ("user_id", self.var_user.get())) if v},
-        )
-
-        self.cancel.clear()
-        self.bar.configure(value=0, maximum=max(opts.limit, 1))
-        self.var_status.set("starting…")
-        self._log(f"--- {site.name}: {' '.join(tags)} ---")
-        self.btn_start.configure(state="disabled")
-        self.btn_stop.configure(state="normal")
-
-        def run():
-            try:
-                grab(site, opts, progress=self.events.put, cancel=self.cancel)
-            except Exception as exc:  # noqa: BLE001
-                self.events.put({"type": "error", "message": str(exc)})
-
-        self.worker = threading.Thread(target=run, daemon=True)
-        self.worker.start()
-
-    def _stop(self) -> None:
+    # ---- shared ----------------------------------------------------------
+    def _stop(self):
         self.cancel.set()
-        self.var_status.set("stopping…")
-        self.btn_stop.configure(state="disabled")
+        self.var_search_status.set("остановка…")
+        self.var_dl_status.set("остановка…")
 
-    # ---- event pump -------------------------------------------------------
-    def _drain(self) -> None:
+    # ---- event pump (runs on Tk thread) ----------------------------------
+    def _drain(self):
         try:
             while True:
                 ev = self.events.get_nowait()
                 self._handle(ev)
         except queue.Empty:
             pass
-        self.root.after(100, self._drain)
+        self.root.after(80, self._drain)
 
-    def _handle(self, ev: dict) -> None:
-        kind = ev["type"]
-        if kind == "page":
-            self.var_status.set(f"fetching page {ev['page']}…")
-        elif kind == "item":
-            r = ev["result"]
-            post = ev["post"]
-            done = r.downloaded + r.skipped + r.failed + r.duplicates
-            self.bar.configure(maximum=max(r.found, 1), value=done)
-            self.var_status.set(
-                f"found {r.found} · downloaded {r.downloaded} · "
-                f"skipped {r.skipped} · dup {r.duplicates} · failed {r.failed}")
-            mark = {"ok": "✓", "skip": "·", "dupe": "=", "fail": "✗"}[ev["status"]]
-            self._log(f"{mark} {post.site}_{post.id}.{post.ext}")
-        elif kind == "error":
-            self._finish()
-            messagebox.showerror("Grabber", ev["message"])
-            self._log(f"ERROR: {ev['message']}")
-        elif kind == "done":
-            r = ev["result"]
-            self._finish()
-            self.bar.configure(value=self.bar["maximum"])
-            self._log(f"--- done -> {r.output_dir}: downloaded {r.downloaded}, "
-                      f"skipped {r.skipped}, dup {r.duplicates}, failed {r.failed} ---")
-            self.var_status.set("done")
+    def _handle(self, ev):
+        kind = ev[0]
+        if kind == "thumb_cell":
+            self._place_cell(ev[1], ev[2])
+        elif kind == "thumb_img":
+            self._set_thumb(ev[1], ev[2])
+        elif kind == "search_progress":
+            self.var_search_status.set(f"найдено: {ev[1]}")
+        elif kind == "search_done":
+            self.btn_search.configure(state="normal")
+            self.btn_stop_search.configure(state="disabled")
+            self.btn_to_dl.configure(state=("normal" if ev[1] else "disabled"))
+            self.var_search_status.set(f"найдено: {ev[1]} (можно добавить в загрузки)")
+        elif kind == "dl_status":
+            self._set_status(ev[1], ev[2])
+        elif kind == "dl_progress":
+            self.dl_items[ev[1]]["bar"].set(ev[2])
+        elif kind == "dl_done":
+            self.btn_download.configure(state="normal")
+            self.btn_stop_dl.configure(state="disabled")
+            self._refresh_dl_counts()
+        elif kind == "log":
+            print(ev[1])
+            self.var_search_status.set(ev[1])
 
-    def _finish(self) -> None:
-        self.btn_start.configure(state="normal")
-        self.btn_stop.configure(state="disabled")
+    # preview grid placement (4 columns)
+    def _place_cell(self, idx, post):
+        cols = 6
+        cell = ttk.Frame(self.preview.inner, relief="groove", borderwidth=1)
+        cell.grid(row=idx // cols, column=idx % cols, padx=4, pady=4, sticky="n")
+        ph = tk.Label(cell, text=f"{post.site}\n{post.id}", width=16, height=8,
+                      anchor="center", justify="center")
+        ph.pack()
+        ttk.Label(cell, text=f"{post.site} · {post.score}▲",
+                  font=("", 9)).pack()
+        self._thumbs[idx] = {"label": ph, "photo": None}
+
+    def _set_thumb(self, idx, pil_img):
+        ref = self._thumbs.get(idx)
+        if not ref:
+            return
+        photo = ImageTk.PhotoImage(pil_img)
+        ref["photo"] = photo  # keep alive
+        ref["label"].configure(image=photo, text="", width=THUMB, height=THUMB)
+
+    def _set_status(self, i, status):
+        item = self.dl_items[i]
+        item["status"] = status
+        item["sym"].configure(text=SYM.get(status, "○"))
+        if status in ("done", "skip"):
+            item["bar"].set(100)
+        self._refresh_dl_counts()
+
+    def _refresh_dl_counts(self):
+        done = sum(1 for it in self.dl_items if it["status"] in ("done", "skip"))
+        fail = sum(1 for it in self.dl_items if it["status"] == "fail")
+        self.var_dl_status.set(
+            f"всего {len(self.dl_items)} · скачано {done} · ошибок {fail}")
 
 
 def run() -> int:

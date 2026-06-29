@@ -221,3 +221,79 @@ def grab(site: Site, opts: GrabOptions, *, progress: Optional[ProgressCB] = None
     if progress:
         progress({"type": "done", "result": result})
     return result
+
+
+# ---------------------------------------------------------------------------
+# Helpers for the GUI: separate "search" (collect metadata + previews) from
+# "download" (fetch bytes), with per-item byte progress.
+# ---------------------------------------------------------------------------
+
+def build_session(site: Site, opts: GrabOptions):
+    """Return (HttpClient, download_headers) with auth already applied."""
+    engine = site.engine
+    client = HttpClient(engine.headers(), min_interval=opts.delay,
+                        retries=opts.retries, verbose=opts.verbose)
+    extra = engine.auth_headers(opts.auth, client)
+    if extra:
+        client.session.headers.update(extra)
+    return client, engine.download_headers()
+
+
+def search(site: Site, opts: GrabOptions, *, cancel: Optional[threading.Event] = None,
+           on_page=None) -> List[Post]:
+    """Collect posts (metadata only, no file download) up to the opts limit."""
+    cancel = cancel or threading.Event()
+    client, _ = build_session(site, opts)
+    progress = (lambda ev: on_page(ev["page"])) if on_page else None
+    posts: List[Post] = []
+    try:
+        for post in _iter_posts(site, client, opts, progress, cancel):
+            posts.append(post)
+    finally:
+        client.close()
+    return posts
+
+
+def fetch_bytes(client: HttpClient, url: str, headers: Optional[dict] = None) -> bytes:
+    """Fetch a (small) resource fully into memory, e.g. a preview thumbnail."""
+    return client.get(url, headers=headers or None).content
+
+
+def download_post(client: HttpClient, post: Post, dest_path: str, dl_headers: dict,
+                  *, cancel: Optional[threading.Event] = None, on_progress=None,
+                  tag_mode: str = "none") -> str:
+    """Download one post to ``dest_path`` with byte-level progress.
+
+    ``on_progress(done_bytes, total_bytes)`` is called as data arrives
+    (total may be 0 if the server omits Content-Length). Returns
+    'ok' | 'skip' | 'fail'.
+    """
+    cancel = cancel or threading.Event()
+    if os.path.exists(dest_path) and os.path.getsize(dest_path) > 0:
+        return "skip"
+    os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
+    tmp = dest_path + ".part"
+    try:
+        resp = client.get(post.url, stream=True, headers=dl_headers or None)
+        total = int(resp.headers.get("Content-Length") or 0)
+        done = 0
+        with open(tmp, "wb") as fh:
+            for chunk in resp.iter_content(chunk_size=64 * 1024):
+                if cancel.is_set():
+                    raise InterruptedError("cancelled")
+                if chunk:
+                    fh.write(chunk)
+                    done += len(chunk)
+                    if on_progress:
+                        on_progress(done, total)
+        os.replace(tmp, dest_path)
+        if tag_mode != "none":
+            write_tags(dest_path, post, tag_mode)
+        return "ok"
+    except Exception:  # noqa: BLE001
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        return "skip" if cancel.is_set() else "fail"

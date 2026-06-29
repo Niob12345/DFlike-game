@@ -43,26 +43,23 @@ jobs:
           path: Grabber-windows-x64.zip
           if-no-files-found: error
 
-      - name: Publish split parts to dist branch
+      - name: Publish build to dist branch
         shell: bash
         run: |
           sha256sum Grabber-windows-x64.zip | tee SHA256SUMS.txt
-          # Split into <=6 MB parts so each can be relayed under output limits.
-          split -b 6m -d Grabber-windows-x64.zip Grabber-windows-x64.zip.
-          ls -la Grabber-windows-x64.zip.*
-          cp -t "$RUNNER_TEMP" Grabber-windows-x64.zip.* SHA256SUMS.txt
+          cp Grabber-windows-x64.zip SHA256SUMS.txt "$RUNNER_TEMP"/
           git checkout --orphan dist-build
           git rm -rf . >/dev/null 2>&1 || true
-          cp "$RUNNER_TEMP"/Grabber-windows-x64.zip.* "$RUNNER_TEMP"/SHA256SUMS.txt .
-          git add -f Grabber-windows-x64.zip.* SHA256SUMS.txt
+          cp "$RUNNER_TEMP"/Grabber-windows-x64.zip "$RUNNER_TEMP"/SHA256SUMS.txt .
+          git add -f Grabber-windows-x64.zip SHA256SUMS.txt
           git -c user.name=github-actions -c user.email=actions@github.com \
-              commit -m "Grabber Windows build (zip split into parts)"
+              commit -m "Grabber Windows build"
           git push -f origin dist-build
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.3.0' }}
-          name: Grabber ${{ github.ref_type == 'tag' && github.ref_name || 'v1.3.0' }}
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.4.0' }}
+          name: Grabber ${{ github.ref_type == 'tag' && github.ref_name || 'v1.4.0' }}
           files: Grabber-windows-x64.zip
           generate_release_notes: true

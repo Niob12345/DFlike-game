@@ -137,6 +137,21 @@ first search tag). In the GUI it's the **"Subfolder per tag (artist)"** checkbox
 A Tkinter GUI ships in the box — run `python -m grabber --gui`, or build a
 standalone executable with PyInstaller. See [`../DESKTOP.md`](../DESKTOP.md).
 
+The GUI has two tabs:
+
+* **Поиск (Search)** — type tags, tick one or more **sites**, and hit *Найти /
+  превью*. It loads each selected site and shows **preview thumbnails** of the
+  matches (so you can confirm before downloading), then *Добавить в загрузки*
+  pushes them into the queue. Preview thumbnails need Pillow (bundled in the
+  built .exe).
+* **Загрузки (Downloads)** — every image is a **row** with a status symbol
+  (`○` not downloaded · `⟳` downloading · `✓` done · `✗` failed) and its own
+  **progress bar**. *Скачать всё* starts the queue; *Стоп* cancels.
+
+Other niceties: larger fonts, a working **right-click menu** (cut/copy/paste/
+select-all) in every text field, and a **Pixiv login…** button that runs the
+OAuth flow and fills in the refresh token.
+
 ### Key options
 
 | Flag | Meaning |

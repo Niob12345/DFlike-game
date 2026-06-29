@@ -66,7 +66,29 @@ def _load_json(body: bytes):
     text = body.decode("utf-8", "replace").strip()
     if not text:
         return None
-    return json.loads(text)
+    try:
+        return json.loads(text)
+    except ValueError:
+        # Some hosts return HTML/plain-text error pages on rate limits or auth
+        # failures; treat that as "no results" rather than crashing.
+        return None
+
+
+def _records(data, key: str | None = None):
+    """Normalize a parsed JSON body to a list of dict records.
+
+    Guards against the common cases that used to crash parsing: an error object
+    instead of a list, a bare list of non-dicts, or a wrapper dict. Returns only
+    dict items so callers can safely use ``.get``.
+    """
+    if key is not None and isinstance(data, dict):
+        data = data.get(key, [])
+    if isinstance(data, dict):
+        # A wrapper dict without the expected key, or an error object.
+        return []
+    if not isinstance(data, list):
+        return []
+    return [p for p in data if isinstance(p, dict)]
 
 
 class GelbooruEngine(Engine):
@@ -87,14 +109,9 @@ class GelbooruEngine(Engine):
         return url
 
     def parse(self, body, site):
-        data = _load_json(body)
-        if data is None:
-            return []
-        if isinstance(data, dict):
-            data = data.get("post", [])
         posts = []
-        for p in data:
-            url = p.get("file_url") or p.get("file_url".upper())
+        for p in _records(_load_json(body), "post"):
+            url = p.get("file_url")
             if not url:
                 continue
             posts.append(Post(
@@ -103,6 +120,7 @@ class GelbooruEngine(Engine):
                 rating=p.get("rating", ""), score=int(p.get("score") or 0),
                 width=int(p.get("width") or 0), height=int(p.get("height") or 0),
                 source=p.get("source", ""),
+                preview_url=p.get("preview_url") or p.get("sample_url") or "",
             ))
         return posts
 
@@ -123,10 +141,10 @@ class DanbooruEngine(Engine):
 
     def parse(self, body, site):
         data = _load_json(body)
-        if isinstance(data, dict):  # error payloads come back as objects
-            data = data.get("posts", []) if "posts" in data else []
+        # Danbooru returns a bare list, or {"posts": [...]} on some endpoints.
+        records = _records(data, "posts") if isinstance(data, dict) else _records(data)
         posts = []
-        for p in data or []:
+        for p in records:
             url = p.get("file_url")
             if not url:  # banned/paywalled posts omit the url
                 continue
@@ -138,6 +156,7 @@ class DanbooruEngine(Engine):
                 width=int(p.get("image_width") or 0),
                 height=int(p.get("image_height") or 0),
                 source=p.get("source", ""),
+                preview_url=p.get("preview_file_url") or p.get("large_file_url") or "",
             ))
         return posts
 
@@ -156,9 +175,8 @@ class MoebooruEngine(Engine):
         return url
 
     def parse(self, body, site):
-        data = _load_json(body) or []
         posts = []
-        for p in data:
+        for p in _records(_load_json(body)):
             url = p.get("file_url")
             if not url:
                 continue
@@ -168,6 +186,7 @@ class MoebooruEngine(Engine):
                 rating=p.get("rating", ""), score=int(p.get("score") or 0),
                 width=int(p.get("width") or 0), height=int(p.get("height") or 0),
                 source=p.get("source", ""),
+                preview_url=p.get("preview_url") or p.get("sample_url") or "",
             ))
         return posts
 
@@ -190,15 +209,15 @@ class E621Engine(Engine):
         return None
 
     def parse(self, body, site):
-        data = _load_json(body) or {}
         posts = []
-        for p in data.get("posts", []):
+        for p in _records(_load_json(body), "posts"):
             f = p.get("file") or {}
             url = f.get("url")
             if not url:  # global blacklist hides the url for some posts
                 continue
             tags = p.get("tags") or {}
             flat = " ".join(t for group in tags.values() if isinstance(group, list) for t in group)
+            prev = (p.get("preview") or {}).get("url") or (p.get("sample") or {}).get("url") or ""
             posts.append(Post(
                 site=site, id=p.get("id"), url=url,
                 md5=f.get("md5", ""), ext=f.get("ext", ""),
@@ -206,6 +225,7 @@ class E621Engine(Engine):
                 score=int((p.get("score") or {}).get("total") or 0),
                 width=int(f.get("width") or 0), height=int(f.get("height") or 0),
                 source=(p.get("sources") or [""])[0],
+                preview_url=prev,
             ))
         return posts
 
@@ -227,9 +247,8 @@ class PhilomenaEngine(Engine):
         return url
 
     def parse(self, body, site):
-        data = _load_json(body) or {}
         posts = []
-        for img in data.get("images", []):
+        for img in _records(_load_json(body), "images"):
             reps = img.get("representations") or {}
             url = reps.get("full") or img.get("view_url")
             if not url or img.get("hidden_from_users"):
@@ -237,10 +256,11 @@ class PhilomenaEngine(Engine):
             posts.append(Post(
                 site=site, id=img.get("id"), url=url,
                 md5=img.get("sha512_hash", "")[:32], ext=img.get("format", ""),
-                tags=", ".join(img.get("tags", [])),
+                tags=", ".join(t for t in img.get("tags", []) if isinstance(t, str)),
                 score=int(img.get("score") or 0),
                 width=int(img.get("width") or 0), height=int(img.get("height") or 0),
                 source=img.get("source_url", ""),
+                preview_url=reps.get("thumb") or reps.get("small") or "",
             ))
         return posts
 
@@ -273,6 +293,7 @@ class GelbooruXMLEngine(GelbooruEngine):
                 rating=a.get("rating", ""), score=int(a.get("score") or 0),
                 width=int(a.get("width") or 0), height=int(a.get("height") or 0),
                 source=a.get("source", ""),
+                preview_url=a.get("preview_url") or a.get("sample_url") or "",
             ))
         return posts
 
@@ -290,13 +311,18 @@ class SankakuEngine(Engine):
     default_limit = 40
 
     def headers(self):
-        # A browser-like UA; the API rejects obviously scripted clients.
+        # Browser-like headers; the API 403s on obviously scripted clients and
+        # requires a recognizable Origin/Referer pair.
         return {
             "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                            "AppleWebKit/537.36 (KHTML, like Gecko) "
-                           "Chrome/124.0 Safari/537.36"),
-            "Accept": "application/json",
-            "Origin": "https://chan.sankakucomplex.com",
+                           "Chrome/124.0.0.0 Safari/537.36"),
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Origin": "https://www.sankakucomplex.com",
+            "Referer": "https://www.sankakucomplex.com/",
+            "Platform": "web-app",
+            "Api-Version": "2",
         }
 
     def auth_headers(self, auth, client):
@@ -305,11 +331,14 @@ class SankakuEngine(Engine):
         return {}
 
     def download_headers(self):
-        return {"Referer": "https://chan.sankakucomplex.com/"}
+        return {"Referer": "https://www.sankakucomplex.com/"}
 
     def build_url(self, base, tags, page, limit, auth):
+        # Sankaku rejects an empty tags= query with 403; default to a harmless
+        # wildcard so "browse latest" still works.
+        joined = self.join_tags(tags) or "recent"
         return (f"{base}/posts?lang=en&page={page}&limit={limit}"
-                f"&tags={quote_plus(self.join_tags(tags))}")
+                f"&tags={quote_plus(joined)}")
 
     @staticmethod
     def _tag_names(raw) -> str:
@@ -323,10 +352,9 @@ class SankakuEngine(Engine):
 
     def parse(self, body, site):
         data = _load_json(body)
-        if isinstance(data, dict):
-            data = data.get("data", [])
+        records = _records(data, "data") if isinstance(data, dict) else _records(data)
         posts = []
-        for p in data or []:
+        for p in records:
             url = p.get("file_url") or p.get("sample_url")
             if not url:  # login-gated post
                 continue
@@ -337,6 +365,7 @@ class SankakuEngine(Engine):
                 score=int(p.get("total_score") or p.get("score") or 0),
                 width=int(p.get("width") or 0), height=int(p.get("height") or 0),
                 source=p.get("source", ""),
+                preview_url=p.get("preview_url") or p.get("sample_url") or "",
             ))
         return posts
 
@@ -417,10 +446,11 @@ class PixivEngine(Engine):
                 f"&filter=for_ios&offset={offset}")
 
     def parse(self, body, site):
-        data = _load_json(body) or {}
         posts = []
-        for il in data.get("illusts", []):
-            tags = " ".join(t.get("name", "") for t in il.get("tags", []) if t.get("name"))
+        for il in _records(_load_json(body), "illusts"):
+            il_tags = il.get("tags") if isinstance(il.get("tags"), list) else []
+            tags = " ".join(t.get("name", "") for t in il_tags
+                            if isinstance(t, dict) and t.get("name"))
             base = dict(
                 site=site, tags=tags, rating="r18" if il.get("x_restrict") else "s",
                 title=il.get("title", ""),
@@ -428,16 +458,24 @@ class PixivEngine(Engine):
                 width=int(il.get("width") or 0), height=int(il.get("height") or 0),
                 source=f"https://www.pixiv.net/artworks/{il.get('id')}",
             )
+            illust_preview = (il.get("image_urls") or {}).get("square_medium") \
+                or (il.get("image_urls") or {}).get("medium") or ""
             if il.get("page_count", 1) > 1:
                 for idx, mp in enumerate(il.get("meta_pages", [])):
-                    url = (mp.get("image_urls") or {}).get("original")
+                    if not isinstance(mp, dict):
+                        continue
+                    iu = mp.get("image_urls") or {}
+                    url = iu.get("original")
                     if url:
-                        posts.append(Post(id=f"{il['id']}_p{idx}", url=url, **base))
+                        posts.append(Post(id=f"{il['id']}_p{idx}", url=url,
+                                          preview_url=iu.get("square_medium") or illust_preview,
+                                          **base))
             else:
                 url = ((il.get("meta_single_page") or {}).get("original_image_url")
                        or (il.get("image_urls") or {}).get("large"))
                 if url:
-                    posts.append(Post(id=f"{il['id']}_p0", url=url, **base))
+                    posts.append(Post(id=f"{il['id']}_p0", url=url,
+                                      preview_url=illust_preview, **base))
         return posts
 
 

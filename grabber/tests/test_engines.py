@@ -175,6 +175,33 @@ def test_pixiv_login_url_has_valid_pkce_challenge():
     assert q["code_challenge"] == [expected]
 
 
+def test_engines_survive_malformed_payloads():
+    # Regression for "'str' object has no attribute 'get'": error objects,
+    # lists of non-dicts, bare strings, HTML, and empty bodies must all yield [].
+    from grabber.engines import ENGINES
+    bad = [b'{"success":false}', b'["a","b"]', b'"x"', b'<html>403</html>', b'', b'null']
+    for name, eng in ENGINES.items():
+        if name == "gelbooru-xml":
+            continue
+        for body in bad:
+            out = eng.parse(body, name)
+            assert isinstance(out, list) and out == []
+
+
+def test_preview_urls_populated():
+    body = json.dumps([{"id": 1, "file_url": "http://x/a.png",
+                        "preview_url": "http://x/thumb.png", "md5": "m"}]).encode()
+    assert MoebooruEngine().parse(body, "yandere")[0].preview_url == "http://x/thumb.png"
+
+
+def test_sankaku_defaults_empty_tags_and_uses_browser_headers():
+    eng = SankakuEngine()
+    url = eng.build_url("https://sankakuapi.com", [], 1, 40, {})
+    assert "tags=recent" in url  # empty tags -> harmless default (avoids 403)
+    h = eng.headers()
+    assert "Mozilla" in h["User-Agent"] and "Referer" in h
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

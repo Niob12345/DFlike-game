@@ -31,6 +31,7 @@ class Post:
     height: int = 0
     source: str = ""
     title: str = ""
+    preview_url: str = ""   # small thumbnail used for the preview grid
     extra: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
