@@ -44,10 +44,11 @@ Run `python -m grabber --list-sites` for the live list.
 
 ### Login / API keys
 
-Several sites need credentials. In the GUI use the **Логин / User ID / API-ключ**
-fields (button **«Где взять ключ?»** explains each); on the CLI use `--user`,
-`--user-id`, `--api-key` (or env `GRABBER_USER` / `GRABBER_USER_ID` /
-`GRABBER_API_KEY`).
+Several sites need credentials. In the GUI open the **«Логины / ключи»** tab —
+every site has its own Login / User ID / API-key row with a hint; press
+**Сохранить** and they persist to `~/.grabber_credentials.json` and are applied
+per-site automatically. On the CLI use `--user`, `--user-id`, `--api-key` (or
+env `GRABBER_USER` / `GRABBER_USER_ID` / `GRABBER_API_KEY`).
 
 | Site | What to enter |
 |------|---------------|

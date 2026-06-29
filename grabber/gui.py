@@ -19,6 +19,7 @@ import os
 import queue
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 try:
     import tkinter as tk
@@ -34,6 +35,7 @@ try:
 except Exception:  # pragma: no cover - Pillow optional
     _HAS_PIL = False
 
+from . import credentials
 from .downloader import (GrabOptions, build_session, download_post, fetch_bytes,
                          resolve_subfolder, search)
 from .sites import load_sites
@@ -137,6 +139,8 @@ class GrabberGUI:
         self.root.minsize(820, 560)
 
         self.sites = load_sites()
+        self.creds = credentials.load()   # {site: {user, user_id, api_key}}
+        self.cred_vars = {}               # site -> {field: StringVar} (logins tab)
         self.events: "queue.Queue[tuple]" = queue.Queue()
         self.cancel = threading.Event()
 
@@ -174,10 +178,13 @@ class GrabberGUI:
         self.nb = nb
         self.tab_search = ttk.Frame(nb)
         self.tab_dl = ttk.Frame(nb)
+        self.tab_login = ttk.Frame(nb)
         nb.add(self.tab_search, text="  Поиск  ")
         nb.add(self.tab_dl, text="  Загрузки  ")
+        nb.add(self.tab_login, text="  Логины / ключи  ")
         self._build_search(self.tab_search)
         self._build_downloads(self.tab_dl)
+        self._build_logins(self.tab_login)
 
     def _build_search(self, frm):
         pad = {"padx": 6, "pady": 4}
@@ -216,20 +223,11 @@ class GrabberGUI:
         ttk.Checkbutton(opts, text="Подпапка по тегу", variable=self.var_subfolder).pack(side="left", padx=(0, 12))
         ttk.Checkbutton(opts, text="Без дублей", variable=self.var_dedup).pack(side="left")
 
-        # auth
+        # auth note (actual per-site credentials live on the "Логины / ключи" tab)
         auth = ttk.Frame(frm)
         auth.pack(fill="x", **pad)
-        self.var_user = tk.StringVar()
-        self.var_userid = tk.StringVar()
-        self.var_key = tk.StringVar()
-        ttk.Label(auth, text="Логин:").pack(side="left")
-        ttk.Entry(auth, textvariable=self.var_user, width=12).pack(side="left", padx=(2, 8))
-        ttk.Label(auth, text="User ID:").pack(side="left")
-        ttk.Entry(auth, textvariable=self.var_userid, width=8).pack(side="left", padx=(2, 8))
-        ttk.Label(auth, text="API-ключ / токен:").pack(side="left")
-        ttk.Entry(auth, textvariable=self.var_key, width=24, show="•").pack(side="left", padx=2)
-        ttk.Button(auth, text="Pixiv login…", command=self._pixiv_login).pack(side="left", padx=6)
-        ttk.Button(auth, text="Где взять ключ?", command=self._auth_help).pack(side="left", padx=2)
+        ttk.Label(auth, text="🔑 Ключи и логины для сайтов (rule34, sankaku, pixiv …) "
+                  "задаются на вкладке «Логины / ключи».").pack(side="left")
 
         # sites (multi-select)
         sites_box = ttk.LabelFrame(frm, text="Сайты для поиска (можно несколько)")
@@ -295,6 +293,59 @@ class GrabberGUI:
         self.dl_list = ScrollFrame(frm)
         self.dl_list.pack(fill="both", expand=True, padx=8, pady=(2, 8))
 
+    def _build_logins(self, frm):
+        top = ttk.Frame(frm)
+        top.pack(fill="x", padx=8, pady=6)
+        ttk.Label(top, wraplength=820, justify="left",
+                  text="Логины и ключи по сайтам. Заполни нужные поля и нажми «Сохранить» — "
+                       "хранится локально (~/.grabber_credentials.json) и подставляется "
+                       "автоматически. Каждый сайт берёт свои поля.").pack(side="left")
+        ttk.Button(top, text="💾 Сохранить", style="Big.TButton",
+                   command=self._save_creds).pack(side="right")
+
+        hdr = ttk.Frame(frm)
+        hdr.pack(fill="x", padx=10)
+        for txt, w in (("Сайт", 12), ("Логин", 16), ("User ID", 10), ("API-ключ / токен", 30)):
+            ttk.Label(hdr, text=txt, width=w).pack(side="left", padx=2)
+
+        sf = ScrollFrame(frm)
+        sf.pack(fill="both", expand=True, padx=8, pady=(2, 8))
+        # auth-needing sites first, then the rest
+        order = ["rule34", "gelbooru", "sankaku", "pixiv", "danbooru", "e621",
+                 "e926", "yandere", "konachan", "derpibooru", "furbooru"]
+        ordered = [s for s in order if s in self.sites] + \
+                  [s for s in sorted(self.sites) if s not in order]
+        for name in ordered:
+            saved = self.creds.get(name, {})
+            vars_ = {f: tk.StringVar(value=saved.get(f, "")) for f in credentials.FIELDS}
+            self.cred_vars[name] = vars_
+            rowf = ttk.Frame(sf.inner)
+            rowf.pack(fill="x", pady=(4, 0))
+            ttk.Label(rowf, text=name, width=12).pack(side="left", padx=2)
+            ttk.Entry(rowf, textvariable=vars_["user"], width=16).pack(side="left", padx=2)
+            ttk.Entry(rowf, textvariable=vars_["user_id"], width=10).pack(side="left", padx=2)
+            ttk.Entry(rowf, textvariable=vars_["api_key"], width=32, show="•").pack(side="left", padx=2)
+            if name == "pixiv":
+                ttk.Button(rowf, text="Pixiv login", command=self._pixiv_login).pack(side="left", padx=4)
+            hint = credentials.HINTS.get(name)
+            if hint:
+                ttk.Label(sf.inner, text="      " + hint, foreground="#666",
+                          font=("", 9)).pack(fill="x", anchor="w")
+
+    def _save_creds(self, silent=False):
+        data = {}
+        for name, vars_ in self.cred_vars.items():
+            vals = {f: vars_[f].get().strip() for f in credentials.FIELDS}
+            if any(vals.values()):
+                data[name] = {k: v for k, v in vals.items() if v}
+        self.creds = data
+        ok = credentials.save(data)
+        if not silent:
+            if ok:
+                messagebox.showinfo("Логины", f"Сохранено: {credentials.path()}")
+            else:
+                messagebox.showerror("Логины", "Не удалось сохранить файл.")
+
     # ---- small helpers ---------------------------------------------------
     def _browse(self):
         d = filedialog.askdirectory()
@@ -307,30 +358,12 @@ class GrabberGUI:
         except (ValueError, tk.TclError):
             return default
 
-    def _auth(self):
-        # Separate fields so each engine can pick what it needs:
-        #   danbooru/e621 -> user + api_key;  moebooru -> user + api_key(hash)
-        #   gelbooru/rule34 -> user_id + api_key;  sankaku/pixiv -> api_key
-        return {k: v for k, v in (("user", self.var_user.get()),
-                                  ("user_id", self.var_userid.get()),
-                                  ("api_key", self.var_key.get())) if v}
-
-    def _auth_help(self):
-        messagebox.showinfo(
-            "Как залогиниться / где взять ключ",
-            "rule34 / gelbooru: нужен API key + User ID.\n"
-            "  Настройки аккаунта -> Options -> API access credentials\n"
-            "  (rule34: https://rule34.xxx/index.php?page=account&s=options).\n"
-            "  Логин оставь пустым, заполни User ID и API-ключ.\n\n"
-            "danbooru: Логин = имя пользователя, API-ключ = из профиля (API Key).\n\n"
-            "e621: Логин = имя пользователя, API-ключ = из Account -> Manage API Access.\n\n"
-            "yande.re / konachan: Логин = имя, API-ключ = password hash.\n\n"
-            "sankaku: нужен Bearer-токен (после входа в браузере: DevTools -> "
-            "Network -> любой запрос к API -> заголовок Authorization: Bearer XXX). "
-            "Вставь XXX в поле API-ключ.\n\n"
-            "pixiv: жми кнопку «Pixiv login…».")
+    def _auth_for(self, site_name):
+        """Per-site credentials (safe to read from any thread — plain dict)."""
+        return credentials.for_site(self.creds, site_name)
 
     def _opts(self, limit):
+        # No auth here — it's injected per-site (each site has its own login).
         score = self.var_score.get().strip()
         return GrabOptions(
             tags=self.var_tags.get().split(),
@@ -340,7 +373,6 @@ class GrabberGUI:
             tag_mode=self.var_tagmode.get(),
             tag_subfolder=self.var_subfolder.get(),
             dedup=self.var_dedup.get(),
-            auth=self._auth(),
         )
 
     def _selected_sites(self):
@@ -381,14 +413,15 @@ class GrabberGUI:
             if self.cancel.is_set():
                 break
             site = self.sites[name]
+            site_opts = replace(opts, auth=self._auth_for(name))  # per-site login
             try:
-                client, dl_headers = build_session(site, opts)
+                client, dl_headers = build_session(site, site_opts)
                 self.clients[name] = (client, dl_headers)
             except Exception as exc:  # e.g. pixiv without token
-                self.events.put(("site_result", name, f"ошибка: {exc}"))
+                self.events.put(("site_result", name, f"ошибка: {_friendly_err(exc)}"))
                 continue
             try:
-                posts = search(site, opts, cancel=self.cancel)
+                posts = search(site, site_opts, cancel=self.cancel)
             except Exception as exc:  # noqa: BLE001
                 self.events.put(("site_result", name, f"ошибка: {_friendly_err(exc)}"))
                 continue
@@ -439,14 +472,15 @@ class GrabberGUI:
             if self.cancel.is_set():
                 break
             site = self.sites[name]
+            site_opts = replace(opts, auth=self._auth_for(name))  # per-site login
             try:
                 if name not in self.clients:
-                    self.clients[name] = build_session(site, opts)
+                    self.clients[name] = build_session(site, site_opts)
             except Exception as exc:  # noqa: BLE001
                 self.events.put(("site_result", name, f"ошибка: {_friendly_err(exc)}"))
                 continue
             try:
-                posts = search(site, opts, cancel=self.cancel)
+                posts = search(site, site_opts, cancel=self.cancel)
             except Exception as exc:  # noqa: BLE001
                 self.events.put(("site_result", name, f"ошибка: {_friendly_err(exc)}"))
                 continue
@@ -517,7 +551,7 @@ class GrabberGUI:
         client, dl_headers = self.clients.get(post.site, (None, None))
         if client is None:
             try:
-                client, dl_headers = build_session(site, opts)
+                client, dl_headers = build_session(site, replace(opts, auth=self._auth_for(post.site)))
                 self.clients[post.site] = (client, dl_headers)
             except Exception as exc:  # noqa: BLE001
                 self.events.put(("dl_status", i, "fail"))
@@ -562,10 +596,13 @@ class GrabberGUI:
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("Pixiv login", f"Не получилось: {exc}")
             return
-        self.var_key.set(token)
+        # Fill the pixiv api_key field on the logins tab and persist it.
+        if "pixiv" in self.cred_vars:
+            self.cred_vars["pixiv"]["api_key"].set(token)
+        self._save_creds(silent=True)
         if "pixiv" in self.var_sites:
             self.var_sites["pixiv"].set(True)
-        messagebox.showinfo("Pixiv login", "Готово — refresh-токен подставлен.")
+        messagebox.showinfo("Pixiv login", "Готово — refresh-токен сохранён на вкладке «Логины».")
 
     # ---- shared ----------------------------------------------------------
     def _stop(self):
