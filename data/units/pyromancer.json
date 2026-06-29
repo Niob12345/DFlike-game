@@ -1,0 +1,14 @@
+{
+  "id": "pyromancer",
+  "name": "Pyromancer",
+  "role": "special",
+  "maxHp": 110,
+  "attack": 62,
+  "damageType": "fire",
+  "penetration": 0.1,
+  "attackRange": 3,
+  "attackInterval": 1.6,
+  "moveSpeed": 0.0,
+  "blockCount": 0,
+  "deployCost": 9
+}

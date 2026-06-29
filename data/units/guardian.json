@@ -1,0 +1,16 @@
+{
+  "id": "guardian",
+  "name": "Guardian",
+  "role": "tank",
+  "maxHp": 420,
+  "attack": 18,
+  "damageType": "slashing",
+  "armor": 12,
+  "blockChance": 0.15,
+  "blockAmount": 8,
+  "attackRange": 1,
+  "attackInterval": 1.2,
+  "moveSpeed": 0.0,
+  "blockCount": 2,
+  "deployCost": 8
+}

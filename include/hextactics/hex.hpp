@@ -1,0 +1,113 @@
+// hex.hpp — hexagonal grid coordinate math (TЗ §2.1).
+//
+// Uses axial coordinates (q, r) for storage and cube coordinates (x, y, z) for
+// algorithms, following the standard reference at redblobgames.com/grids/hexagons.
+// All map logic — distance, neighbours, line-of-sight, ranges — builds on this.
+#pragma once
+#include <cstdint>
+#include <cstdlib>
+#include <vector>
+#include <cmath>
+#include <functional>
+
+namespace ht {
+
+// Axial hex coordinate. The implicit third cube axis is s = -q - r.
+struct Hex {
+    int q = 0;
+    int r = 0;
+
+    constexpr Hex() = default;
+    constexpr Hex(int q_, int r_) : q(q_), r(r_) {}
+
+    constexpr int s() const { return -q - r; }
+
+    bool operator==(const Hex& o) const { return q == o.q && r == o.r; }
+    bool operator!=(const Hex& o) const { return !(*this == o); }
+    Hex operator+(const Hex& o) const { return Hex(q + o.q, r + o.r); }
+    Hex operator-(const Hex& o) const { return Hex(q - o.q, r - o.r); }
+};
+
+// The six axial direction vectors, ordered clockwise from "east".
+inline const std::vector<Hex>& hexDirections() {
+    static const std::vector<Hex> dirs = {
+        Hex(+1, 0), Hex(+1, -1), Hex(0, -1),
+        Hex(-1, 0), Hex(-1, +1), Hex(0, +1)
+    };
+    return dirs;
+}
+
+// Neighbour in one of the six directions (0..5).
+inline Hex hexNeighbor(const Hex& h, int dir) {
+    const auto& d = hexDirections();
+    return h + d[((dir % 6) + 6) % 6];
+}
+
+// All six neighbours of a hex.
+inline std::vector<Hex> hexNeighbors(const Hex& h) {
+    std::vector<Hex> out;
+    out.reserve(6);
+    for (int d = 0; d < 6; ++d) out.push_back(hexNeighbor(h, d));
+    return out;
+}
+
+// Manhattan-on-cube distance between two hexes.
+inline int hexDistance(const Hex& a, const Hex& b) {
+    int dq = std::abs(a.q - b.q);
+    int dr = std::abs(a.r - b.r);
+    int ds = std::abs(a.s() - b.s());
+    return (dq + dr + ds) / 2;
+}
+
+// Linear interpolation in cube space, rounded back to the nearest hex.
+inline Hex hexRound(double q, double r) {
+    double s = -q - r;
+    long rq = std::lround(q), rr = std::lround(r), rs = std::lround(s);
+    double dq = std::abs(rq - q), dr = std::abs(rr - r), ds = std::abs(rs - s);
+    if (dq > dr && dq > ds) rq = -rr - rs;
+    else if (dr > ds)       rr = -rq - rs;
+    return Hex((int)rq, (int)rr);
+}
+
+// The hexes a straight line crosses from a to b, inclusive. Used for
+// line-of-sight checks against blocking terrain (TЗ §2.1 — visibility/LOS).
+inline std::vector<Hex> hexLine(const Hex& a, const Hex& b) {
+    int n = hexDistance(a, b);
+    std::vector<Hex> out;
+    out.reserve(n + 1);
+    if (n == 0) { out.push_back(a); return out; }
+    // Nudge the endpoints off-lattice to avoid ambiguous edge crossings.
+    for (int i = 0; i <= n; ++i) {
+        double t = (double)i / (double)n;
+        double q = a.q + (b.q - a.q) * t + 1e-6;
+        double r = a.r + (b.r - a.r) * t + 1e-6;
+        out.push_back(hexRound(q, r));
+    }
+    return out;
+}
+
+// All hexes within `radius` steps of the centre (inclusive).
+inline std::vector<Hex> hexRange(const Hex& center, int radius) {
+    std::vector<Hex> out;
+    for (int dq = -radius; dq <= radius; ++dq) {
+        int lo = std::max(-radius, -dq - radius);
+        int hi = std::min(radius, -dq + radius);
+        for (int dr = lo; dr <= hi; ++dr)
+            out.push_back(Hex(center.q + dq, center.r + dr));
+    }
+    return out;
+}
+
+// Hash so Hex can key unordered containers.
+struct HexHash {
+    size_t operator()(const Hex& h) const {
+        // Pack the two 32-bit coords into one 64-bit value, then mix.
+        uint64_t x = (uint64_t)(uint32_t)h.q;
+        uint64_t y = (uint64_t)(uint32_t)h.r;
+        uint64_t k = x * 0x9E3779B97F4A7C15ull ^ (y + 0x165667B19E3779F9ull);
+        k ^= k >> 29; k *= 0xBF58476D1CE4E5B9ull; k ^= k >> 32;
+        return (size_t)k;
+    }
+};
+
+} // namespace ht

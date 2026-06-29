@@ -1,0 +1,395 @@
+{
+  "name": "Breach at Verge Pass",
+  "tiles": [
+    {
+      "q": 0,
+      "r": 0,
+      "terrain": "plain"
+    },
+    {
+      "q": 0,
+      "r": 1,
+      "terrain": "plain"
+    },
+    {
+      "q": 0,
+      "r": 2,
+      "terrain": "plain"
+    },
+    {
+      "q": 0,
+      "r": 3,
+      "terrain": "plain"
+    },
+    {
+      "q": 0,
+      "r": 4,
+      "terrain": "plain"
+    },
+    {
+      "q": 1,
+      "r": 0,
+      "terrain": "plain"
+    },
+    {
+      "q": 1,
+      "r": 1,
+      "terrain": "plain"
+    },
+    {
+      "q": 1,
+      "r": 2,
+      "terrain": "plain"
+    },
+    {
+      "q": 1,
+      "r": 3,
+      "terrain": "plain"
+    },
+    {
+      "q": 1,
+      "r": 4,
+      "terrain": "plain"
+    },
+    {
+      "q": 2,
+      "r": 0,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 2,
+      "r": 1,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 2,
+      "r": 2,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 2,
+      "r": 3,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 2,
+      "r": 4,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 3,
+      "r": 0,
+      "terrain": "plain"
+    },
+    {
+      "q": 3,
+      "r": 1,
+      "terrain": "forest"
+    },
+    {
+      "q": 3,
+      "r": 2,
+      "terrain": "plain"
+    },
+    {
+      "q": 3,
+      "r": 3,
+      "terrain": "forest"
+    },
+    {
+      "q": 3,
+      "r": 4,
+      "terrain": "plain"
+    },
+    {
+      "q": 4,
+      "r": 0,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 4,
+      "r": 1,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 4,
+      "r": 2,
+      "terrain": "forest",
+      "deployable": true
+    },
+    {
+      "q": 4,
+      "r": 3,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 4,
+      "r": 4,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 5,
+      "r": 0,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 5,
+      "r": 1,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 5,
+      "r": 2,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 5,
+      "r": 3,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 5,
+      "r": 4,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 6,
+      "r": 0,
+      "terrain": "obstacle"
+    },
+    {
+      "q": 6,
+      "r": 1,
+      "terrain": "obstacle"
+    },
+    {
+      "q": 6,
+      "r": 2,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 6,
+      "r": 3,
+      "terrain": "obstacle"
+    },
+    {
+      "q": 6,
+      "r": 4,
+      "terrain": "obstacle"
+    },
+    {
+      "q": 7,
+      "r": 0,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 7,
+      "r": 1,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 7,
+      "r": 2,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 7,
+      "r": 3,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 7,
+      "r": 4,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 8,
+      "r": 0,
+      "terrain": "plain"
+    },
+    {
+      "q": 8,
+      "r": 1,
+      "terrain": "forest"
+    },
+    {
+      "q": 8,
+      "r": 2,
+      "terrain": "plain"
+    },
+    {
+      "q": 8,
+      "r": 3,
+      "terrain": "forest"
+    },
+    {
+      "q": 8,
+      "r": 4,
+      "terrain": "plain"
+    },
+    {
+      "q": 9,
+      "r": 0,
+      "terrain": "mountain",
+      "deployable": true
+    },
+    {
+      "q": 9,
+      "r": 1,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 9,
+      "r": 2,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 9,
+      "r": 3,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 9,
+      "r": 4,
+      "terrain": "mountain",
+      "deployable": true
+    },
+    {
+      "q": 10,
+      "r": 0,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 10,
+      "r": 1,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 10,
+      "r": 2,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 10,
+      "r": 3,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 10,
+      "r": 4,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 11,
+      "r": 0,
+      "terrain": "plain"
+    },
+    {
+      "q": 11,
+      "r": 1,
+      "terrain": "plain"
+    },
+    {
+      "q": 11,
+      "r": 2,
+      "terrain": "plain"
+    },
+    {
+      "q": 11,
+      "r": 3,
+      "terrain": "plain"
+    },
+    {
+      "q": 11,
+      "r": 4,
+      "terrain": "plain"
+    }
+  ],
+  "mission": {
+    "name": "Hold the Pass",
+    "goal": {
+      "q": 11,
+      "r": 2
+    },
+    "lives": 3,
+    "deployPoints": 32,
+    "spawns": [
+      {
+        "time": 1.0,
+        "unit": "raider",
+        "at": {
+          "q": 0,
+          "r": 2
+        }
+      },
+      {
+        "time": 4.0,
+        "unit": "raider",
+        "at": {
+          "q": 0,
+          "r": 2
+        }
+      },
+      {
+        "time": 7.0,
+        "unit": "raider",
+        "at": {
+          "q": 0,
+          "r": 2
+        }
+      },
+      {
+        "time": 11.0,
+        "unit": "brute",
+        "at": {
+          "q": 0,
+          "r": 2
+        }
+      },
+      {
+        "time": 14.0,
+        "unit": "raider",
+        "at": {
+          "q": 0,
+          "r": 2
+        }
+      },
+      {
+        "time": 18.0,
+        "unit": "brute",
+        "at": {
+          "q": 0,
+          "r": 2
+        }
+      }
+    ]
+  }
+}

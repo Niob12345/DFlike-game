@@ -1,0 +1,14 @@
+{
+  "id": "raider",
+  "name": "Raider",
+  "role": "dps",
+  "maxHp": 130,
+  "attack": 22,
+  "damageType": "slashing",
+  "armor": 3,
+  "attackRange": 1,
+  "attackInterval": 1.1,
+  "moveSpeed": 2.2,
+  "blockCount": 0,
+  "deployCost": 0
+}

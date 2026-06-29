@@ -1,0 +1,12 @@
+{
+  "// note": "Damage catalogue. Add new types here without touching engine code.",
+  "damageTypes": [
+    { "id": "piercing",    "physical": true,  "display": "Piercing" },
+    { "id": "slashing",    "physical": true,  "display": "Slashing" },
+    { "id": "bludgeoning", "physical": true,  "display": "Bludgeoning" },
+    { "id": "arcane",      "physical": false, "display": "Arcane" },
+    { "id": "fire",        "physical": false, "display": "Fire" },
+    { "id": "ice",         "physical": false, "display": "Ice" },
+    { "id": "lightning",   "physical": false, "display": "Lightning" }
+  ]
+}
