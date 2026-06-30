@@ -33,6 +33,10 @@ class GrabOptions:
     subfolder_tag: str = ""       # which tag names the subfolder ("" = first tag)
     dedup: bool = True            # skip images already present in the folder (by md5)
     blacklist: List[str] = field(default_factory=list)  # skip posts having any of these tags
+    # Update mode: stop paginating after this many consecutive already-present
+    # posts (booru lists newest-first, so once we hit a run of known images the
+    # rest are older and already downloaded). 0 disables early-stop.
+    stop_after_known: int = 0
     dry_run: bool = False
     verbose: bool = False
     auth: dict = field(default_factory=dict)
@@ -95,7 +99,8 @@ ProgressCB = Callable[[dict], None]
 
 
 def _iter_posts(site: Site, client: HttpClient, opts: GrabOptions,
-                progress: Optional[ProgressCB], cancel: threading.Event) -> Iterable[Post]:
+                progress: Optional[ProgressCB], cancel: threading.Event,
+                index: "Optional[DedupIndex]" = None) -> Iterable[Post]:
     """Yield posts page by page, applying score filtering and the global limit."""
     engine = site.engine
     limit = opts.per_page or engine.default_limit
@@ -105,6 +110,8 @@ def _iter_posts(site: Site, client: HttpClient, opts: GrabOptions,
     yielded = 0
     seen = set()
     blacklist = {t.lower() for t in (opts.blacklist or []) if t}
+    early_stop = opts.stop_after_known and index is not None
+    consec_known = 0
 
     while not cancel.is_set():
         if opts.max_pages and pages_fetched >= opts.max_pages:
@@ -124,6 +131,14 @@ def _iter_posts(site: Site, client: HttpClient, opts: GrabOptions,
             if p.dedup_key in seen:
                 continue
             seen.add(p.dedup_key)
+            # Update mode: skip already-present images and stop once we've seen a
+            # long run of them (newest-first => the rest are older & already had).
+            if early_stop and index.contains(p.md5):
+                consec_known += 1
+                if consec_known >= opts.stop_after_known:
+                    return
+                continue
+            consec_known = 0
             if opts.min_score is not None and p.score < opts.min_score:
                 continue
             if blacklist:
@@ -236,7 +251,7 @@ def grab(site: Site, opts: GrabOptions, *, progress: Optional[ProgressCB] = None
         # --limit requires. Backpressure keeps the queue bounded.
         with ThreadPoolExecutor(max_workers=opts.concurrency) as pool:
             futures = {}
-            for post in _iter_posts(site, client, opts, progress, cancel):
+            for post in _iter_posts(site, client, opts, progress, cancel, index):
                 with lock:
                     result.found += 1
                 fut = pool.submit(_download_one, client, post, opts, output_dir,
@@ -335,6 +350,7 @@ def download_post(client: HttpClient, post: Post, dest_path: str, dl_headers: di
 
 def update_library(sites: List[Site], root: str, opts: GrabOptions, *,
                    recursive: bool = True, progress=None, auth_for=None,
+                   folder_workers: int = 6,
                    cancel: Optional[threading.Event] = None) -> GrabResult:
     """Update an existing archive of per-tag folders.
 
@@ -353,18 +369,22 @@ def update_library(sites: List[Site], root: str, opts: GrabOptions, *,
     if progress:
         progress({"type": "scan", "folders": len(folders)})
     overall = GrabResult()
-    for tag_name, folder in folders:
+    lock = threading.Lock()
+
+    def do_folder(tag_name, folder):
         if cancel.is_set():
-            break
+            return
         tag = tag_name.strip().replace(" ", "_")
         if not tag:
-            continue
+            return
         if progress:
             progress({"type": "folder_start", "tag": tag, "folder": folder})
         # Hash existing files once per folder; share the index across all sites.
         idx = DedupIndex(folder).load().scan_content()
-        fopts = replace(opts, tags=[tag], output=folder,
-                        tag_subfolder=False, dedup=True)
+        # Early-stop pagination: once we hit a run of already-present images we
+        # stop — incremental updates then only fetch the newest page(s).
+        fopts = replace(opts, tags=[tag], output=folder, tag_subfolder=False,
+                        dedup=True, stop_after_known=opts.stop_after_known or 60)
         added = 0
         for site in sites:
             if cancel.is_set():
@@ -373,14 +393,23 @@ def update_library(sites: List[Site], root: str, opts: GrabOptions, *,
             try:
                 r = grab(site, sopts, progress=progress, cancel=cancel, index=idx)
                 added += r.downloaded
-                overall.downloaded += r.downloaded
-                overall.skipped += r.skipped
-                overall.duplicates += r.duplicates
-                overall.failed += r.failed
+                with lock:
+                    overall.downloaded += r.downloaded
+                    overall.skipped += r.skipped
+                    overall.duplicates += r.duplicates
+                    overall.failed += r.failed
             except Exception as exc:  # noqa: BLE001
                 if progress:
                     progress({"type": "folder_error", "tag": tag, "error": str(exc)})
         idx.save()
         if progress:
             progress({"type": "folder_done", "tag": tag, "folder": folder, "added": added})
+
+    # Process folders in parallel — most do a single request thanks to
+    # early-stop, so this turns a long sequential crawl into a quick sweep.
+    workers = max(1, min(folder_workers, len(folders))) if folders else 1
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = [pool.submit(do_folder, n, f) for n, f in folders]
+        for fu in futs:
+            fu.result()
     return overall

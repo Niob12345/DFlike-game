@@ -172,16 +172,22 @@ re-hash unchanged files.
 A Tkinter GUI ships in the box — run `python -m grabber --gui`, or build a
 standalone executable with PyInstaller. See [`../DESKTOP.md`](../DESKTOP.md).
 
-The GUI has two tabs:
+Settings (output folder, limit, blacklist, selected sites, tagging mode, update
+options, …) are **saved between sessions** in `~/.grabber_settings.json`;
+logins/keys persist in `~/.grabber_credentials.json`.
+
+The GUI has these tabs:
 
 * **Поиск (Search)** — type tags, tick one or more **sites**, and hit *Найти /
   превью*. It loads each selected site and shows **preview thumbnails** of the
   matches (so you can confirm before downloading), then *Добавить в загрузки*
   pushes them into the queue. Preview thumbnails need Pillow (bundled in the
   built .exe).
-* **Загрузки (Downloads)** — every image is a **row** with a status symbol
-  (`○` not downloaded · `⟳` downloading · `✓` done · `✗` failed) and its own
-  **progress bar**. *Скачать всё* starts the queue; *Стоп* cancels.
+* **Загрузки (Downloads)** — grouped into **jobs** (one row per tag-query ×
+  site, e.g. "rule34 · masami_chie — 320/812"), so the view stays fast even with
+  tens of thousands of images. Click a job to see its images below (capped).
+  *Скачать всё* starts everything; a big live **скачано X / N** counter and bar
+  show overall progress.
 
 Other niceties: larger fonts, a working **right-click menu** (cut/copy/paste/
 select-all) in every text field, and a **Pixiv login…** button that runs the

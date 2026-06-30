@@ -35,7 +35,7 @@ try:
 except Exception:  # pragma: no cover - Pillow optional
     _HAS_PIL = False
 
-from . import credentials
+from . import credentials, settings
 from .downloader import (GrabOptions, build_session, download_post, fetch_bytes,
                          resolve_subfolder, search, update_library)
 from .sites import load_sites
@@ -147,17 +147,62 @@ class GrabberGUI:
 
         self.results = []          # list[Post] from the last search
         self._thumbs = {}          # keep PhotoImage refs alive
-        self.dl_items = []         # queue rows: list[dict]
-        self._queued_keys = set()  # site:id already in the queue (dedup)
-        self._dl_cnt = {"done": 0, "fail": 0, "active": 0}  # incremental counters
+        self.jobs = []             # download jobs: list[dict] (tag-query × site)
+        self._dl_cnt = {"done": 0, "fail": 0, "active": 0, "total": 0}  # incremental
         self._upd_added = self._upd_total = self._upd_done_folders = 0
         self.clients = {}          # site name -> (HttpClient, dl_headers)
         self.dl_worker = None
 
+        self.cfg = settings.load()
         self._make_fonts()
         self._build()
         install_context_menu(self.root)
+        self._apply_settings()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(80, self._drain)
+
+    # ---- settings persistence --------------------------------------------
+    def _apply_settings(self):
+        c = self.cfg
+        if not c:
+            return
+        def setv(var, key, cast=str):
+            if key in c and hasattr(self, var):
+                try:
+                    getattr(self, var).set(cast(c[key]))
+                except Exception:
+                    pass
+        setv("var_tags", "tags"); setv("var_out", "output")
+        setv("var_limit", "limit", str); setv("var_score", "score")
+        setv("var_tagmode", "tagmode"); setv("var_blacklist", "blacklist")
+        setv("var_subfolder", "subfolder", bool); setv("var_dedup", "dedup", bool)
+        setv("var_recursive", "recursive", bool); setv("var_lib", "lib")
+        sel = c.get("sites")
+        if isinstance(sel, list) and getattr(self, "var_sites", None):
+            for n, v in self.var_sites.items():
+                v.set(n in sel)
+
+    def _collect_settings(self):
+        def g(var, default=""):
+            return getattr(self, var).get() if hasattr(self, var) else default
+        return {
+            "tags": g("var_tags"), "output": g("var_out"), "limit": g("var_limit"),
+            "score": g("var_score"), "tagmode": g("var_tagmode"),
+            "blacklist": g("var_blacklist"),
+            "subfolder": bool(g("var_subfolder", False)), "dedup": bool(g("var_dedup", True)),
+            "recursive": bool(g("var_recursive", True)), "lib": g("var_lib"),
+            "sites": [n for n, v in self.var_sites.items() if v.get()],
+        }
+
+    def _save_settings(self):
+        try:
+            settings.save(self._collect_settings())
+        except Exception:
+            pass
+
+    def _on_close(self):
+        self._save_settings()
+        self.root.destroy()
 
     # ---- fonts (bigger everywhere) ---------------------------------------
     def _make_fonts(self):
@@ -305,18 +350,38 @@ class GrabberGUI:
         self.var_dl_status = tk.StringVar(value="очередь пуста")
         ttk.Label(bar, textvariable=self.var_dl_status, style="Status.TLabel").pack(side="right")
 
-        # A single virtualized Treeview scales to thousands of rows smoothly
-        # (the old per-row Frame+Progressbar approach lagged badly past ~1k).
+        # Top: one row per DOWNLOAD JOB (a tag-query × site), with aggregate
+        # progress. This is the compact overview that stays fast even when the
+        # jobs together hold tens of thousands of images.
+        ttk.Label(frm, text="Загрузки (тег × сайт):").pack(anchor="w", padx=10)
+        jwrap = ttk.Frame(frm)
+        jwrap.pack(fill="both", expand=True, padx=8, pady=(2, 4))
+        jcols = ("st", "site", "tags", "prog")
+        jt = ttk.Treeview(jwrap, columns=jcols, show="headings", height=8)
+        for c, t, w, a in (("st", "", 44, "center"), ("site", "Сайт", 110, "w"),
+                           ("tags", "Теги", 460, "w"), ("prog", "Готово", 150, "center")):
+            jt.heading(c, text=t)
+            jt.column(c, width=w, anchor=a, stretch=(c == "tags"))
+        jvsb = ttk.Scrollbar(jwrap, orient="vertical", command=jt.yview)
+        jt.configure(yscrollcommand=jvsb.set)
+        jvsb.pack(side="right", fill="y")
+        jt.pack(side="left", fill="both", expand=True)
+        jt.tag_configure("done", foreground="#2a7")
+        jt.tag_configure("fail", foreground="#c33")
+        jt.bind("<<TreeviewSelect>>", self._on_job_select)
+        self.jobtree = jt
+
+        # Bottom: images of the SELECTED job only (capped), so this never has to
+        # render all 50k rows at once.
+        ttk.Label(frm, text="Картинки выбранной загрузки:").pack(anchor="w", padx=10)
         wrap = ttk.Frame(frm)
-        wrap.pack(fill="both", expand=True, padx=8, pady=(4, 8))
-        cols = ("st", "file", "prog")
+        wrap.pack(fill="both", expand=True, padx=8, pady=(2, 8))
+        cols = ("st", "file")
         tv = ttk.Treeview(wrap, columns=cols, show="headings")
         tv.heading("st", text="")
         tv.heading("file", text="Файл")
-        tv.heading("prog", text="Прогресс")
         tv.column("st", width=44, anchor="center", stretch=False)
-        tv.column("file", width=620, anchor="w")
-        tv.column("prog", width=130, anchor="center", stretch=False)
+        tv.column("file", width=720, anchor="w")
         vsb = ttk.Scrollbar(wrap, orient="vertical", command=tv.yview)
         tv.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
@@ -324,6 +389,8 @@ class GrabberGUI:
         tv.tag_configure("done", foreground="#2a7")
         tv.tag_configure("fail", foreground="#c33")
         self.tree = tv
+        self._sel_job = None
+        self.IMG_CAP = 2000  # max image rows rendered for a selected job
 
     def _build_update(self, frm):
         ttk.Label(frm, wraplength=920, justify="left",
@@ -380,6 +447,7 @@ class GrabberGUI:
         if not sites:
             messagebox.showwarning("Grabber", "Отметь сайты на вкладке «Поиск».")
             return
+        self._save_settings()
         self.cancel.clear()
         self._upd_added = 0
         self._upd_total = 0
@@ -511,6 +579,7 @@ class GrabberGUI:
         if not tags:
             messagebox.showwarning("Grabber", "Введи хотя бы один тег.")
             return
+        self._save_settings()
         self.cancel.clear()
         self.results = []
         self._thumbs.clear()
@@ -586,6 +655,7 @@ class GrabberGUI:
         if not sites or not tags:
             messagebox.showwarning("Grabber", "Выбери сайт(ы) и введи теги.")
             return
+        self._save_settings()
         self.cancel.clear()
         opts = self._opts(self._int(self.var_limit, 0))  # 0 = all
         self.btn_to_dl.configure(state="disabled")
@@ -594,7 +664,7 @@ class GrabberGUI:
         threading.Thread(target=self._adddl_worker, args=(sites, opts), daemon=True).start()
 
     def _adddl_worker(self, sites, opts):
-        total = 0
+        tagstr = " ".join(opts.tags)
         for name in sites:
             if self.cancel.is_set():
                 break
@@ -616,31 +686,50 @@ class GrabberGUI:
                 self.events.put(("site_result", name, f"ошибка: {_friendly_err(exc)}"))
                 continue
             self.events.put(("site_result", name, f"{len(posts)} в очередь"))
-            for post in posts:
-                if self.cancel.is_set():
-                    break
-                self.events.put(("queue_add", post))
-                total += 1
-        self.events.put(("queue_filled", total))
+            if posts:
+                # One job per (tag-query × site).
+                self.events.put(("job_add", name, tagstr, posts))
+        self.events.put(("queue_filled", 0))
 
-    def _add_one(self, post):
-        key = f"{post.site}:{post.id}"
-        if key in self._queued_keys:
+    def _add_job(self, site, tags, posts):
+        jidx = len(self.jobs)
+        self.jobs.append({"site": site, "tags": tags, "posts": posts,
+                          "statuses": ["queued"] * len(posts),
+                          "done": 0, "fail": 0, "active": 0, "total": len(posts)})
+        self._dl_cnt["total"] += len(posts)
+        self.jobtree.insert("", "end", iid=str(jidx),
+                            values=(SYM["queued"], site, tags, f"0/{len(posts)}"))
+
+    def _on_job_select(self, _evt=None):
+        sel = self.jobtree.selection()
+        if not sel:
             return
-        self._queued_keys.add(key)
-        idx = len(self.dl_items)
-        name = f"{post.site}_{post.name}.{post.ext}"
-        self.dl_items.append({"post": post, "status": "queued", "name": name})
-        # One row in a single virtualized Treeview — fast even with thousands.
-        self.tree.insert("", "end", iid=str(idx), values=(SYM["queued"], name, ""))
+        jidx = int(sel[0])
+        self._sel_job = jidx
+        self._render_job_images(jidx)
+
+    def _render_job_images(self, jidx):
+        self.tree.delete(*self.tree.get_children())
+        job = self.jobs[jidx]
+        n = min(len(job["posts"]), self.IMG_CAP)
+        for lidx in range(n):
+            post = job["posts"][lidx]
+            st = job["statuses"][lidx]
+            name = f"{post.site}_{post.name}.{post.ext}"
+            tags = (st,) if st in ("done", "fail") else ()
+            self.tree.insert("", "end", iid=str(lidx),
+                             values=(SYM.get(st, "○"), name), tags=tags)
+        if len(job["posts"]) > self.IMG_CAP:
+            self.tree.insert("", "end", values=("…", f"…и ещё {len(job['posts']) - self.IMG_CAP}"))
 
     def _clear_downloads(self):
         if self.dl_worker and self.dl_worker.is_alive():
             messagebox.showwarning("Grabber", "Сначала останови загрузку.")
             return
-        self.dl_items = []
-        self._queued_keys = set()
-        self._dl_cnt = {"done": 0, "fail": 0, "active": 0}
+        self.jobs = []
+        self._sel_job = None
+        self._dl_cnt = {"done": 0, "fail": 0, "active": 0, "total": 0}
+        self.jobtree.delete(*self.jobtree.get_children())
         self.tree.delete(*self.tree.get_children())
         self.dl_bar.configure(value=0)
         self.var_dl_count.set("0 / 0")
@@ -649,12 +738,10 @@ class GrabberGUI:
     def _start_downloads(self):
         if self.dl_worker and self.dl_worker.is_alive():
             return
-        if not self.dl_items:
-            messagebox.showinfo("Grabber", "Очередь пуста. Сначала найди и добавь картинки.")
+        if not self.jobs:
+            messagebox.showinfo("Grabber", "Список пуст. Сначала найди и добавь картинки.")
             return
         self.cancel.clear()
-        self._dl_cnt = {"done": 0, "fail": 0, "active": 0}
-        self.dl_bar.configure(maximum=max(len(self.dl_items), 1), value=0)
         self.btn_download.configure(state="disabled")
         self.btn_stop_dl.configure(state="normal")
         opts = self._opts(0)
@@ -664,50 +751,40 @@ class GrabberGUI:
     def _download_worker(self, opts):
         pool = ThreadPoolExecutor(max_workers=max(opts.concurrency, 4))
         futures = []
-        for i, item in enumerate(self.dl_items):
-            if item["status"] in ("done", "skip"):
-                continue
-            futures.append(pool.submit(self._download_item, i, item, opts))
+        for jidx, job in enumerate(self.jobs):
+            for lidx, post in enumerate(job["posts"]):
+                if job["statuses"][lidx] in ("done", "skip"):
+                    continue
+                futures.append(pool.submit(self._download_one_job, jidx, lidx,
+                                           post, job["site"], opts))
         for f in futures:
             f.result()
         pool.shutdown(wait=True)
         self.events.put(("dl_done",))
 
-    def _download_item(self, i, item, opts):
+    def _download_one_job(self, jidx, lidx, post, site_name, opts):
         if self.cancel.is_set():
             return
-        post = item["post"]
-        site = self.sites[post.site]
-        client, dl_headers = self.clients.get(post.site, (None, None))
+        site = self.sites[site_name]
+        client, dl_headers = self.clients.get(site_name, (None, None))
         if client is None:
             try:
-                client, dl_headers = build_session(site, replace(opts, auth=self._auth_for(post.site)))
-                self.clients[post.site] = (client, dl_headers)
-            except Exception as exc:  # noqa: BLE001
-                self.events.put(("dl_status", i, "fail"))
-                self.events.put(("log", f"[{post.site}] {exc}"))
+                client, dl_headers = build_session(site, replace(opts, auth=self._auth_for(site_name)))
+                self.clients[site_name] = (client, dl_headers)
+            except Exception:  # noqa: BLE001
+                self.events.put(("job_status", jidx, lidx, "fail"))
                 return
         out = opts.output
         if opts.tag_subfolder:
             tag = opts.subfolder_tag or (opts.tags[0] if opts.tags else "")
             out = resolve_subfolder(out, tag)
         dest = os.path.join(out, post.filename(opts.filename))
-        self.events.put(("dl_status", i, "downloading"))
-
-        # Throttle progress: emit only on ~10% steps, not every 64 KB chunk
-        # (per-chunk events for 1000s of files flooded the Tk thread).
-        last = [-10]
-
-        def on_progress(done, total):
-            if total > 0:
-                pct = done / total * 100
-                if pct - last[0] >= 10 or pct >= 100:
-                    last[0] = pct
-                    self.events.put(("dl_progress", i, pct))
-
+        self.events.put(("job_status", jidx, lidx, "downloading"))
+        # No per-byte progress in the grouped view — job-level done/total is the
+        # signal, which keeps the event volume low for huge queues.
         status = download_post(client, post, dest, dl_headers, cancel=self.cancel,
-                               on_progress=on_progress, tag_mode=opts.tag_mode)
-        self.events.put(("dl_status", i, status))
+                               tag_mode=opts.tag_mode)
+        self.events.put(("job_status", jidx, lidx, status))
 
     # ---- pixiv login -----------------------------------------------------
     def _pixiv_login(self):
@@ -755,7 +832,12 @@ class GrabberGUI:
                 self._handle(ev)
         except queue.Empty:
             pass
-        self.root.after(80, self._drain)
+        except tk.TclError:
+            return  # window is being torn down
+        try:
+            self.root.after(80, self._drain)
+        except tk.TclError:
+            pass
 
     def _handle(self, ev):
         kind = ev[0]
@@ -770,18 +852,17 @@ class GrabberGUI:
             self.btn_stop_search.configure(state="disabled")
             self.btn_to_dl.configure(state=("normal" if ev[1] else "disabled"))
             self.var_search_status.set(f"найдено: {ev[1]} (можно добавить в загрузки)")
-        elif kind == "queue_add":
-            self._add_one(ev[1])
-            self.var_dl_count.set(f"0 / {len(self.dl_items)}")
-            self.var_dl_status.set(f"в очереди: {len(self.dl_items)}")
+        elif kind == "job_add":
+            self._add_job(ev[1], ev[2], ev[3])
+            self.var_dl_count.set(f"0 / {self._dl_cnt['total']}")
+            self.var_dl_status.set(f"загрузок: {len(self.jobs)} · картинок: {self._dl_cnt['total']}")
         elif kind == "queue_filled":
             self.btn_to_dl.configure(state="normal")
-            self.var_dl_count.set(f"0 / {len(self.dl_items)}")
-            self.var_dl_status.set(f"в очереди: {len(self.dl_items)} — жми «Скачать всё»")
-        elif kind == "dl_status":
-            self._set_status(ev[1], ev[2])
-        elif kind == "dl_progress":
-            self.tree.set(str(ev[1]), "prog", f"{int(ev[2])}%")
+            self.var_dl_count.set(f"0 / {self._dl_cnt['total']}")
+            self.var_dl_status.set(
+                f"загрузок: {len(self.jobs)} · картинок: {self._dl_cnt['total']} — жми «Скачать всё»")
+        elif kind == "job_status":
+            self._set_job_status(ev[1], ev[2], ev[3])
         elif kind == "dl_done":
             self.btn_download.configure(state="normal")
             self.btn_stop_dl.configure(state="disabled")
@@ -834,34 +915,47 @@ class GrabberGUI:
         ref["photo"] = photo  # keep alive
         ref["label"].configure(image=photo, text="", width=THUMB, height=THUMB)
 
-    def _set_status(self, i, status):
-        item = self.dl_items[i]
-        old = item["status"]
-        item["status"] = status
-        iid = str(i)
-        self.tree.set(iid, "st", SYM.get(status, "○"))
-        # Incremental counters (no O(n) scans): queued -> downloading -> final.
+    def _set_job_status(self, jidx, lidx, status):
+        job = self.jobs[jidx]
+        old = job["statuses"][lidx]
+        if old in ("done", "skip", "fail"):
+            return  # already finalized
+        job["statuses"][lidx] = status
+        c = self._dl_cnt
         if status == "downloading":
-            self._dl_cnt["active"] += 1
-        elif status in ("done", "skip"):
+            job["active"] += 1
+            c["active"] += 1
+        else:  # done | skip | fail
             if old == "downloading":
-                self._dl_cnt["active"] -= 1
-            self._dl_cnt["done"] += 1
-            self.tree.set(iid, "prog", "100%")
-            self.tree.item(iid, tags=("done",))
-        elif status == "fail":
-            if old == "downloading":
-                self._dl_cnt["active"] -= 1
-            self._dl_cnt["fail"] += 1
-            self.tree.set(iid, "prog", "ошибка")
-            self.tree.item(iid, tags=("fail",))
+                job["active"] -= 1
+                c["active"] -= 1
+            if status == "fail":
+                job["fail"] += 1
+                c["fail"] += 1
+            else:
+                job["done"] += 1
+                c["done"] += 1
+            # update the job row
+            finished = job["done"] + job["fail"]
+            sym = "✓" if finished >= job["total"] else SYM["downloading"]
+            jtags = ("fail",) if job["fail"] and finished >= job["total"] else (
+                ("done",) if finished >= job["total"] else ())
+            self.jobtree.set(str(jidx), "st", sym)
+            self.jobtree.set(str(jidx), "prog", f"{job['done']}/{job['total']}")
+            if jtags:
+                self.jobtree.item(str(jidx), tags=jtags)
+            # update the per-image row only if this job is on screen and shown
+            if self._sel_job == jidx and lidx < self.IMG_CAP:
+                iid = str(lidx)
+                if self.tree.exists(iid):
+                    self.tree.set(iid, "st", SYM.get(status, "○"))
+                    self.tree.item(iid, tags=("done",) if status != "fail" else ("fail",))
         self._refresh_dl_counts()
 
     def _refresh_dl_counts(self):
         c = self._dl_cnt
-        total = len(self.dl_items)
-        self.var_dl_count.set(f"{c['done']} / {total}")
-        self.dl_bar.configure(maximum=max(total, 1), value=c["done"] + c["fail"])
+        self.var_dl_count.set(f"{c['done']} / {c['total']}")
+        self.dl_bar.configure(maximum=max(c["total"], 1), value=c["done"] + c["fail"])
         self.var_dl_status.set(
             f"скачано {c['done']} · качается {c['active']} · ошибок {c['fail']}")
 
