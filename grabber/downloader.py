@@ -10,10 +10,19 @@ from dataclasses import dataclass, field
 from typing import Callable, Iterable, List, Optional
 
 from .client import HttpClient
-from .dedup import DedupIndex
+from .dedup import DedupIndex, _md5_file
 from .models import _INVALID_FS, Post
 from .sites import Site
 from .tagging import write_tags
+
+_HEX32 = re.compile(r"^[0-9a-fA-F]{32}$")
+
+
+def _verify_ok(post: Post, path: str) -> bool:
+    """True if integrity can't be checked or the file md5 matches the post md5."""
+    if not (post.md5_is_file and post.md5 and _HEX32.match(post.md5)):
+        return True  # not verifiable for this engine/post
+    return _md5_file(path).lower() == post.md5.lower()
 
 
 @dataclass
@@ -32,6 +41,7 @@ class GrabOptions:
     tag_subfolder: bool = False   # save into <output>/<tag>/
     subfolder_tag: str = ""       # which tag names the subfolder ("" = first tag)
     dedup: bool = True            # skip images already present in the folder (by md5)
+    verify_md5: bool = False      # check downloaded file md5 against the API md5
     blacklist: List[str] = field(default_factory=list)  # skip posts having any of these tags
     # Update mode: stop paginating after this many consecutive already-present
     # posts (booru lists newest-first, so once we hit a run of known images the
@@ -184,6 +194,9 @@ def _download_one(client: HttpClient, post: Post, opts: GrabOptions,
                     raise InterruptedError("cancelled")
                 if chunk:
                     fh.write(chunk)
+        if opts.verify_md5 and not _verify_ok(post, tmp):
+            os.remove(tmp)
+            raise ValueError("md5 mismatch")
         os.replace(tmp, dest)
         write_tags(dest, post, opts.tag_mode)
         if index is not None:
@@ -310,7 +323,7 @@ def fetch_bytes(client: HttpClient, url: str, headers: Optional[dict] = None) ->
 
 def download_post(client: HttpClient, post: Post, dest_path: str, dl_headers: dict,
                   *, cancel: Optional[threading.Event] = None, on_progress=None,
-                  tag_mode: str = "none") -> str:
+                  tag_mode: str = "none", verify: bool = False) -> str:
     """Download one post to ``dest_path`` with byte-level progress.
 
     ``on_progress(done_bytes, total_bytes)`` is called as data arrives
@@ -335,6 +348,9 @@ def download_post(client: HttpClient, post: Post, dest_path: str, dl_headers: di
                     done += len(chunk)
                     if on_progress:
                         on_progress(done, total)
+        if verify and not _verify_ok(post, tmp):
+            os.remove(tmp)
+            return "fail"
         os.replace(tmp, dest_path)
         if tag_mode != "none":
             write_tags(dest_path, post, tag_mode)

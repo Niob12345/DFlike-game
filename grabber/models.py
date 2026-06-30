@@ -32,6 +32,7 @@ class Post:
     source: str = ""
     title: str = ""
     preview_url: str = ""   # small thumbnail used for the preview grid
+    md5_is_file: bool = True  # True when md5 is the md5 of the file (booru) -> verifiable
     extra: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:

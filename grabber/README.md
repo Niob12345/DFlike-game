@@ -204,6 +204,15 @@ Other niceties: larger fonts, a working **right-click menu** (cut/copy/paste/
 select-all) in every text field, and a **Pixiv login…** button that runs the
 OAuth flow and fills in the refresh token.
 
+The header bar adds: **version + update check** (compares to the latest
+release), a **light/dark theme** toggle, and **font scale** (A− / A+). The
+Downloads tab adds **Pause/Resume**, **Retry errors**, an **errors-only**
+filter, a live **speed + ETA** readout, and a **resumable queue** — the queue
+is saved to `~/.grabber_queue.json` and you're offered to continue it on the
+next launch. Per-site **threads/delay** can be set on the Logins tab (avoids
+bans/429), and `Проверка целостности (md5)` re-verifies each file against the
+API md5.
+
 ### Key options
 
 | Flag | Meaning |

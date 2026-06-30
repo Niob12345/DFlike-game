@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import queue
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
@@ -35,12 +36,14 @@ try:
 except Exception:  # pragma: no cover - Pillow optional
     _HAS_PIL = False
 
-from . import credentials, settings
+from . import __version__, credentials, queuestore, settings, updater
 from .downloader import (GrabOptions, build_session, bulk_download, download_post,
                          fetch_bytes, resolve_subfolder, route_letter, search,
                          update_library)
 
 BULK_LETTERS = [chr(c) for c in range(ord("A"), ord("Z") + 1)] + ["#"]
+DEF_CONC = 4      # default per-site concurrency
+DEF_DELAY = 1.0   # default per-site delay (s)
 from .sites import load_sites
 from .tagging import TAG_MODES
 
@@ -49,6 +52,27 @@ SYM = {"queued": "○", "downloading": "⟳", "done": "✓", "skip": "✓", "fai
 PREVIEW_PER_SITE = 10   # how many thumbnails to pull per site for the preview
 THUMB = 130             # thumbnail box size in px
 NEEDS_KEY = {"rule34", "gelbooru"}  # API returns nothing without api_key+user_id
+
+
+def _human(n: float) -> str:
+    for unit in ("Б", "КБ", "МБ", "ГБ"):
+        if n < 1024 or unit == "ГБ":
+            return f"{n:.1f} {unit}" if unit != "Б" else f"{int(n)} {unit}"
+        n /= 1024
+    return f"{n:.1f} ГБ"
+
+
+def _fmt_eta(secs: float) -> str:
+    secs = int(secs)
+    if secs <= 0:
+        return "—"
+    h, rem = divmod(secs, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f"{h}ч {m}м"
+    if m:
+        return f"{m}м {s}с"
+    return f"{s}с"
 
 
 def _friendly_err(exc) -> str:
@@ -152,6 +176,11 @@ class GrabberGUI:
         self._thumbs = {}          # keep PhotoImage refs alive
         self.jobs = []             # download jobs: list[dict] (tag-query × site)
         self._dl_cnt = {"done": 0, "fail": 0, "active": 0, "total": 0}  # incremental
+        self.pause = threading.Event()       # set => downloads pause
+        self._bytes = 0                       # total bytes downloaded (for speed)
+        self._bytes_lock = threading.Lock()
+        self._spd_last = (time.monotonic(), 0)
+        self._site_sema = {}                  # per-site concurrency limiter
         self._upd_added = self._upd_total = self._upd_done_folders = 0
         self._bulk_total = self._bulk_done = self._bulk_added = 0
         self._bulk_rows = {}
@@ -159,12 +188,17 @@ class GrabberGUI:
         self.dl_worker = None
 
         self.cfg = settings.load()
+        self.theme = self.cfg.get("theme", "light")
+        self.scale = int(self.cfg.get("scale", 12))
         self._make_fonts()
         self._build()
         install_context_menu(self.root)
         self._apply_settings()
+        self._apply_theme()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self._after_id = self.root.after(80, self._drain)
+        self.root.after(500, self._tick_speed)
+        self.root.after(700, self._maybe_resume_queue)
 
     # ---- settings persistence --------------------------------------------
     def _apply_settings(self):
@@ -183,6 +217,7 @@ class GrabberGUI:
         setv("var_subfolder", "subfolder", bool); setv("var_dedup", "dedup", bool)
         setv("var_recursive", "recursive", bool); setv("var_lib", "lib")
         setv("var_bulk_base", "bulk_base"); setv("var_bulk_full", "bulk_full", bool)
+        setv("var_verify", "verify", bool)
         sel = c.get("sites")
         if isinstance(sel, list) and getattr(self, "var_sites", None):
             for n, v in self.var_sites.items():
@@ -211,7 +246,22 @@ class GrabberGUI:
                                getattr(self, "letter_vars", {}).items() if v.get().strip()},
             "bulk_tags": (self.bulk_text.get("1.0", "end").strip()
                           if getattr(self, "bulk_text", None) else ""),
+            "verify": bool(g("var_verify", False)),
+            "theme": self.theme, "scale": self.scale,
+            "site_opts": self._collect_site_opts(),
         }
+
+    def _collect_site_opts(self):
+        out = {}
+        for name, v in getattr(self, "site_opt_vars", {}).items():
+            try:
+                conc = int(v["concurrency"].get())
+                delay = float(v["delay"].get())
+            except Exception:
+                continue
+            if conc != DEF_CONC or delay != DEF_DELAY:
+                out[name] = {"concurrency": conc, "delay": delay}
+        return out
 
     def _save_settings(self):
         try:
@@ -221,6 +271,7 @@ class GrabberGUI:
 
     def _on_close(self):
         self._save_settings()
+        self._save_queue()
         self.cancel.set()
         if getattr(self, "_after_id", None):
             try:
@@ -231,23 +282,94 @@ class GrabberGUI:
 
     # ---- fonts (bigger everywhere) ---------------------------------------
     def _make_fonts(self):
+        s = self.scale
         for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont",
                      "TkHeadingFont", "TkComboboxListFont"):
             try:
-                tkfont.nametofont(name).configure(size=12)
+                tkfont.nametofont(name).configure(size=s)
             except tk.TclError:
                 pass
         style = ttk.Style()
-        style.configure(".", font=("", 12))
-        style.configure("TButton", font=("", 12))
-        style.configure("Big.TButton", font=("", 13, "bold"), padding=6)
-        style.configure("Status.TLabel", font=("", 12))
-        style.configure("Treeview", font=("", 11), rowheight=26)
-        style.configure("Treeview.Heading", font=("", 11, "bold"))
-        self.symbol_font = tkfont.Font(size=15)
+        try:
+            style.theme_use("clam")  # 'clam' takes our custom colors well
+        except tk.TclError:
+            pass
+        self._style = style
+        style.configure(".", font=("", s))
+        style.configure("TButton", font=("", s))
+        style.configure("Big.TButton", font=("", s + 1, "bold"), padding=6)
+        style.configure("Status.TLabel", font=("", s))
+        style.configure("Treeview", font=("", s - 1), rowheight=int((s - 1) * 2.2))
+        style.configure("Treeview.Heading", font=("", s - 1, "bold"))
+        self.symbol_font = tkfont.Font(size=s + 3)
+
+    def _set_scale(self, delta=0, value=None):
+        self.scale = max(9, min(20, value if value is not None else self.scale + delta))
+        self._make_fonts()
+        self._apply_theme()
+        if hasattr(self, "var_scale"):
+            self.var_scale.set(str(self.scale))
+        self._save_settings()
+
+    # ---- theme -----------------------------------------------------------
+    def _apply_theme(self):
+        dark = self.theme == "dark"
+        bg = "#23272e" if dark else "#f2f2f2"
+        fg = "#e6e6e6" if dark else "#1a1a1a"
+        field = "#2c313a" if dark else "#ffffff"
+        sel = "#3d5a80" if dark else "#cce0ff"
+        st = self._style
+        self.root.configure(bg=bg)
+        for el in (".", "TFrame", "TLabel", "TLabelframe", "TLabelframe.Label",
+                   "TCheckbutton", "TNotebook", "TNotebook.Tab", "TButton",
+                   "Status.TLabel", "Big.TButton"):
+            st.configure(el, background=bg, foreground=fg)
+        st.map("TNotebook.Tab", background=[("selected", field)], foreground=[("selected", fg)])
+        st.map("TButton", background=[("active", sel)])
+        st.configure("TEntry", fieldbackground=field, foreground=fg, insertcolor=fg)
+        st.configure("TCombobox", fieldbackground=field, foreground=fg)
+        st.configure("Treeview", background=field, fieldbackground=field, foreground=fg)
+        st.map("Treeview", background=[("selected", sel)], foreground=[("selected", fg)])
+        st.configure("Treeview.Heading", background=bg, foreground=fg)
+        st.configure("TProgressbar", background=sel)
+        # plain tk widgets need manual colours
+        for w in (getattr(self, "bulk_text", None), getattr(self, "upd_log", None),
+                  getattr(self, "log", None)):
+            try:
+                w.configure(bg=field, fg=fg, insertbackground=fg)
+            except Exception:
+                pass
+        for sf in getattr(self, "_scrollframes", []):
+            try:
+                sf.canvas.configure(bg=field)
+            except Exception:
+                pass
+
+    def _toggle_theme(self):
+        self.theme = "dark" if self.theme == "light" else "light"
+        if hasattr(self, "var_theme"):
+            self.var_theme.set("Тёмная" if self.theme == "dark" else "Светлая")
+        self._apply_theme()
+        self._save_settings()
 
     # ---- layout ----------------------------------------------------------
     def _build(self):
+        self._scrollframes = []
+        # header: version, update check, theme + scale
+        hdr = ttk.Frame(self.root)
+        hdr.pack(fill="x", padx=8, pady=(6, 0))
+        ttk.Label(hdr, text=f"Grabber v{__version__}", font=("", self.scale, "bold")).pack(side="left")
+        ttk.Button(hdr, text="Проверить обновления",
+                   command=self._check_updates).pack(side="left", padx=10)
+        self.var_theme = tk.StringVar(value="Тёмная" if self.theme == "dark" else "Светлая")
+        ttk.Button(hdr, text="🌓 Тема", command=self._toggle_theme).pack(side="right")
+        ttk.Label(hdr, textvariable=self.var_theme).pack(side="right", padx=(0, 6))
+        ttk.Button(hdr, text="A-", width=3, command=lambda: self._set_scale(-1)).pack(side="right")
+        self.var_scale = tk.StringVar(value=str(self.scale))
+        ttk.Label(hdr, textvariable=self.var_scale, width=3, anchor="center").pack(side="right")
+        ttk.Button(hdr, text="A+", width=3, command=lambda: self._set_scale(1)).pack(side="right")
+        ttk.Label(hdr, text="Масштаб:").pack(side="right", padx=(10, 2))
+
         nb = ttk.Notebook(self.root)
         nb.pack(fill="both", expand=True, padx=8, pady=8)
         self.nb = nb
@@ -302,7 +424,10 @@ class GrabberGUI:
         ttk.Combobox(opts, textvariable=self.var_tagmode, values=list(TAG_MODES),
                      state="readonly", width=7).pack(side="left", padx=(2, 12))
         ttk.Checkbutton(opts, text="Подпапка по тегу", variable=self.var_subfolder).pack(side="left", padx=(0, 12))
-        ttk.Checkbutton(opts, text="Без дублей", variable=self.var_dedup).pack(side="left")
+        ttk.Checkbutton(opts, text="Без дублей", variable=self.var_dedup).pack(side="left", padx=(0, 12))
+        self.var_verify = tk.BooleanVar(value=False)
+        ttk.Checkbutton(opts, text="Проверка целостности (md5)",
+                        variable=self.var_verify).pack(side="left")
 
         # blacklist
         bl = ttk.Frame(frm)
@@ -357,6 +482,7 @@ class GrabberGUI:
 
         # preview grid
         self.preview = ScrollFrame(frm)
+        self._scrollframes.append(self.preview)
         self.preview.pack(fill="both", expand=True, padx=8, pady=(2, 8))
 
     def _build_downloads(self, frm):
@@ -365,18 +491,32 @@ class GrabberGUI:
         self.btn_download = ttk.Button(bar, text="⬇ Скачать всё", style="Big.TButton",
                                        command=self._start_downloads)
         self.btn_download.pack(side="left")
+        self.btn_pause = ttk.Button(bar, text="⏸ Пауза", command=self._toggle_pause,
+                                    state="disabled")
+        self.btn_pause.pack(side="left", padx=6)
         self.btn_stop_dl = ttk.Button(bar, text="Стоп", command=self._stop, state="disabled")
         self.btn_stop_dl.pack(side="left", padx=6)
+        self.btn_retry = ttk.Button(bar, text="↻ Повторить ошибки", command=self._retry_failed)
+        self.btn_retry.pack(side="left", padx=6)
         ttk.Button(bar, text="Очистить", command=self._clear_downloads).pack(side="left", padx=6)
 
         # big live progress counter
         self.var_dl_count = tk.StringVar(value="0 / 0")
         ttk.Label(bar, textvariable=self.var_dl_count,
-                  font=("", 16, "bold")).pack(side="left", padx=20)
-        self.dl_bar = ttk.Progressbar(bar, mode="determinate", length=200)
+                  font=("", self.scale + 4, "bold")).pack(side="left", padx=16)
+        self.dl_bar = ttk.Progressbar(bar, mode="determinate", length=180)
         self.dl_bar.pack(side="left")
+        self.var_dl_speed = tk.StringVar(value="")
+        ttk.Label(bar, textvariable=self.var_dl_speed, style="Status.TLabel").pack(side="left", padx=10)
         self.var_dl_status = tk.StringVar(value="очередь пуста")
         ttk.Label(bar, textvariable=self.var_dl_status, style="Status.TLabel").pack(side="right")
+
+        bar2 = ttk.Frame(frm)
+        bar2.pack(fill="x", padx=8)
+        self.var_errors_only = tk.BooleanVar(value=False)
+        ttk.Checkbutton(bar2, text="Показывать только ошибки (в выбранной загрузке)",
+                        variable=self.var_errors_only,
+                        command=self._refilter_images).pack(side="left")
 
         # Top: one row per DOWNLOAD JOB (a tag-query × site), with aggregate
         # progress. This is the compact overview that stays fast even when the
@@ -469,6 +609,7 @@ class GrabberGUI:
 
         right = ttk.LabelFrame(pan, text="Папки по буквам")
         mapscroll = ScrollFrame(right)
+        self._scrollframes.append(mapscroll)
         mapscroll.pack(fill="both", expand=True)
         self.letter_vars = {}
         for L in BULK_LETTERS:
@@ -671,11 +812,15 @@ class GrabberGUI:
 
         hdr = ttk.Frame(frm)
         hdr.pack(fill="x", padx=10)
-        for txt, w in (("Сайт", 12), ("Логин", 16), ("User ID", 10), ("API-ключ / токен", 30)):
+        for txt, w in (("Сайт", 12), ("Логин", 14), ("User ID", 9),
+                       ("API-ключ / токен", 26), ("Потоки", 6), ("Задержка с", 9)):
             ttk.Label(hdr, text=txt, width=w).pack(side="left", padx=2)
 
         sf = ScrollFrame(frm)
+        self._scrollframes.append(sf)
         sf.pack(fill="both", expand=True, padx=8, pady=(2, 8))
+        site_opts = self.cfg.get("site_opts", {}) if isinstance(self.cfg.get("site_opts"), dict) else {}
+        self.site_opt_vars = {}
         # auth-needing sites first, then the rest
         order = ["rule34", "gelbooru", "sankaku", "pixiv", "danbooru", "e621",
                  "e926", "yandere", "konachan", "derpibooru", "furbooru"]
@@ -685,12 +830,19 @@ class GrabberGUI:
             saved = self.creds.get(name, {})
             vars_ = {f: tk.StringVar(value=saved.get(f, "")) for f in credentials.FIELDS}
             self.cred_vars[name] = vars_
+            so = site_opts.get(name, {})
+            self.site_opt_vars[name] = {
+                "concurrency": tk.StringVar(value=str(so.get("concurrency", DEF_CONC))),
+                "delay": tk.StringVar(value=str(so.get("delay", DEF_DELAY))),
+            }
             rowf = ttk.Frame(sf.inner)
             rowf.pack(fill="x", pady=(4, 0))
             ttk.Label(rowf, text=name, width=12).pack(side="left", padx=2)
-            ttk.Entry(rowf, textvariable=vars_["user"], width=16).pack(side="left", padx=2)
-            ttk.Entry(rowf, textvariable=vars_["user_id"], width=10).pack(side="left", padx=2)
-            ttk.Entry(rowf, textvariable=vars_["api_key"], width=32, show="•").pack(side="left", padx=2)
+            ttk.Entry(rowf, textvariable=vars_["user"], width=14).pack(side="left", padx=2)
+            ttk.Entry(rowf, textvariable=vars_["user_id"], width=9).pack(side="left", padx=2)
+            ttk.Entry(rowf, textvariable=vars_["api_key"], width=28, show="•").pack(side="left", padx=2)
+            ttk.Entry(rowf, textvariable=self.site_opt_vars[name]["concurrency"], width=6).pack(side="left", padx=2)
+            ttk.Entry(rowf, textvariable=self.site_opt_vars[name]["delay"], width=9).pack(side="left", padx=2)
             if name == "pixiv":
                 ttk.Button(rowf, text="Pixiv login", command=self._pixiv_login).pack(side="left", padx=4)
             hint = credentials.HINTS.get(name)
@@ -706,6 +858,7 @@ class GrabberGUI:
                 data[name] = {k: v for k, v in vals.items() if v}
         self.creds = data
         ok = credentials.save(data)
+        self._save_settings()  # also persist per-site threads/delay
         if not silent:
             if ok:
                 messagebox.showinfo("Логины", f"Сохранено: {credentials.path()}")
@@ -739,6 +892,7 @@ class GrabberGUI:
             tag_mode=self.var_tagmode.get(),
             tag_subfolder=self.var_subfolder.get(),
             dedup=self.var_dedup.get(),
+            verify_md5=getattr(self, "var_verify", None).get() if hasattr(self, "var_verify") else False,
             blacklist=self.var_blacklist.get().split(),
         )
 
@@ -781,7 +935,7 @@ class GrabberGUI:
             if self.cancel.is_set():
                 break
             site = self.sites[name]
-            site_opts = replace(opts, auth=self._auth_for(name))  # per-site login
+            site_opts = replace(opts, auth=self._auth_for(name), delay=self._site_opts(name)[1])
             if name in NEEDS_KEY and not site_opts.auth.get("api_key"):
                 self.events.put(("site_result", name,
                                  "нужен API-ключ + User ID — вкладка «Логины / ключи»"))
@@ -845,7 +999,7 @@ class GrabberGUI:
             if self.cancel.is_set():
                 break
             site = self.sites[name]
-            site_opts = replace(opts, auth=self._auth_for(name))  # per-site login
+            site_opts = replace(opts, auth=self._auth_for(name), delay=self._site_opts(name)[1])
             if name in NEEDS_KEY and not site_opts.auth.get("api_key"):
                 self.events.put(("site_result", name,
                                  "нужен API-ключ + User ID — вкладка «Логины / ключи»"))
@@ -887,16 +1041,21 @@ class GrabberGUI:
     def _render_job_images(self, jidx):
         self.tree.delete(*self.tree.get_children())
         job = self.jobs[jidx]
-        n = min(len(job["posts"]), self.IMG_CAP)
-        for lidx in range(n):
-            post = job["posts"][lidx]
+        errors_only = getattr(self, "var_errors_only", None) and self.var_errors_only.get()
+        shown = 0
+        for lidx in range(len(job["posts"])):
+            if shown >= self.IMG_CAP:
+                self.tree.insert("", "end", values=("…", "…(показаны не все)"))
+                break
             st = job["statuses"][lidx]
+            if errors_only and st != "fail":
+                continue
+            post = job["posts"][lidx]
             name = f"{post.site}_{post.name}.{post.ext}"
             tags = (st,) if st in ("done", "fail") else ()
             self.tree.insert("", "end", iid=str(lidx),
                              values=(SYM.get(st, "○"), name), tags=tags)
-        if len(job["posts"]) > self.IMG_CAP:
-            self.tree.insert("", "end", values=("…", f"…и ещё {len(job['posts']) - self.IMG_CAP}"))
+            shown += 1
 
     def _clear_downloads(self):
         if self.dl_worker and self.dl_worker.is_alive():
@@ -909,7 +1068,23 @@ class GrabberGUI:
         self.tree.delete(*self.tree.get_children())
         self.dl_bar.configure(value=0)
         self.var_dl_count.set("0 / 0")
+        self.var_dl_speed.set("")
+        self.btn_pause.configure(state="disabled", text="⏸ Пауза")
         self.var_dl_status.set("очередь пуста")
+        queuestore.clear()
+
+    def _site_opts(self, name):
+        """Per-site (concurrency, delay) from the logins tab, with defaults."""
+        v = getattr(self, "site_opt_vars", {}).get(name, {})
+        try:
+            conc = max(1, int(v["concurrency"].get())) if v else DEF_CONC
+        except Exception:
+            conc = DEF_CONC
+        try:
+            delay = max(0.0, float(v["delay"].get())) if v else DEF_DELAY
+        except Exception:
+            delay = DEF_DELAY
+        return conc, delay
 
     def _start_downloads(self):
         if self.dl_worker and self.dl_worker.is_alive():
@@ -918,14 +1093,30 @@ class GrabberGUI:
             messagebox.showinfo("Grabber", "Список пуст. Сначала найди и добавь картинки.")
             return
         self.cancel.clear()
+        self.pause.clear()
+        with self._bytes_lock:
+            self._bytes = 0
+        self._spd_last = (time.monotonic(), 0)
+        # Read per-site (concurrency, delay) HERE on the Tk thread (reading Tk
+        # vars off-thread silently kills the worker) and pass plain values down.
+        self._site_cfg = {}
+        self._site_sema = {}
+        for job in self.jobs:
+            name = job["site"]
+            if name not in self._site_cfg:
+                self._site_cfg[name] = self._site_opts(name)
+                self._site_sema[name] = threading.Semaphore(self._site_cfg[name][0])
         self.btn_download.configure(state="disabled")
+        self.btn_pause.configure(state="normal", text="⏸ Пауза")
         self.btn_stop_dl.configure(state="normal")
         opts = self._opts(0)
         self.dl_worker = threading.Thread(target=self._download_worker, args=(opts,), daemon=True)
         self.dl_worker.start()
 
     def _download_worker(self, opts):
-        pool = ThreadPoolExecutor(max_workers=max(opts.concurrency, 4))
+        total_workers = sum(self._site_cfg.get(j["site"], (DEF_CONC, DEF_DELAY))[0]
+                            for j in self.jobs)
+        pool = ThreadPoolExecutor(max_workers=max(min(total_workers, 32), 4))
         futures = []
         for jidx, job in enumerate(self.jobs):
             for lidx, post in enumerate(job["posts"]):
@@ -941,11 +1132,18 @@ class GrabberGUI:
     def _download_one_job(self, jidx, lidx, post, site_name, opts):
         if self.cancel.is_set():
             return
+        # honor pause
+        while self.pause.is_set() and not self.cancel.is_set():
+            time.sleep(0.2)
+        if self.cancel.is_set():
+            return
         site = self.sites[site_name]
         client, dl_headers = self.clients.get(site_name, (None, None))
         if client is None:
             try:
-                client, dl_headers = build_session(site, replace(opts, auth=self._auth_for(site_name)))
+                _, delay = self._site_cfg.get(site_name, (DEF_CONC, DEF_DELAY))
+                client, dl_headers = build_session(
+                    site, replace(opts, auth=self._auth_for(site_name), delay=delay))
                 self.clients[site_name] = (client, dl_headers)
             except Exception:  # noqa: BLE001
                 self.events.put(("job_status", jidx, lidx, "fail"))
@@ -956,11 +1154,156 @@ class GrabberGUI:
             out = resolve_subfolder(out, tag)
         dest = os.path.join(out, post.filename(opts.filename))
         self.events.put(("job_status", jidx, lidx, "downloading"))
-        # No per-byte progress in the grouped view — job-level done/total is the
-        # signal, which keeps the event volume low for huge queues.
-        status = download_post(client, post, dest, dl_headers, cancel=self.cancel,
-                               tag_mode=opts.tag_mode)
+
+        # count bytes for the speed meter (cheap, no Tk events)
+        seen = [0]
+        def on_progress(done, total):
+            d = done - seen[0]
+            seen[0] = done
+            if d > 0:
+                with self._bytes_lock:
+                    self._bytes += d
+
+        sema = self._site_sema.get(site_name)
+        if sema:
+            sema.acquire()
+        try:
+            status = download_post(client, post, dest, dl_headers, cancel=self.cancel,
+                                   on_progress=on_progress, tag_mode=opts.tag_mode,
+                                   verify=opts.verify_md5)
+        finally:
+            if sema:
+                sema.release()
         self.events.put(("job_status", jidx, lidx, status))
+
+    def _toggle_pause(self):
+        if self.pause.is_set():
+            self.pause.clear()
+            self.btn_pause.configure(text="⏸ Пауза")
+            self.var_dl_status.set("продолжаю…")
+        else:
+            self.pause.set()
+            self.btn_pause.configure(text="▶ Продолжить")
+            self.var_dl_status.set("пауза")
+
+    def _retry_failed(self):
+        if self.dl_worker and self.dl_worker.is_alive():
+            messagebox.showinfo("Grabber", "Дождись окончания или останови текущую загрузку.")
+            return
+        n = 0
+        for jidx, job in enumerate(self.jobs):
+            for lidx, st in enumerate(job["statuses"]):
+                if st == "fail":
+                    job["statuses"][lidx] = "queued"
+                    n += 1
+            job["fail"] = 0
+        if not n:
+            messagebox.showinfo("Grabber", "Нет ошибок для повтора.")
+            return
+        # recompute counters
+        self._dl_cnt["fail"] = 0
+        self._dl_cnt["done"] = sum(1 for j in self.jobs for s in j["statuses"]
+                                   if s in ("done", "skip"))
+        if self._sel_job is not None:
+            self._render_job_images(self._sel_job)
+        self.var_dl_status.set(f"повтор {n} ошибок…")
+        self._start_downloads()
+
+    def _refilter_images(self):
+        if self._sel_job is not None:
+            self._render_job_images(self._sel_job)
+
+    def _tick_speed(self):
+        now = time.monotonic()
+        with self._bytes_lock:
+            cur = self._bytes
+        t0, b0 = self._spd_last
+        dt = now - t0
+        if dt >= 0.8:
+            speed = (cur - b0) / dt  # bytes/s
+            self._spd_last = (now, cur)
+            running = self.dl_worker and self.dl_worker.is_alive()
+            if running and speed > 1:
+                c = self._dl_cnt
+                remaining = max(c["total"] - c["done"] - c["fail"], 0)
+                done = max(c["done"], 1)
+                avg = cur / done if done else 0
+                eta = (remaining * avg / speed) if speed > 0 and avg > 0 else 0
+                self.var_dl_speed.set(f"{_human(speed)}/с · ETA {_fmt_eta(eta)}")
+            elif not running:
+                self.var_dl_speed.set("")
+        try:
+            self.root.after(1000, self._tick_speed)
+        except tk.TclError:
+            pass
+
+    # ---- queue persistence / resume --------------------------------------
+    def _save_queue(self):
+        try:
+            if self.jobs:
+                queuestore.save(self.jobs)
+            else:
+                queuestore.clear()
+        except Exception:
+            pass
+
+    def _maybe_resume_queue(self):
+        try:
+            saved = queuestore.load()
+        except Exception:
+            saved = []
+        if not saved:
+            return
+        unfinished = queuestore.unfinished_count(saved)
+        if not unfinished:
+            queuestore.clear()
+            return
+        total = sum(j["total"] for j in saved)
+        if messagebox.askyesno(
+                "Grabber",
+                f"Найдена незавершённая очередь: {total} картинок, не скачано {unfinished}.\n"
+                "Продолжить эту очередь?"):
+            self.jobs = saved
+            self._dl_cnt = {
+                "done": sum(j["done"] for j in saved),
+                "fail": sum(j["fail"] for j in saved),
+                "active": 0, "total": total}
+            self.jobtree.delete(*self.jobtree.get_children())
+            for jidx, job in enumerate(saved):
+                fin = job["done"] + job["fail"]
+                sym = "✓" if fin >= job["total"] else SYM["queued"]
+                self.jobtree.insert("", "end", iid=str(jidx),
+                                    values=(sym, job["site"], job["tags"],
+                                            f"{job['done']}/{job['total']}"))
+            self._refresh_dl_counts()
+            self.nb.select(self.tab_dl)
+        else:
+            queuestore.clear()
+
+    # ---- update check ----------------------------------------------------
+    def _check_updates(self):
+        def work():
+            res = updater.check(__version__)
+            self.events.put(("update_result", res))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_update_result(self, res):
+        if not res.get("ok"):
+            messagebox.showwarning("Обновление",
+                                   f"Не удалось проверить: {res.get('error', '?')}")
+            return
+        if res.get("newer"):
+            import webbrowser
+            if messagebox.askyesno(
+                    "Обновление",
+                    f"Доступна новая версия {res['latest']} (у тебя v{__version__}).\n"
+                    "Открыть страницу загрузки?"):
+                try:
+                    webbrowser.open(res.get("url") or "")
+                except Exception:
+                    pass
+        else:
+            messagebox.showinfo("Обновление", f"У тебя последняя версия (v{__version__}).")
 
     # ---- pixiv login -----------------------------------------------------
     def _pixiv_login(self):
@@ -1037,12 +1380,18 @@ class GrabberGUI:
             self.var_dl_count.set(f"0 / {self._dl_cnt['total']}")
             self.var_dl_status.set(
                 f"загрузок: {len(self.jobs)} · картинок: {self._dl_cnt['total']} — жми «Скачать всё»")
+            self._save_queue()
         elif kind == "job_status":
             self._set_job_status(ev[1], ev[2], ev[3])
         elif kind == "dl_done":
             self.btn_download.configure(state="normal")
             self.btn_stop_dl.configure(state="disabled")
+            self.btn_pause.configure(state="disabled", text="⏸ Пауза")
+            self.var_dl_speed.set("")
             self._refresh_dl_counts()
+            self._save_queue()
+        elif kind == "update_result":
+            self._show_update_result(ev[1])
         elif kind == "bulk_tstart":
             i = self._bulk_rows.get(ev[1])
             if i is not None:
@@ -1126,7 +1475,10 @@ class GrabberGUI:
         old = job["statuses"][lidx]
         if old in ("done", "skip", "fail"):
             return  # already finalized
-        job["statuses"][lidx] = status
+        # normalize the stored value: ok/skip -> "done" (consistent with resume,
+        # retry, and queue persistence which look for "done"/"skip").
+        norm = "done" if status in ("ok", "skip") else status
+        job["statuses"][lidx] = norm
         c = self._dl_cnt
         if status == "downloading":
             job["active"] += 1
@@ -1154,7 +1506,7 @@ class GrabberGUI:
             if self._sel_job == jidx and lidx < self.IMG_CAP:
                 iid = str(lidx)
                 if self.tree.exists(iid):
-                    self.tree.set(iid, "st", SYM.get(status, "○"))
+                    self.tree.set(iid, "st", SYM.get(norm, "○"))
                     self.tree.item(iid, tags=("done",) if status != "fail" else ("fail",))
         self._refresh_dl_counts()
 

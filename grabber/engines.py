@@ -312,6 +312,7 @@ class PhilomenaEngine(Engine):
             posts.append(Post(
                 site=site, id=img.get("id"), url=url,
                 md5=img.get("sha512_hash", "")[:32], ext=img.get("format", ""),
+                md5_is_file=False,  # this is a sha512 prefix, not the file md5
                 tags=", ".join(t for t in img.get("tags", []) if isinstance(t, str)),
                 score=int(img.get("score") or 0),
                 width=int(img.get("width") or 0), height=int(img.get("height") or 0),
@@ -513,7 +514,7 @@ class PixivEngine(Engine):
                             if isinstance(t, dict) and t.get("name"))
             base = dict(
                 site=site, tags=tags, rating="r18" if il.get("x_restrict") else "s",
-                title=il.get("title", ""),
+                title=il.get("title", ""), md5_is_file=False,
                 score=int(il.get("total_bookmarks") or 0),
                 width=int(il.get("width") or 0), height=int(il.get("height") or 0),
                 source=f"https://www.pixiv.net/artworks/{il.get('id')}",
