@@ -1,0 +1,34 @@
+# Конфигурация OGame-бота. Скопируйте в config.yaml и заполните.
+# Пароль лучше хранить в переменной окружения: password: ${OGAME_PASSWORD}
+
+mode: simulate            # simulate | live
+headless: false           # для первого ручного входа поставьте false
+poll_interval_seconds: 300
+min_action_delay: 2        # антибот: случайная пауза между действиями (сек)
+max_action_delay: 7
+universe_speed: 1          # скорость вселенной (эконом-скорость)
+energy_tech: 0             # уровень энергетической технологии
+
+# Данные аккаунта (нужны только для mode: live)
+account:
+  universe: ""                                   # имя вселенной
+  server_url: "https://s123-en.ogame.gameforge.com"
+  language: en
+  email: ${OGAME_EMAIL}
+  password: ${OGAME_PASSWORD}
+
+# Параметры стратегии застройки
+strategy:
+  weight_metal: 1.0          # относительная ценность ресурсов для ROI
+  weight_crystal: 1.5
+  weight_deuterium: 3.0
+  max_metal_mine: 30         # потолки уровней шахт
+  max_crystal_mine: 28
+  max_deuterium_mine: 26
+  min_energy_buffer: 0       # держать доступную энергию не ниже этого
+  storage_horizon_hours: 6   # на сколько часов вперёд проверять переполнение
+  fusion_after_solar_level: 0  # 0 = не строить термоядерную станцию
+
+# Параметры демо-симуляции (mode: simulate)
+sim_hours: 48
+sim_temperature: 30          # макс. температура планеты (влияет на дейтерий)
