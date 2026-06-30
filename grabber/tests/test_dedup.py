@@ -135,6 +135,15 @@ def test_scan_content_recognizes_arbitrary_named_file():
         assert DedupIndex(d).load().scan_content().contains(md5)
 
 
+def test_route_letter():
+    from grabber.downloader import route_letter
+    assert route_letter("apple") == "A"
+    assert route_letter("Zebra") == "Z"
+    assert route_letter("123tag") == "#"
+    assert route_letter("_foo") == "#"
+    assert route_letter("  banana") == "B"
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

@@ -135,6 +135,17 @@ python -m grabber -s danbooru --subfolder -o "/art/A" artist_name
 Use `--subfolder-tag <tag>` to pick which tag names the folder (default: the
 first search tag). In the GUI it's the **"Subfolder per tag (artist)"** checkbox.
 
+## Bulk download (many tags → letter folders)
+
+The **«Массовая загрузка»** tab takes a big list of tags (one per line) and
+processes them one by one. Each tag is routed into a folder by its **first
+letter** (map each letter A–Z/# to a folder, or set a base folder and
+auto-fill `base/<Letter>`). Inside the letter folder it finds or **creates** a
+subfolder named after the tag, does a **full content-md5 dedup**, and downloads
+only what's missing. A per-tag list shows progress and `+N new`, with an overall
+`done / total (%)` bar. Letter mapping, base folder, and the tag list are
+saved between sessions.
+
 ## Updating an existing archive (library update)
 
 If you keep images in per-tag folders (e.g. `Library/A/ArtistName/…`), the

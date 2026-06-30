@@ -36,8 +36,11 @@ except Exception:  # pragma: no cover - Pillow optional
     _HAS_PIL = False
 
 from . import credentials, settings
-from .downloader import (GrabOptions, build_session, download_post, fetch_bytes,
-                         resolve_subfolder, search, update_library)
+from .downloader import (GrabOptions, build_session, bulk_download, download_post,
+                         fetch_bytes, resolve_subfolder, route_letter, search,
+                         update_library)
+
+BULK_LETTERS = [chr(c) for c in range(ord("A"), ord("Z") + 1)] + ["#"]
 from .sites import load_sites
 from .tagging import TAG_MODES
 
@@ -150,6 +153,8 @@ class GrabberGUI:
         self.jobs = []             # download jobs: list[dict] (tag-query × site)
         self._dl_cnt = {"done": 0, "fail": 0, "active": 0, "total": 0}  # incremental
         self._upd_added = self._upd_total = self._upd_done_folders = 0
+        self._bulk_total = self._bulk_done = self._bulk_added = 0
+        self._bulk_rows = {}
         self.clients = {}          # site name -> (HttpClient, dl_headers)
         self.dl_worker = None
 
@@ -159,7 +164,7 @@ class GrabberGUI:
         install_context_menu(self.root)
         self._apply_settings()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.root.after(80, self._drain)
+        self._after_id = self.root.after(80, self._drain)
 
     # ---- settings persistence --------------------------------------------
     def _apply_settings(self):
@@ -177,10 +182,19 @@ class GrabberGUI:
         setv("var_tagmode", "tagmode"); setv("var_blacklist", "blacklist")
         setv("var_subfolder", "subfolder", bool); setv("var_dedup", "dedup", bool)
         setv("var_recursive", "recursive", bool); setv("var_lib", "lib")
+        setv("var_bulk_base", "bulk_base"); setv("var_bulk_full", "bulk_full", bool)
         sel = c.get("sites")
         if isinstance(sel, list) and getattr(self, "var_sites", None):
             for n, v in self.var_sites.items():
                 v.set(n in sel)
+        lf = c.get("letter_folders")
+        if isinstance(lf, dict) and getattr(self, "letter_vars", None):
+            for L, path in lf.items():
+                if L in self.letter_vars:
+                    self.letter_vars[L].set(path)
+        if c.get("bulk_tags") and getattr(self, "bulk_text", None):
+            self.bulk_text.delete("1.0", "end")
+            self.bulk_text.insert("1.0", c["bulk_tags"])
 
     def _collect_settings(self):
         def g(var, default=""):
@@ -192,6 +206,11 @@ class GrabberGUI:
             "subfolder": bool(g("var_subfolder", False)), "dedup": bool(g("var_dedup", True)),
             "recursive": bool(g("var_recursive", True)), "lib": g("var_lib"),
             "sites": [n for n, v in self.var_sites.items() if v.get()],
+            "bulk_base": g("var_bulk_base"), "bulk_full": bool(g("var_bulk_full", True)),
+            "letter_folders": {L: v.get().strip() for L, v in
+                               getattr(self, "letter_vars", {}).items() if v.get().strip()},
+            "bulk_tags": (self.bulk_text.get("1.0", "end").strip()
+                          if getattr(self, "bulk_text", None) else ""),
         }
 
     def _save_settings(self):
@@ -202,6 +221,12 @@ class GrabberGUI:
 
     def _on_close(self):
         self._save_settings()
+        self.cancel.set()
+        if getattr(self, "_after_id", None):
+            try:
+                self.root.after_cancel(self._after_id)
+            except Exception:
+                pass
         self.root.destroy()
 
     # ---- fonts (bigger everywhere) ---------------------------------------
@@ -228,14 +253,17 @@ class GrabberGUI:
         self.nb = nb
         self.tab_search = ttk.Frame(nb)
         self.tab_dl = ttk.Frame(nb)
+        self.tab_bulk = ttk.Frame(nb)
         self.tab_update = ttk.Frame(nb)
         self.tab_login = ttk.Frame(nb)
         nb.add(self.tab_search, text="  Поиск  ")
         nb.add(self.tab_dl, text="  Загрузки  ")
+        nb.add(self.tab_bulk, text="  Массовая загрузка  ")
         nb.add(self.tab_update, text="  Обновление  ")
         nb.add(self.tab_login, text="  Логины / ключи  ")
         self._build_search(self.tab_search)
         self._build_downloads(self.tab_dl)
+        self._build_bulk(self.tab_bulk)
         self._build_update(self.tab_update)
         self._build_logins(self.tab_login)
 
@@ -391,6 +419,154 @@ class GrabberGUI:
         self.tree = tv
         self._sel_job = None
         self.IMG_CAP = 2000  # max image rows rendered for a selected job
+
+    def _build_bulk(self, frm):
+        ttk.Label(frm, wraplength=960, justify="left",
+                  text="Массовая загрузка. Вставь список тегов (по одному в строке). Каждый "
+                       "тег раскладывается в папку по ПЕРВОЙ БУКВЕ: задай папку каждой букве "
+                       "справа (или базовую папку и «Заполнить» — тогда буква = базовая/Буква). "
+                       "Внутри буквы создаётся/переиспользуется подпапка с именем тега, "
+                       "сверка по содержимому (md5), качается только новое.").pack(
+            fill="x", padx=8, pady=(6, 2))
+
+        top = ttk.Frame(frm)
+        top.pack(fill="x", padx=8, pady=2)
+        ttk.Label(top, text="Базовая папка:").pack(side="left")
+        self.var_bulk_base = tk.StringVar()
+        ttk.Entry(top, textvariable=self.var_bulk_base).pack(side="left", fill="x", expand=True, padx=6)
+        ttk.Button(top, text="Обзор…", command=lambda: self._browse_into(self.var_bulk_base)).pack(side="left")
+        ttk.Button(top, text="Заполнить буквы из базовой",
+                   command=self._bulk_autofill_letters).pack(side="left", padx=4)
+
+        ctl = ttk.Frame(frm)
+        ctl.pack(fill="x", padx=8, pady=2)
+        self.var_bulk_full = tk.BooleanVar(value=True)
+        ttk.Checkbutton(ctl, text="Полная проверка дублей (надёжнее, но медленнее)",
+                        variable=self.var_bulk_full).pack(side="left")
+        self.btn_bulk = ttk.Button(ctl, text="🚀 Старт", style="Big.TButton",
+                                   command=self._start_bulk)
+        self.btn_bulk.pack(side="left", padx=10)
+        ttk.Button(ctl, text="Стоп", command=self._stop).pack(side="left")
+        self.bulk_bar = ttk.Progressbar(ctl, length=200)
+        self.bulk_bar.pack(side="left", padx=10)
+        self.var_bulk_status = tk.StringVar(value="готов")
+        ttk.Label(ctl, textvariable=self.var_bulk_status, style="Status.TLabel").pack(side="right")
+
+        # Split: tags text (left) | letter→folder map (right)
+        pan = ttk.PanedWindow(frm, orient="horizontal")
+        pan.pack(fill="both", expand=True, padx=8, pady=4)
+
+        left = ttk.Frame(pan)
+        ttk.Label(left, text="Теги (по одному в строке):").pack(anchor="w")
+        txtwrap = ttk.Frame(left)
+        txtwrap.pack(fill="both", expand=True)
+        self.bulk_text = tk.Text(txtwrap, wrap="word", height=12, font=("", 11))
+        tvsb = ttk.Scrollbar(txtwrap, orient="vertical", command=self.bulk_text.yview)
+        self.bulk_text.configure(yscrollcommand=tvsb.set)
+        tvsb.pack(side="right", fill="y")
+        self.bulk_text.pack(side="left", fill="both", expand=True)
+        pan.add(left, weight=3)
+
+        right = ttk.LabelFrame(pan, text="Папки по буквам")
+        mapscroll = ScrollFrame(right)
+        mapscroll.pack(fill="both", expand=True)
+        self.letter_vars = {}
+        for L in BULK_LETTERS:
+            r = ttk.Frame(mapscroll.inner)
+            r.pack(fill="x", pady=1)
+            ttk.Label(r, text=L, width=2).pack(side="left")
+            v = tk.StringVar()
+            self.letter_vars[L] = v
+            ttk.Entry(r, textvariable=v, width=30).pack(side="left", fill="x", expand=True, padx=2)
+            ttk.Button(r, text="…", width=2,
+                       command=lambda vv=v: self._browse_into(vv)).pack(side="left")
+        pan.add(right, weight=2)
+
+        # Per-tag progress list
+        ttk.Label(frm, text="Прогресс по тегам:").pack(anchor="w", padx=10)
+        bw = ttk.Frame(frm)
+        bw.pack(fill="both", expand=True, padx=8, pady=(2, 8))
+        bt = ttk.Treeview(bw, columns=("st", "tag", "letter", "added"), show="headings", height=8)
+        for c, t, w, a in (("st", "", 40, "center"), ("tag", "Тег", 360, "w"),
+                           ("letter", "Буква", 60, "center"), ("added", "Добавлено", 160, "w")):
+            bt.heading(c, text=t)
+            bt.column(c, width=w, anchor=a, stretch=(c == "tag"))
+        bvsb = ttk.Scrollbar(bw, orient="vertical", command=bt.yview)
+        bt.configure(yscrollcommand=bvsb.set)
+        bvsb.pack(side="right", fill="y")
+        bt.pack(side="left", fill="both", expand=True)
+        bt.tag_configure("done", foreground="#2a7")
+        bt.tag_configure("fail", foreground="#c33")
+        self.bulktree = bt
+
+    def _browse_into(self, var):
+        d = filedialog.askdirectory()
+        if d:
+            var.set(d)
+
+    def _bulk_autofill_letters(self):
+        base = self.var_bulk_base.get().strip()
+        if not base:
+            messagebox.showwarning("Grabber", "Сначала укажи базовую папку.")
+            return
+        for L, v in self.letter_vars.items():
+            v.set(os.path.join(base, L))
+
+    def _start_bulk(self):
+        if getattr(self, "bulk_worker", None) and self.bulk_worker.is_alive():
+            return
+        tags = [t.strip() for t in self.bulk_text.get("1.0", "end").splitlines() if t.strip()]
+        if not tags:
+            messagebox.showwarning("Grabber", "Вставь список тегов.")
+            return
+        sites = self._selected_sites()
+        if not sites:
+            messagebox.showwarning("Grabber", "Отметь сайты на вкладке «Поиск».")
+            return
+        letter_folders = {L: v.get().strip() for L, v in self.letter_vars.items() if v.get().strip()}
+        if not letter_folders and not self.var_bulk_base.get().strip():
+            messagebox.showwarning("Grabber", "Задай папки буквам или базовую папку.")
+            return
+        self._save_settings()
+        self.cancel.clear()
+        self._bulk_total = len(tags)
+        self._bulk_done = 0
+        self._bulk_added = 0
+        self.bulktree.delete(*self.bulktree.get_children())
+        self._bulk_rows = {}
+        for i, tag in enumerate(tags):
+            self.bulktree.insert("", "end", iid=str(i),
+                                 values=(SYM["queued"], tag, route_letter(tag), ""))
+            self._bulk_rows[tag] = i
+        self.bulk_bar.configure(maximum=len(tags), value=0)
+        self.btn_bulk.configure(state="disabled")
+        self.var_bulk_status.set(f"0 / {len(tags)} (0%)")
+        opts = self._opts(0)
+        full = self.var_bulk_full.get()
+        base = self.var_bulk_base.get().strip()
+        threading.Thread(target=self._bulk_worker,
+                         args=(sites, tags, letter_folders, opts, base, full),
+                         daemon=True).start()
+
+    def _bulk_worker(self, sites, tags, letter_folders, opts, base, full):
+        site_objs = [self.sites[n] for n in sites]
+
+        def prog(ev):
+            t = ev.get("type")
+            if t == "tag_start":
+                self.events.put(("bulk_tstart", ev["tag"]))
+            elif t == "tag_done":
+                self.events.put(("bulk_tdone", ev["tag"], ev.get("added", 0), ev.get("error")))
+            elif t == "tag_error":
+                self.events.put(("bulk_terr", ev["tag"], ev["error"]))
+
+        try:
+            bulk_download(site_objs, tags, letter_folders, opts, default_base=base,
+                          full_check=full, progress=prog, cancel=self.cancel,
+                          auth_for=self._auth_for)
+        except Exception as exc:  # noqa: BLE001
+            self.events.put(("bulk_terr", "—", str(exc)))
+        self.events.put(("bulk_finish",))
 
     def _build_update(self, frm):
         ttk.Label(frm, wraplength=920, justify="left",
@@ -835,7 +1011,7 @@ class GrabberGUI:
         except tk.TclError:
             return  # window is being torn down
         try:
-            self.root.after(80, self._drain)
+            self._after_id = self.root.after(80, self._drain)
         except tk.TclError:
             pass
 
@@ -867,6 +1043,36 @@ class GrabberGUI:
             self.btn_download.configure(state="normal")
             self.btn_stop_dl.configure(state="disabled")
             self._refresh_dl_counts()
+        elif kind == "bulk_tstart":
+            i = self._bulk_rows.get(ev[1])
+            if i is not None:
+                self.bulktree.set(str(i), "st", SYM["downloading"])
+                self.bulktree.set(str(i), "added", "качаю…")
+            self.var_bulk_status.set(f"{self._bulk_done}/{self._bulk_total} — {ev[1]}")
+        elif kind == "bulk_tdone":
+            tag, added, err = ev[1], ev[2], ev[3]
+            self._bulk_done += 1
+            self._bulk_added += added
+            i = self._bulk_rows.get(tag)
+            if i is not None:
+                if err:
+                    self.bulktree.set(str(i), "st", SYM["fail"])
+                    self.bulktree.set(str(i), "added", f"ошибка: {err}")
+                    self.bulktree.item(str(i), tags=("fail",))
+                else:
+                    self.bulktree.set(str(i), "st", SYM["done"])
+                    self.bulktree.set(str(i), "added", f"+{added} новых" if added else "0 (всё есть)")
+                    self.bulktree.item(str(i), tags=("done",))
+            pct = int(self._bulk_done / max(self._bulk_total, 1) * 100)
+            self.bulk_bar.configure(value=self._bulk_done)
+            self.var_bulk_status.set(
+                f"{self._bulk_done} / {self._bulk_total} ({pct}%) · добавлено {self._bulk_added}")
+        elif kind == "bulk_terr":
+            print(f"[bulk] {ev[1]}: {ev[2]}")
+        elif kind == "bulk_finish":
+            self.btn_bulk.configure(state="normal")
+            self.var_bulk_status.set(
+                f"готово: {self._bulk_done}/{self._bulk_total} (100%) · добавлено {self._bulk_added}")
         elif kind == "upd_scan":
             self._upd_total = ev[1]
             self.var_upd_status.set(f"папок найдено: {ev[1]}")

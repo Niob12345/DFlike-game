@@ -348,6 +348,89 @@ def download_post(client: HttpClient, post: Post, dest_path: str, dl_headers: di
         return "skip" if cancel.is_set() else "fail"
 
 
+def route_letter(tag: str) -> str:
+    """The bucket letter for a tag: its first character upper-cased, or '#' for
+    anything that isn't an ASCII/Unicode letter (digits, symbols)."""
+    tag = tag.strip()
+    if tag and tag[0].isalpha():
+        return tag[0].upper()
+    return "#"
+
+
+def bulk_download(sites: List[Site], tags: List[str], letter_folders: dict,
+                  opts: GrabOptions, *, default_base: str = "", full_check: bool = True,
+                  progress=None, auth_for=None, tag_workers: int = 3,
+                  cancel: Optional[threading.Event] = None) -> GrabResult:
+    """Download a list of tags, each routed into a folder by its first letter.
+
+    For each tag: pick the base folder mapped to its first letter (or
+    ``default_base/<letter>``), find/create the ``<base>/<tag>`` subfolder, index
+    existing files by content md5, and download only what's missing. With
+    ``full_check`` the whole listing is checked (no early-stop) for a thorough
+    dedup; otherwise it stops after a run of known images.
+
+    progress events: ``{"type":"bulk_start","total":n}``,
+    ``{"type":"tag_start","tag","folder"}``,
+    ``{"type":"tag_done","tag","folder","added","error"?}`` plus grab's events.
+    """
+    from dataclasses import replace
+    cancel = cancel or threading.Event()
+    items = [t.strip() for t in tags if t.strip() and not t.strip().startswith("#")]
+    if progress:
+        progress({"type": "bulk_start", "total": len(items)})
+    overall = GrabResult()
+    lock = threading.Lock()
+
+    def do_tag(tag):
+        if cancel.is_set():
+            return
+        letter = route_letter(tag)
+        base = (letter_folders or {}).get(letter) or \
+               (os.path.join(default_base, letter) if default_base else "")
+        if not base:
+            if progress:
+                progress({"type": "tag_done", "tag": tag, "added": 0,
+                          "error": f"нет папки для буквы «{letter}»"})
+            return
+        try:
+            os.makedirs(base, exist_ok=True)
+            folder = resolve_subfolder(base, tag)  # reuse existing, else this path
+            os.makedirs(folder, exist_ok=True)
+        except OSError as exc:
+            if progress:
+                progress({"type": "tag_done", "tag": tag, "added": 0, "error": str(exc)})
+            return
+        if progress:
+            progress({"type": "tag_start", "tag": tag, "folder": folder})
+        idx = DedupIndex(folder).load().scan_content()
+        fopts = replace(opts, tags=[tag], output=folder, tag_subfolder=False, dedup=True,
+                        stop_after_known=0 if full_check else (opts.stop_after_known or 60))
+        added = 0
+        for site in sites:
+            if cancel.is_set():
+                break
+            sopts = replace(fopts, auth=auth_for(site.name)) if auth_for else fopts
+            try:
+                r = grab(site, sopts, progress=progress, cancel=cancel, index=idx)
+                added += r.downloaded
+                with lock:
+                    overall.downloaded += r.downloaded
+                    overall.failed += r.failed
+            except Exception as exc:  # noqa: BLE001
+                if progress:
+                    progress({"type": "tag_error", "tag": tag, "error": str(exc)})
+        idx.save()
+        if progress:
+            progress({"type": "tag_done", "tag": tag, "folder": folder, "added": added})
+
+    workers = max(1, min(tag_workers, len(items))) if items else 1
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = [pool.submit(do_tag, t) for t in items]
+        for fu in futs:
+            fu.result()
+    return overall
+
+
 def update_library(sites: List[Site], root: str, opts: GrabOptions, *,
                    recursive: bool = True, progress=None, auth_for=None,
                    folder_workers: int = 6,
