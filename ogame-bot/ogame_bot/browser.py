@@ -98,10 +98,27 @@ class PlaywrightGameClient(GameClient):
         exe = os.environ.get("PLAYWRIGHT_CHROMIUM_PATH")
         if exe:
             launch_kwargs["executable_path"] = exe
+        # Chromium на Windows падает при кириллице/пробелах в user-data-dir —
+        # переносим профиль в ASCII-безопасное место.
+        profile = self._ascii_safe_profile(self.user_data_dir)
         self._context = self._pw.chromium.launch_persistent_context(
-            self.user_data_dir, **launch_kwargs
+            profile, **launch_kwargs
         )
         self._page = self._context.pages[0] if self._context.pages else self._context.new_page()
+
+    def _ascii_safe_profile(self, path: str) -> str:
+        """Вернуть путь профиля без не-ASCII символов (иначе Chromium падает)."""
+        import os as _os
+        import tempfile
+        try:
+            path.encode("ascii")
+            _os.makedirs(path, exist_ok=True)
+            return path
+        except (UnicodeEncodeError, OSError):
+            safe = _os.path.join(tempfile.gettempdir(), "ogame_bot_profile")
+            _os.makedirs(safe, exist_ok=True)
+            log.warning("Профиль перенесён в ASCII-путь: %s", safe)
+            return safe
 
     def login(self) -> None:
         self._ensure_browser()

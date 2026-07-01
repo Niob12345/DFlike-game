@@ -36,7 +36,29 @@ def base_dir() -> str:
     return os.path.dirname(os.path.abspath(__file__))
 
 
-PROFILES_PATH = os.path.join(base_dir(), "profiles.json")
+def app_data_dir() -> str:
+    """ASCII-безопасная папка данных приложения.
+
+    Профиль браузера НЕЛЬЗЯ держать рядом с exe: путь может содержать кириллицу
+    и пробелы (напр. D:\\Бот Ogame\\...), из-за чего Chromium падает сразу после
+    старта. Поэтому храним данные в %LOCALAPPDATA%\\OGameBot (обычно ASCII).
+    """
+    root = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    d = os.path.join(root, "OGameBot")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except Exception:
+        d = base_dir()
+    return d
+
+
+def browser_profile_dir() -> str:
+    d = os.path.join(app_data_dir(), "profile")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+PROFILES_PATH = os.path.join(app_data_dir(), "profiles.json")
 
 
 # --- Логирование в очередь для GUI ------------------------------------------
@@ -282,7 +304,7 @@ class App:
         try:
             from ogame_bot.browser import PlaywrightGameClient
             from ogame_bot.automation import Bot
-            client = PlaywrightGameClient(cfg, user_data_dir=os.path.join(base_dir(), ".ogame_profile"))
+            client = PlaywrightGameClient(cfg, user_data_dir=browser_profile_dir())
             bot = Bot(client, cfg)
             bot.run_forever(stop_event=self.stop_event)
         except Exception as e:
