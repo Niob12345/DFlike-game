@@ -152,10 +152,35 @@ python reconstruct.py            # собрать (проверяется SHA-25
 python reconstruct.py --extract  # собрать и распаковать zip
 ```
 
+## Клон интерфейса OGame (песочница)
+
+`ui/ogame_clone.html` — локальный клон интерфейса OGame: ресурсная панель,
+разделы «Сооружения/Постройки/Исследования/Верфь», плитки построек с уровнями,
+детали и кнопка улучшения, таймеры стройки. Работает на реальных формулах
+(добыча, энергия, стоимости, время), состояние — в localStorage.
+
+Главное: DOM использует **те же селекторы, что и настоящий OGame**
+(`#resources_metal`, `li[data-technology]`, `#technologydetails button.upgrade`),
+поэтому на клоне можно **безопасно обкатывать бота** — без аккаунта и риска бана.
+
+Просто открыть в браузере:
+```bash
+# откройте ui/ogame_clone.html двойным кликом
+```
+
+Прогнать по нему бота (как по настоящему серверу):
+```bash
+python tools/mock_server.py           # поднимет http://localhost:8080
+# в config.yaml: mode: live, headless: false,
+#   account.server_url: "http://localhost:8080"
+python run.py run --config config.yaml
+```
+Бот будет логиниться, читать ресурсы/уровни и строить прямо на клоне.
+
 ## Тесты
 
 ```bash
-python -m pytest -q     # 41 тест
+python -m pytest -q     # 46 тестов
 ```
 
 ## Замечания по боевому режиму

@@ -196,10 +196,14 @@ class Bot:
     # --- 4. Застройка планеты (с джиттером) --------------------------------
     def _tick_planet(self, planet: PlanetState, state: GameState) -> float:
         self.client.refresh(planet)
-        if planet.is_busy and planet.busy_until:
-            remaining = max(0.0, planet.busy_until - self._now())
-            if remaining > 0:
-                return remaining + 1
+        if planet.is_busy:
+            if planet.busy_until:
+                remaining = max(0.0, planet.busy_until - self._now())
+                if remaining > 0:
+                    return remaining + 1
+            else:
+                # Live-режим: точное время окончания неизвестно — ждём и перепроверим.
+                return self.cfg.poll_interval_seconds
 
         order = self.strategy.decide(planet, state)
         if order is None:

@@ -82,10 +82,17 @@ class PlaywrightGameClient(GameClient):
 
         self._pw = sync_playwright().start()
         # Постоянный контекст -> сессия логина переживает перезапуски.
-        self._context = self._pw.chromium.launch_persistent_context(
-            self.user_data_dir,
+        launch_kwargs = dict(
             headless=self.cfg.headless,
             viewport={"width": 1280, "height": 800},
+        )
+        # Необязательно: путь к конкретному Chromium (напр. предустановленному).
+        import os
+        exe = os.environ.get("PLAYWRIGHT_CHROMIUM_PATH")
+        if exe:
+            launch_kwargs["executable_path"] = exe
+        self._context = self._pw.chromium.launch_persistent_context(
+            self.user_data_dir, **launch_kwargs
         )
         self._page = self._context.pages[0] if self._context.pages else self._context.new_page()
 
@@ -349,11 +356,11 @@ class PlaywrightGameClient(GameClient):
             tile.click()
             self._page.wait_for_timeout(800)
             btn = self._page.query_selector(SELECTORS["upgrade_button"])
-            if not btn or not btn.is_visible():
+            if not btn or not btn.is_visible() or not btn.is_enabled():
                 log.warning("Кнопка апгрейда недоступна для tech_id=%s", tech_id)
                 return False
             self._human_pause()
-            btn.click()
+            btn.click(timeout=5000)
             self._page.wait_for_timeout(1200)
             planet.is_busy = True
             return True
@@ -375,10 +382,10 @@ class PlaywrightGameClient(GameClient):
             tile.click()
             self._page.wait_for_timeout(800)
             btn = self._page.query_selector(SELECTORS["upgrade_button"])
-            if not btn or not btn.is_visible():
+            if not btn or not btn.is_visible() or not btn.is_enabled():
                 return False
             self._human_pause()
-            btn.click()
+            btn.click(timeout=5000)
             self._page.wait_for_timeout(1200)
             return True
         except Exception as exc:  # pragma: no cover - сетевое
@@ -404,10 +411,10 @@ class PlaywrightGameClient(GameClient):
             if inp:
                 inp.fill(str(amount))
             btn = self._page.query_selector(SELECTORS["ship_build_button"])
-            if not btn or not btn.is_visible():
+            if not btn or not btn.is_visible() or not btn.is_enabled():
                 return False
             self._human_pause()
-            btn.click()
+            btn.click(timeout=5000)
             self._page.wait_for_timeout(1200)
             return True
         except Exception as exc:  # pragma: no cover - сетевое

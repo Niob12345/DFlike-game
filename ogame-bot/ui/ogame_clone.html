@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OGame (клон-песочница)</title>
+<style>
+  :root{
+    --bg:#0b1622; --panel:#12212f; --panel2:#0e1b28; --line:#1f3b52;
+    --txt:#c8d6e5; --muted:#7f97ad; --accent:#5aa9e6; --good:#7bd88f; --bad:#e06c6c;
+    --gold:#e8c15a;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:linear-gradient(#08111b,#0b1622 40%);color:var(--txt);
+    font-family:"Segoe UI",Tahoma,Arial,sans-serif;font-size:14px}
+  a{color:var(--accent);text-decoration:none}
+  /* Ресурсная панель */
+  #resourcebar{display:flex;gap:22px;align-items:center;background:var(--panel2);
+    border-bottom:1px solid var(--line);padding:10px 18px;position:sticky;top:0;z-index:5}
+  .res{display:flex;flex-direction:column;line-height:1.15}
+  .res .name{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+  .res .val{font-size:16px;font-weight:600}
+  .res .cap{font-size:10px;color:var(--muted)}
+  .res .val.full{color:var(--bad)}
+  #resources_energy.negative{color:var(--bad)}
+  .layout{display:flex;min-height:calc(100vh - 47px)}
+  /* Левое меню */
+  #menu{width:190px;background:var(--panel2);border-right:1px solid var(--line);padding:12px 0}
+  #menu a{display:block;padding:10px 18px;color:var(--txt);border-left:3px solid transparent}
+  #menu a:hover{background:#14293a}
+  #menu a.active{background:#15304a;border-left-color:var(--accent);color:#fff}
+  #planetList{padding:8px 12px;border-top:1px solid var(--line);margin-top:8px}
+  .smallplanet{display:flex;align-items:center;gap:8px;padding:6px;background:#0e2032;border-radius:6px}
+  .smallplanet .pic{width:34px;height:34px;border-radius:50%;
+    background:radial-gradient(circle at 30% 30%,#3b7a3b,#183018)}
+  .planet-name{font-weight:600}
+  .smallplanet .coords{color:var(--muted);font-size:12px}
+  /* Контент */
+  #content{flex:1;padding:18px 26px}
+  h1{font-size:20px;margin:0 0 4px;color:#fff}
+  .sub{color:var(--muted);margin-bottom:18px}
+  #buildings{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+  li.technology{list-style:none;background:linear-gradient(#16293b,#0f2030);
+    border:1px solid var(--line);border-radius:10px;padding:12px;cursor:pointer;
+    transition:.12s;position:relative}
+  li.technology:hover{border-color:var(--accent);transform:translateY(-2px)}
+  li.technology .icon{font-size:34px;text-align:center}
+  li.technology .tname{font-size:13px;text-align:center;margin-top:6px;min-height:32px}
+  li.technology .level{position:absolute;top:8px;right:10px;font-weight:700;color:var(--gold)}
+  li.technology.busy{outline:2px solid var(--accent)}
+  /* Панель деталей */
+  #technologydetails{margin-top:22px;background:var(--panel);border:1px solid var(--line);
+    border-radius:12px;padding:18px;display:none}
+  #technologydetails.show{display:block}
+  #technologydetails h2{margin:0 0 8px}
+  .costs{display:flex;gap:20px;margin:12px 0}
+  .cost{color:var(--txt)} .cost.lack{color:var(--bad)}
+  button.upgrade{background:var(--accent);color:#04121e;border:0;border-radius:8px;
+    padding:10px 20px;font-weight:700;cursor:pointer}
+  button.upgrade:disabled{background:#33475a;color:#7f97ad;cursor:not-allowed}
+  .construction{display:none;margin-top:14px;color:var(--gold)}
+  .construction.active{display:block}
+  #globalConstruction.active{background:#1a2c14;border:1px solid #3a5a1e;
+    border-radius:8px;padding:10px 14px;margin:0 0 16px}
+  .hint{color:var(--muted);font-size:12px;margin-top:10px}
+  .bar{height:6px;background:#0a1a28;border-radius:4px;overflow:hidden;margin-top:6px}
+  .bar>i{display:block;height:100%;background:var(--accent);width:0}
+</style>
+</head>
+<body>
+<!-- РЕСУРСНАЯ ПАНЕЛЬ (id совпадают с настоящим OGame) -->
+<div id="resourcebar">
+  <div class="res"><span class="name">Металл</span>
+    <span class="val" id="resources_metal" data-raw="0">0</span>
+    <span class="cap" id="cap_metal"></span></div>
+  <div class="res"><span class="name">Кристалл</span>
+    <span class="val" id="resources_crystal" data-raw="0">0</span>
+    <span class="cap" id="cap_crystal"></span></div>
+  <div class="res"><span class="name">Дейтерий</span>
+    <span class="val" id="resources_deuterium" data-raw="0">0</span>
+    <span class="cap" id="cap_deuterium"></span></div>
+  <div class="res"><span class="name">Энергия</span>
+    <span class="val" id="resources_energy" data-raw="0">0</span></div>
+  <div class="res" style="margin-left:auto"><span class="name">Песочница</span>
+    <span class="val" style="color:var(--muted)">клон OGame</span></div>
+</div>
+
+<div class="layout">
+  <nav id="menu">
+    <a href="?component=overview" data-c="overview">Обзор</a>
+    <a href="?component=supplies" data-c="supplies">Сооружения</a>
+    <a href="?component=facilities" data-c="facilities">Постройки</a>
+    <a href="?component=research" data-c="research">Исследования</a>
+    <a href="?component=shipyard" data-c="shipyard">Верфь</a>
+    <a href="?component=galaxy" data-c="galaxy">Галактика</a>
+    <div id="planetList">
+      <div class="smallplanet">
+        <div class="pic"></div>
+        <div><div class="planet-name">Главная планета</div>
+          <div class="coords" title="[1:200:8]">[1:200:8]</div></div>
+      </div>
+    </div>
+  </nav>
+
+  <main id="content">
+    <h1 id="pageTitle">Сооружения</h1>
+    <div class="sub" id="pageSub"></div>
+    <div id="globalConstruction" class="construction"></div>
+    <ul id="buildings"></ul>
+
+    <div id="technologydetails">
+      <h2 id="td_name"></h2>
+      <div id="td_desc" class="hint"></div>
+      <div class="costs">
+        <span class="cost" id="td_cost_m"></span>
+        <span class="cost" id="td_cost_c"></span>
+        <span class="cost" id="td_cost_d"></span>
+        <span class="cost" id="td_time"></span>
+      </div>
+      <button class="upgrade" id="td_upgrade">Улучшить</button>
+      <div class="construction" id="td_constr">
+        Идёт строительство… <span id="td_constr_txt"></span>
+        <div class="bar"><i id="td_constr_bar"></i></div>
+      </div>
+      <div class="hint">Плитки и кнопка используют те же селекторы, что и настоящий
+        OGame — на этой странице можно обкатывать бота.</div>
+    </div>
+  </main>
+</div>
+
+<script>
+// ---- Данные игры (зеркало ogame_bot/data.py) --------------------------------
+const DEFS = {
+  supplies: [
+    {id:1, key:"metal_mine",            name:"Рудник металла",        icon:"⛏️", m:60,   c:15,   d:0,     f:1.5},
+    {id:2, key:"crystal_mine",          name:"Рудник кристалла",      icon:"💎", m:48,   c:24,   d:0,     f:1.6},
+    {id:3, key:"deuterium_synthesizer", name:"Синтезатор дейтерия",   icon:"🛢️", m:225,  c:75,   d:0,     f:1.5},
+    {id:4, key:"solar_plant",           name:"Солн. электростанция",  icon:"☀️", m:75,   c:30,   d:0,     f:1.5},
+    {id:12,key:"fusion_reactor",        name:"Термояд. станция",      icon:"⚛️", m:900,  c:360,  d:180,   f:1.8},
+    {id:22,key:"metal_storage",         name:"Хранилище металла",     icon:"🏚️", m:1000, c:0,    d:0,     f:2.0},
+    {id:23,key:"crystal_storage",       name:"Хранилище кристалла",   icon:"🏚️", m:1000, c:500,  d:0,     f:2.0},
+    {id:24,key:"deuterium_tank",        name:"Ёмкость дейтерия",      icon:"🛢️", m:1000, c:1000, d:0,     f:2.0},
+  ],
+  facilities: [
+    {id:14,key:"robotics_factory", name:"Фабрика роботов", icon:"🤖", m:400,     c:120,    d:200,    f:2.0},
+    {id:21,key:"shipyard",         name:"Верфь",           icon:"🏗️", m:400,     c:200,    d:100,    f:2.0},
+    {id:31,key:"research_lab",     name:"Лаборатория",     icon:"🔬", m:200,     c:400,    d:200,    f:2.0},
+    {id:15,key:"nanite_factory",   name:"Фабрика нанитов", icon:"🧪", m:1000000, c:500000, d:100000, f:2.0},
+  ],
+  research: [
+    {id:113,key:"energy",       name:"Энергетика",   icon:"🔋", m:0,    c:800,  d:400, f:2.0},
+    {id:115,key:"combustion",   name:"Реакт. двиг.", icon:"🚀", m:400,  c:0,    d:600, f:2.0},
+    {id:106,key:"espionage",    name:"Шпионаж",      icon:"🛰️", m:200,  c:1000, d:200, f:2.0},
+    {id:108,key:"computer",     name:"Компьютер",    icon:"💻", m:0,    c:400,  d:600, f:2.0},
+    {id:124,key:"astrophysics", name:"Астрофизика",  icon:"🔭", m:4000, c:8000, d:4000,f:1.75},
+    {id:122,key:"plasma",       name:"Плазма",       icon:"⚡", m:2000, c:4000, d:1000,f:2.0},
+  ],
+  shipyard: [
+    {id:202,key:"small_cargo", name:"Малый транспорт", icon:"🚚", m:2000,  c:2000,  d:0,     f:1.0, ship:true},
+    {id:203,key:"large_cargo", name:"Большой транспорт",icon:"🚛",m:6000,  c:6000,  d:0,     f:1.0, ship:true},
+    {id:208,key:"colony_ship", name:"Колонизатор",     icon:"🛸", m:10000, c:20000, d:10000, f:1.0, ship:true},
+  ],
+};
+const ALL = {}; Object.values(DEFS).flat().forEach(d=>ALL[d.id]=d);
+const COMP_TITLE = {overview:"Обзор",supplies:"Сооружения",facilities:"Постройки",
+  research:"Исследования",shipyard:"Верфь",galaxy:"Галактика"};
+
+// ---- Формулы (зеркало economy.py) ------------------------------------------
+const powL = (b,l)=> l<=0?0:b*l*Math.pow(1.1,l);
+const metalProd = l=>powL(30,l), crystalProd=l=>powL(20,l);
+const deutProd  = (l,t)=>l<=0?0:powL(10,l)*(1.44-0.004*t);
+const solarE    = l=>powL(20,l);
+const storageCap= l=>5000*Math.floor(2.5*Math.exp(20*l/33));
+const cost = (def,lvl)=>({m:Math.floor(def.m*Math.pow(def.f,lvl-1)),
+                          c:Math.floor(def.c*Math.pow(def.f,lvl-1)),
+                          d:Math.floor(def.d*Math.pow(def.f,lvl-1))});
+function buildTime(m,c,robo,nanite){ // секунды
+  return Math.max(1,(m+c)/(2500*(1+robo)*Math.pow(2,nanite))*3600);
+}
+
+// ---- Состояние (localStorage) ----------------------------------------------
+const KEY="ogame_clone_state";
+function fresh(){return{levels:{},res:{m:500,c:500,d:0},ts:Date.now()/1000,
+  temp:30,constr:null};}
+function load(){try{return Object.assign(fresh(),JSON.parse(localStorage.getItem(KEY)));}
+  catch(e){return fresh();}}
+function save(s){localStorage.setItem(KEY,JSON.stringify(s));}
+let S=load();
+const lvl=k=>S.levels[k]||0;
+
+// ---- Экономика во времени ---------------------------------------------------
+function production(){
+  const mm=lvl("metal_mine"),cm=lvl("crystal_mine"),dm=lvl("deuterium_synthesizer"),
+        sp=lvl("solar_plant");
+  const eProd=solarE(sp);
+  const eCons=powL(10,mm)+powL(10,cm)+powL(20,dm);
+  const eff=eCons>0?Math.min(1,eProd/eCons):1;
+  const plasma=lvl("plasma");
+  return{
+    m:(30+metalProd(mm)*eff)*(1+0.01*plasma),
+    c:(15+crystalProd(cm)*eff)*(1+0.0066*plasma),
+    d:(deutProd(dm,S.temp)*eff)*(1+0.0033*plasma),
+    eProd,eCons,energy:eProd-eCons};
+}
+function caps(){return{m:storageCap(lvl("metal_storage")),
+  c:storageCap(lvl("crystal_storage")),d:storageCap(lvl("deuterium_tank"))};}
+
+function tick(){
+  const now=Date.now()/1000, dt=now-S.ts; S.ts=now;
+  if(dt>0){const p=production(),cap=caps(),h=dt/3600;
+    S.res.m=Math.min(cap.m,S.res.m+p.m*h);
+    S.res.c=Math.min(cap.c,S.res.c+p.c*h);
+    S.res.d=Math.max(0,Math.min(cap.d,S.res.d+p.d*h));}
+  if(S.constr && now>=S.constr.endTs){
+    S.levels[S.constr.key]=S.constr.target; S.constr=null;}
+  save(S); render();
+}
+
+// ---- Рендер -----------------------------------------------------------------
+const fmt=n=>Math.floor(n).toLocaleString("ru-RU");
+function setRes(id,v,capv){
+  const el=document.getElementById(id); el.dataset.raw=Math.floor(v);
+  el.textContent=fmt(v);
+  if(capv!==undefined){el.classList.toggle("full",v>=capv-1);
+    document.getElementById("cap_"+id.split("_")[1]).textContent="/ "+fmt(capv);}
+}
+function render(){
+  const p=production(),cap=caps();
+  setRes("resources_metal",S.res.m,cap.m);
+  setRes("resources_crystal",S.res.c,cap.c);
+  setRes("resources_deuterium",S.res.d,cap.d);
+  const e=document.getElementById("resources_energy");
+  e.dataset.raw=Math.floor(p.energy); e.textContent=fmt(p.energy);
+  e.classList.toggle("negative",p.energy<0);
+  // уровни на плитках
+  document.querySelectorAll("li.technology").forEach(li=>{
+    const id=+li.dataset.technology, key=ALL[id].key;
+    const span=li.querySelector(".level");
+    span.textContent=lvl(key); span.dataset.value=lvl(key);
+    li.classList.toggle("busy",!!S.constr && S.constr.id===id);
+  });
+  // глобальный индикатор стройки (видимый .construction.active для бота)
+  const gc=document.getElementById("globalConstruction");
+  if(S.constr){gc.classList.add("active");
+    const left=Math.max(0,S.constr.endTs-Date.now()/1000);
+    gc.textContent=`🏗️ Строится: ${ALL[S.constr.id].name} — осталось ${fmtTime(left)}`;
+  } else gc.classList.remove("active");
+  // деталь-панель
+  if(current) renderDetails(current);
+}
+
+let comp="supplies", current=null;
+function renderPage(){
+  comp=new URLSearchParams(location.search).get("component")||"supplies";
+  document.getElementById("pageTitle").textContent=COMP_TITLE[comp]||"OGame";
+  document.querySelectorAll("#menu a").forEach(a=>a.classList.toggle("active",a.dataset.c===comp));
+  const ul=document.getElementById("buildings"); ul.innerHTML="";
+  document.getElementById("technologydetails").classList.remove("show");
+  current=null;
+  const list=DEFS[comp];
+  const sub=document.getElementById("pageSub");
+  if(!list){sub.textContent="Раздел-заглушка. Основные разделы: Сооружения, Постройки, Исследования, Верфь.";return;}
+  sub.textContent="Нажмите на плитку, чтобы открыть детали и улучшить.";
+  list.forEach(def=>{
+    const li=document.createElement("li");
+    li.className="technology"; li.dataset.technology=def.id;
+    li.innerHTML=`<div class="icon">${def.icon}</div>
+      <div class="tname">${def.name}</div>
+      <span class="level" data-value="0">0</span>`;
+    li.addEventListener("click",()=>openDetails(def));
+    ul.appendChild(li);
+  });
+  render();
+}
+function openDetails(def){current=def;
+  document.getElementById("technologydetails").classList.add("show");
+  renderDetails(def);}
+function renderDetails(def){
+  const isShip=!!def.ship;
+  const target=isShip?1:lvl(def.key)+1;
+  const c=isShip?{m:def.m,c:def.c,d:def.d}:cost(def,target);
+  document.getElementById("td_name").textContent=
+    def.name+(isShip?"":" — уровень "+target);
+  document.getElementById("td_desc").textContent="data-technology="+def.id+", key="+def.key;
+  const mk=(id,label,val,have)=>{const el=document.getElementById(id);
+    el.textContent=label+": "+fmt(val); el.classList.toggle("lack",have<val);};
+  mk("td_cost_m","Металл",c.m,S.res.m);
+  mk("td_cost_c","Кристалл",c.c,S.res.c);
+  mk("td_cost_d","Дейтерий",c.d,S.res.d);
+  const bt=buildTime(c.m,c.c,lvl("robotics_factory"),lvl("nanite_factory"));
+  document.getElementById("td_time").textContent="⏱ "+fmtTime(bt);
+  const busy=!!S.constr;
+  const afford=S.res.m>=c.m&&S.res.c>=c.c&&S.res.d>=c.d;
+  const btn=document.getElementById("td_upgrade");
+  btn.disabled=busy||!afford;
+  btn.textContent=isShip?"Построить":"Улучшить";
+  btn.onclick=()=>doUpgrade(def);
+  // индикатор стройки
+  const cd=document.getElementById("td_constr");
+  if(busy && S.constr.id===def.id){cd.classList.add("active");
+    const left=S.constr.endTs-Date.now()/1000, tot=S.constr.total;
+    document.getElementById("td_constr_txt").textContent=fmtTime(Math.max(0,left));
+    document.getElementById("td_constr_bar").style.width=
+      Math.min(100,100*(1-left/tot))+"%";
+  } else cd.classList.remove("active");
+}
+function doUpgrade(def){
+  if(S.constr) return;
+  const isShip=!!def.ship, target=isShip?1:lvl(def.key)+1;
+  const c=isShip?{m:def.m,c:def.c,d:def.d}:cost(def,target);
+  if(S.res.m<c.m||S.res.c<c.c||S.res.d<c.d) return;
+  S.res.m-=c.m; S.res.c-=c.c; S.res.d-=c.d;
+  const bt=buildTime(c.m,c.c,lvl("robotics_factory"),lvl("nanite_factory"));
+  if(isShip){ // корабли: считаем «построенным» сразу для простоты
+    S.levels[def.key]=(S.levels[def.key]||0)+1;
+  }else{
+    S.constr={id:def.id,key:def.key,target,endTs:Date.now()/1000+bt,total:bt};
+  }
+  save(S); render();
+}
+function fmtTime(s){s=Math.floor(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),
+  ss=s%60;return h?`${h}ч ${m}м`:m?`${m}м ${ss}с`:`${ss}с`;}
+
+// перехват кликов меню, чтобы не перезагружать (но URL меняем — как в OGame)
+document.querySelectorAll("#menu a").forEach(a=>a.addEventListener("click",e=>{
+  e.preventDefault(); history.pushState({},"",a.getAttribute("href")); renderPage();}));
+window.addEventListener("popstate",renderPage);
+
+renderPage();
+setInterval(tick,1000);
+tick();
+</script>
+</body>
+</html>
