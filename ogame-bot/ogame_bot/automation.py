@@ -1,4 +1,11 @@
-"""Оркестратор бота: цикл «прочитать состояние -> решить -> построить».
+"""Оркестратор бота: цикл «прочитать состояние -> решить -> действовать».
+
+Порядок приоритетов на каждом тике:
+  1. Эвакуация ресурсов с атакуемых планет (fleetsave/deployment).
+  2. Исследования (общая очередь аккаунта).
+  3. Колонизация (строим колонизатор и отправляем на лучшую пустую планету).
+  4. Застройка каждой планеты (с задержкой стройки до 5 минут).
+  5. Балансировка ресурсов между колониями (равномерное развитие).
 
 Работает поверх любого GameClient (симулятор или реальный браузер).
 """
@@ -8,13 +15,16 @@ import math
 import random
 import time
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Dict, List, Optional
 
-from . import economy
+from . import colonization, economy, fleet
 from .client import GameClient
+from .colonization import ColonizationConfig
 from .config import BotConfig
+from .data import BUILDINGS, RESEARCH, SHIPS
 from .logger import get_logger
-from .models import BuildOrder, PlanetState
+from .models import BuildOrder, Coords, GameState, PlanetState
+from .research import ResearchPlanner
 from .strategy import Strategy
 
 log = get_logger()
@@ -22,9 +32,7 @@ log = get_logger()
 
 @dataclass
 class TickResult:
-    """Что бот сделал на одной планете и когда его стоит будить снова."""
-    planet_id: str
-    action: str             # "built" | "waiting" | "busy" | "idle" | "done"
+    action: str
     detail: str
     sleep_seconds: float
 
@@ -34,74 +42,198 @@ class Bot:
         self.client = client
         self.cfg = config
         self.strategy = Strategy(config.strategy, energy_tech=config.energy_tech)
+        self.research_planner = ResearchPlanner(config.colonization.target_colonies)
+        self.col_cfg = ColonizationConfig(
+            far_colonies=config.colonization.far_colonies,
+            far_galaxy_offset=config.colonization.far_galaxy_offset,
+            max_colonies=0,
+        )
+        # Запланированное время постройки на планете (джиттер до 5 минут).
+        self._build_eta: Dict[str, float] = {}
+        self._build_key: Dict[str, str] = {}
 
     def _now(self) -> float:
-        # Симулятор предоставляет собственные часы.
         if hasattr(self.client, "now"):
             return self.client.now()  # type: ignore[attr-defined]
         return time.time()
 
-    def tick_planet(self, planet: PlanetState) -> TickResult:
-        self.client.refresh(planet)
+    # --- Один полный тик ---------------------------------------------------
+    def tick(self) -> TickResult:
+        state = self.client.get_state()
+        sleeps: List[float] = []
 
-        # Если идёт стройка — ждём её завершения.
+        # 1. Эвакуация при атаке — наивысший приоритет.
+        if self.cfg.fleet.evacuation_enabled:
+            r = self._handle_evacuation(state)
+            if r is not None:
+                sleeps.append(r)
+
+        # 2. Исследования.
+        if self.cfg.research_enabled:
+            sleeps.append(self._handle_research(state))
+
+        # 3. Колонизация.
+        if self.cfg.colonization.enabled:
+            sleeps.append(self._handle_colonization(state))
+
+        # 4. Застройка планет.
+        for planet in state.planets:
+            if planet.is_moon:
+                continue
+            sleeps.append(self._tick_planet(planet, state))
+
+        # 5. Балансировка колоний.
+        if self.cfg.fleet.balance_enabled:
+            self._handle_balance(state)
+
+        sleep = min([s for s in sleeps if s > 0], default=self.cfg.poll_interval_seconds)
+        return TickResult("tick", f"{len(state.planets)} планет", sleep)
+
+    # --- 1. Эвакуация ------------------------------------------------------
+    def _handle_evacuation(self, state: GameState) -> Optional[float]:
+        lead = self.cfg.fleet.evacuation_lead_seconds
+        targets = fleet.planets_under_attack(state, self._now(), lead)
+        acted = False
+        for planet in targets:
+            self.client.refresh(planet)
+            hs = state.research_level("hyperspace")
+            mission = fleet.evacuation_mission(state, planet, hs)
+            if mission and (mission.ships or mission.resources.total() > 0):
+                if self.client.send_fleet(mission):
+                    log.warning("[%s] ЭВАКУАЦИЯ: %s", planet.name, mission)
+                    acted = True
+        return 5.0 if acted else None
+
+    # --- 2. Исследования ---------------------------------------------------
+    def _handle_research(self, state: GameState) -> float:
+        if state.research_busy and state.research_busy_until:
+            return max(1.0, state.research_busy_until - self._now())
+        home = state.homeworld()
+        if home is None or home.level("research_lab") < 1:
+            return self.cfg.poll_interval_seconds
+        nxt = self.research_planner.next(state)
+        if nxt is None:
+            return self.cfg.poll_interval_seconds
+        key, target, reason = nxt
+        r = RESEARCH[key]
+        cost = r.cost(target)
+        self.client.refresh(home)
+        if home.resources.can_afford(cost):
+            if self.client.research(key, r.tech_id):
+                log.info("Исследую %s -> ур.%d (%s)", r.name, target, reason)
+                return 3.0
+            return self.cfg.poll_interval_seconds
+        prod = economy.compute_production(home, self.cfg.energy_tech,
+                                          state.research_level("plasma"))
+        wait = economy.time_to_afford(home, cost, prod)
+        return _clamp(wait, self.cfg.poll_interval_seconds)
+
+    # --- 3. Колонизация ----------------------------------------------------
+    def _handle_colonization(self, state: GameState) -> float:
+        if not colonization.needs_more_colonies(state, self.col_cfg):
+            return self.cfg.poll_interval_seconds
+        home = state.homeworld()
+        if home is None or not home.coords:
+            return self.cfg.poll_interval_seconds
+        self.client.refresh(home)
+
+        # Нужен колонизатор на родной планете.
+        if home.ship_count("colony_ship") < 1:
+            if home.level("shipyard") < 1:
+                return self.cfg.poll_interval_seconds  # верфь построит стратегия
+            s = SHIPS["colony_ship"]
+            if home.resources.can_afford(s.cost):
+                if self.client.build_ship(home, "colony_ship", s.tech_id, 1):
+                    log.info("Строю колонизатор на %s", home.name)
+                    return 5.0
+            prod = economy.compute_production(home, self.cfg.energy_tech,
+                                              state.research_level("plasma"))
+            return _clamp(economy.time_to_afford(home, s.cost, prod),
+                          self.cfg.poll_interval_seconds)
+
+        # Есть колонизатор — ищем цель и отправляем.
+        target = self._pick_colony_target(state, home)
+        if target is None:
+            return self.cfg.poll_interval_seconds
+        mission = fleet.FleetMission(
+            home.id, str(target), "colonization",
+            ships={"colony_ship": 1}, reason="колонизация",
+        )
+        if self.client.send_fleet(mission):
+            log.info("Колонизирую %s (%s)", target,
+                     "дальняя галактика" if colonization._want_far(state, self.col_cfg)
+                     else "рядом с домом")
+            return 10.0
+        return self.cfg.poll_interval_seconds
+
+    def _pick_colony_target(self, state: GameState, home: PlanetState) -> Optional[Coords]:
+        home_c = Coords.parse(home.coords)
+        if colonization._want_far(state, self.col_cfg):
+            near = Coords(colonization.preferred_far_region(home_c, self.col_cfg),
+                          self._rand_system(), 8)
+        else:
+            near = Coords(home_c.galaxy, home_c.system, 8)
+        slots = self.client.scan_empty_slots(near, 30)
+        return colonization.pick_target(state, slots, self.col_cfg)
+
+    def _rand_system(self) -> int:
+        return random.randint(1, 499)
+
+    # --- 4. Застройка планеты (с джиттером) --------------------------------
+    def _tick_planet(self, planet: PlanetState, state: GameState) -> float:
+        self.client.refresh(planet)
         if planet.is_busy and planet.busy_until:
             remaining = max(0.0, planet.busy_until - self._now())
             if remaining > 0:
-                return TickResult(
-                    planet.id, "busy",
-                    f"стройка завершится через {_fmt(remaining)}",
-                    remaining + 1,
-                )
+                return remaining + 1
 
-        order: Optional[BuildOrder] = self.strategy.decide(planet)
+        order = self.strategy.decide(planet, state)
         if order is None:
-            return TickResult(
-                planet.id, "done", "все цели достигнуты",
-                self.cfg.poll_interval_seconds,
-            )
+            self._build_eta.pop(planet.id, None)
+            return self.cfg.poll_interval_seconds
 
-        if planet.resources.can_afford(order.cost):
-            ok = self.client.build(planet, order.building_key, order.tech_id)
-            if ok:
-                log.info("[%s] строю %s", planet.name, order)
-                return TickResult(planet.id, "built", str(order), 2.0)
-            return TickResult(
-                planet.id, "idle", f"не удалось построить {order.building_key}",
-                self.cfg.poll_interval_seconds,
-            )
+        if not planet.resources.can_afford(order.cost):
+            self._build_eta.pop(planet.id, None)
+            prod = economy.compute_production(planet, self.cfg.energy_tech,
+                                              state.research_level("plasma"))
+            wait = economy.time_to_afford(planet, order.cost, prod)
+            return _clamp(wait, self.cfg.poll_interval_seconds)
 
-        # Не хватает ресурсов — считаем, сколько ждать накопления.
-        prod = economy.compute_production(planet, self.cfg.energy_tech)
-        wait = economy.time_to_afford(planet, order.cost, prod)
-        if math.isinf(wait):
-            return TickResult(
-                planet.id, "idle",
-                f"недостижимо: {order.building_key} (нет добычи нужного ресурса)",
-                self.cfg.poll_interval_seconds,
-            )
-        wait = min(wait, self.cfg.poll_interval_seconds)
-        return TickResult(
-            planet.id, "waiting",
-            f"коплю на {order.building_key} ур.{order.target_level}, ~{_fmt(wait)}",
-            max(5.0, wait),
-        )
+        # Ресурсы есть. Не строим мгновенно: назначаем случайный момент <= 5 мин.
+        eta = self._build_eta.get(planet.id)
+        if eta is None or self._build_key.get(planet.id) != order.key:
+            delay = random.uniform(0, self.cfg.build_jitter_seconds)
+            self._build_eta[planet.id] = self._now() + delay
+            self._build_key[planet.id] = order.key
+            return max(1.0, delay)
 
-    def tick(self) -> List[TickResult]:
-        results = []
-        for planet in self.client.get_planets():
-            results.append(self.tick_planet(planet))
-        return results
+        if self._now() < eta:
+            return max(1.0, eta - self._now())
 
+        # Время пришло — строим.
+        self._build_eta.pop(planet.id, None)
+        self._build_key.pop(planet.id, None)
+        if self.client.build(planet, order.key, order.tech_id):
+            log.info("[%s] строю %s", planet.name, order)
+            return 2.0
+        return self.cfg.poll_interval_seconds
+
+    # --- 5. Балансировка ---------------------------------------------------
+    def _handle_balance(self, state: GameState) -> None:
+        hs = state.research_level("hyperspace")
+        mission = fleet.balance_mission(state, self.cfg.fleet.balance_min_transfer, hs)
+        if mission and mission.ships:
+            if self.client.send_fleet(mission):
+                log.info("Балансировка: %s", mission)
+
+    # --- Боевой цикл -------------------------------------------------------
     def run_forever(self) -> None:
-        """Боевой цикл: бесконечно опрашивает планеты (для live-режима)."""
         self.client.login()
         log.info("Бот запущен в режиме '%s'", self.cfg.mode)
         try:
             while True:
-                results = self.tick()
-                sleep = min((r.sleep_seconds for r in results), default=self.cfg.poll_interval_seconds)
-                sleep = max(sleep, self.cfg.min_action_delay)
+                result = self.tick()
+                sleep = max(result.sleep_seconds, self.cfg.min_action_delay)
                 self._human_sleep(sleep)
         except KeyboardInterrupt:
             log.info("Остановлено пользователем.")
@@ -113,6 +245,17 @@ class Bot:
         total = seconds + jitter
         log.info("Сплю %s", _fmt(total))
         time.sleep(total)
+
+
+MIN_SLEEP = 1.0  # нижняя граница шага: гасит «зеноновские» микро-ожидания
+
+
+def _clamp(wait: float, cap: float) -> float:
+    if math.isinf(wait) or wait <= 0:
+        return cap
+    # Не возвращаем ожидания меньше секунды: из-за float ресурсы копятся
+    # асимптотически к стоимости, и без пола бот застрял бы в микро-шагах.
+    return max(MIN_SLEEP, min(wait, cap))
 
 
 def _fmt(seconds: float) -> str:

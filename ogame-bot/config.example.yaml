@@ -6,8 +6,11 @@ headless: false           # для первого ручного входа по
 poll_interval_seconds: 300
 min_action_delay: 2        # антибот: случайная пауза между действиями (сек)
 max_action_delay: 7
+build_jitter_seconds: 300  # стройка ставится в случайный момент в пределах 5 мин
 universe_speed: 1          # скорость вселенной (эконом-скорость)
+research_speed: 1          # скорость исследований
 energy_tech: 0             # уровень энергетической технологии
+research_enabled: true
 
 # Данные аккаунта (нужны только для mode: live)
 account:
@@ -17,7 +20,7 @@ account:
   email: ${OGAME_EMAIL}
   password: ${OGAME_PASSWORD}
 
-# Параметры стратегии застройки
+# Стратегия застройки
 strategy:
   weight_metal: 1.0          # относительная ценность ресурсов для ROI
   weight_crystal: 1.5
@@ -25,9 +28,25 @@ strategy:
   max_metal_mine: 30         # потолки уровней шахт
   max_crystal_mine: 28
   max_deuterium_mine: 26
+  crystal_offset: 2          # кристалл отстаёт от металла не более чем на
+  deut_offset: 5             # дейтерий отстаёт от металла не более чем на
   min_energy_buffer: 0       # держать доступную энергию не ниже этого
   storage_horizon_hours: 6   # на сколько часов вперёд проверять переполнение
   fusion_after_solar_level: 0  # 0 = не строить термоядерную станцию
+
+# Флот
+fleet:
+  balance_enabled: true          # выравнивать ресурсы между колониями
+  balance_min_transfer: 50000    # минимальный объём перевозки
+  evacuation_enabled: true       # эвакуировать ресурсы при атаке
+  evacuation_lead_seconds: 1800  # за сколько секунд до удара эвакуировать
+
+# Колонизация
+colonization:
+  enabled: true
+  target_colonies: 8         # сколько колоний завести всего
+  far_colonies: 1            # из них в дальней галактике
+  far_galaxy_offset: 3       # на сколько галактик дальше от родной
 
 # Параметры демо-симуляции (mode: simulate)
 sim_hours: 48

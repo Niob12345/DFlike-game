@@ -46,3 +46,31 @@ def test_build_time_positive_and_faster_with_robotics():
     t0 = economy.build_time_seconds(cost, robotics_level=0)
     t1 = economy.build_time_seconds(cost, robotics_level=5)
     assert t0 > t1 > 0
+
+
+def test_plasma_boosts_production():
+    planet = PlanetState(id="p", name="x", coords="", temperature=30)
+    planet.levels = {"metal_mine": 10, "solar_plant": 20}
+    base = economy.compute_production(planet, plasma_tech=0)
+    boosted = economy.compute_production(planet, plasma_tech=10)
+    assert boosted.metal > base.metal  # +10% при плазме 10
+
+
+def test_colony_and_expedition_formulas():
+    assert economy.max_colonies(1) == 1
+    assert economy.max_colonies(3) == 2
+    assert economy.max_planets(1) == 2   # родная + 1 колония
+    assert economy.max_expeditions(9) == 3
+
+
+def test_fleet_distance_and_fuel():
+    from ogame_bot.models import Coords
+    a, b = Coords(1, 200, 8), Coords(4, 200, 8)
+    assert economy.fleet_distance(a, b) == 60000   # 3 галактики * 20000
+    fuel = economy.fleet_fuel(60000, ship_fuel=50, count=2, ship_speed=7500)
+    assert fuel > 0
+
+
+def test_research_time_faster_with_lab():
+    cost = BUILDINGS["research_lab"].cost(1)
+    assert economy.research_time_seconds(cost, lab_level=1) > economy.research_time_seconds(cost, lab_level=10)

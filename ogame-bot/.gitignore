@@ -6,3 +6,6 @@ config.yaml
 *.log
 .venv/
 venv/
+build/
+dist/
+*.spec.bak

@@ -14,9 +14,11 @@ from typing import List, Optional
 
 from .client import GameClient
 from .config import BotConfig
-from .data import BUILDINGS, building_by_tech_id
+from .data import (BUILDINGS, RESEARCH, SHIPS, building_by_tech_id,
+                   research_by_tech_id, ship_by_tech_id)
+from .fleet import FleetMission
 from .logger import get_logger
-from .models import PlanetState, Resources
+from .models import Attack, Coords, GameState, PlanetState, Resources
 
 log = get_logger()
 
@@ -30,6 +32,14 @@ SELECTORS = {
     "technology": "li[data-technology='{tech_id}']",
     "technology_level": "li[data-technology='{tech_id}'] .level",
     "upgrade_button": "#technologydetails button.upgrade, #technologydetails .build-it",
+    # Верфь: поле количества и кнопка постройки
+    "ship_amount_input": "#technologydetails input[name='number'], #build_amount",
+    "ship_build_button": "#technologydetails button.upgrade, #technologydetails .build-it",
+    # Строка событий (входящие флоты/атаки)
+    "event_row": "#eventContent tr.eventFleet",
+    "hostile_attr": "data-mission-type",
+    # Галактика
+    "galaxy_row": "#galaxytable .galaxyRow",
     # Лобби Gameforge
     "lobby_email": "input[type='email'], #email",
     "lobby_password": "input[type='password'], #password",
@@ -148,13 +158,22 @@ class PlaywrightGameClient(GameClient):
                 pass
 
     # --- Чтение состояния --------------------------------------------------
-    def get_planets(self) -> List[PlanetState]:
+    def get_state(self) -> GameState:
         self._ensure_browser()
+        state = GameState(planets=self._read_planets())
+        if state.planets:
+            state.planets[0].is_homeworld = True
+            self.refresh(state.planets[0])
+        state.research = self._read_research()
+        state.attacks = self._read_attacks(state)
+        return state
+
+    def _read_planets(self) -> List[PlanetState]:
         planets: List[PlanetState] = []
         items = self._page.query_selector_all(SELECTORS["planet_list"])
         if not items:
-            # Хотя бы текущая планета.
-            planets.append(self._read_current_planet("p1", "Планета"))
+            planets.append(PlanetState(id="p1", name="Планета", coords="",
+                                       temperature=self.cfg.sim_temperature))
             return planets
         for idx, item in enumerate(items):
             link = item.query_selector("a.planetlink, a")
@@ -164,14 +183,52 @@ class PlaywrightGameClient(GameClient):
             name_el = item.query_selector(".planet-name")
             name = name_el.inner_text().strip() if name_el else f"Планета {idx+1}"
             pid = self._extract_cp(href) or f"p{idx+1}"
-            planets.append(
-                PlanetState(id=pid, name=name, coords=coords,
-                            temperature=self.cfg.sim_temperature)
-            )
-        # Заполнить состояние первой планеты (открыта по умолчанию).
-        if planets:
-            self.refresh(planets[0])
+            planets.append(PlanetState(id=pid, name=name, coords=coords,
+                                       temperature=self.cfg.sim_temperature))
         return planets
+
+    def _read_research(self) -> dict:
+        server = self.cfg.account.server_url.rstrip("/")
+        url = COMPONENT_URL.format(server=server, component="research")
+        try:
+            self._page.goto(url, wait_until="domcontentloaded")
+            self._dismiss_popups()
+        except Exception:
+            return {}
+        levels = {}
+        for key, r in RESEARCH.items():
+            sel = SELECTORS["technology_level"].format(tech_id=r.tech_id)
+            el = self._page.query_selector(sel)
+            if el:
+                val = el.get_attribute("data-value") or el.inner_text()
+                try:
+                    levels[key] = int(re.sub(r"\D", "", val) or 0)
+                except ValueError:
+                    pass
+        return levels
+
+    def _read_attacks(self, state: GameState) -> List[Attack]:
+        """Прочитать входящие враждебные флоты со строки событий."""
+        attacks: List[Attack] = []
+        try:
+            rows = self._page.query_selector_all(SELECTORS["event_row"])
+        except Exception:
+            return attacks
+        for row in rows:
+            mtype = row.get_attribute(SELECTORS["hostile_attr"]) or ""
+            # mission-type 1 = атака, 2 = ACS-атака в OGame.
+            if mtype not in ("1", "2"):
+                continue
+            arrival = row.get_attribute("data-arrival-time")
+            dest = row.query_selector(".destCoords") or row.query_selector(".coordsOrigin")
+            coords = self._extract_coords(dest.inner_text() if dest else "")
+            pid = next((p.id for p in state.planets if p.coords == coords),
+                       state.planets[0].id if state.planets else "p1")
+            try:
+                attacks.append(Attack(pid, float(arrival)))
+            except (TypeError, ValueError):
+                pass
+        return attacks
 
     def _extract_coords(self, title: str) -> str:
         m = re.search(r"\[(\d+:\d+:\d+)\]", title)
@@ -207,13 +264,30 @@ class PlaywrightGameClient(GameClient):
         self._page.goto(url_f, wait_until="domcontentloaded")
         self._dismiss_popups()
         self._read_levels_into(planet, category="facility")
+        self._read_ships_into(planet)
         planet.is_busy = self._detect_busy()
         return planet
 
-    def _read_current_planet(self, pid: str, name: str) -> PlanetState:
-        p = PlanetState(id=pid, name=name, coords="", temperature=self.cfg.sim_temperature)
-        self.refresh(p)
-        return p
+    def _read_ships_into(self, planet: PlanetState) -> None:
+        server = self.cfg.account.server_url.rstrip("/")
+        url = COMPONENT_URL.format(server=server, component="fleetdispatch")
+        if not planet.id.startswith("p"):
+            url += f"&cp={planet.id}"
+        try:
+            self._page.goto(url, wait_until="domcontentloaded")
+            self._dismiss_popups()
+        except Exception:
+            return
+        for key, s in SHIPS.items():
+            el = self._page.query_selector(
+                SELECTORS["technology_level"].format(tech_id=s.tech_id))
+            if not el:
+                continue
+            val = el.get_attribute("data-value") or el.inner_text()
+            try:
+                planet.ships[key] = int(re.sub(r"\D", "", val) or 0)
+            except ValueError:
+                pass
 
     def _read_resources_into(self, planet: PlanetState) -> None:
         def amount(sel_key: str) -> float:
@@ -286,6 +360,137 @@ class PlaywrightGameClient(GameClient):
         except Exception as exc:  # pragma: no cover - сетевое
             log.warning("Ошибка постройки tech_id=%s: %s", tech_id, exc)
             return False
+
+    def research(self, key: str, tech_id: int) -> bool:
+        self._ensure_browser()
+        server = self.cfg.account.server_url.rstrip("/")
+        url = COMPONENT_URL.format(server=server, component="research")
+        try:
+            self._page.goto(url, wait_until="domcontentloaded")
+            self._dismiss_popups()
+            self._human_pause()
+            tile = self._page.query_selector(SELECTORS["technology"].format(tech_id=tech_id))
+            if not tile:
+                return False
+            tile.click()
+            self._page.wait_for_timeout(800)
+            btn = self._page.query_selector(SELECTORS["upgrade_button"])
+            if not btn or not btn.is_visible():
+                return False
+            self._human_pause()
+            btn.click()
+            self._page.wait_for_timeout(1200)
+            return True
+        except Exception as exc:  # pragma: no cover - сетевое
+            log.warning("Ошибка исследования tech_id=%s: %s", tech_id, exc)
+            return False
+
+    def build_ship(self, planet: PlanetState, key: str, tech_id: int, amount: int = 1) -> bool:
+        self._ensure_browser()
+        server = self.cfg.account.server_url.rstrip("/")
+        url = COMPONENT_URL.format(server=server, component="shipyard")
+        if not planet.id.startswith("p"):
+            url += f"&cp={planet.id}"
+        try:
+            self._page.goto(url, wait_until="domcontentloaded")
+            self._dismiss_popups()
+            self._human_pause()
+            tile = self._page.query_selector(SELECTORS["technology"].format(tech_id=tech_id))
+            if not tile:
+                return False
+            tile.click()
+            self._page.wait_for_timeout(600)
+            inp = self._page.query_selector(SELECTORS["ship_amount_input"])
+            if inp:
+                inp.fill(str(amount))
+            btn = self._page.query_selector(SELECTORS["ship_build_button"])
+            if not btn or not btn.is_visible():
+                return False
+            self._human_pause()
+            btn.click()
+            self._page.wait_for_timeout(1200)
+            return True
+        except Exception as exc:  # pragma: no cover - сетевое
+            log.warning("Ошибка постройки корабля tech_id=%s: %s", tech_id, exc)
+            return False
+
+    def send_fleet(self, mission: FleetMission) -> bool:
+        """Best-effort отправка флота через компонент fleetdispatch.
+
+        Многошаговый мастер OGame (выбор кораблей -> цель -> миссия -> ресурсы)
+        сильно зависит от версии; здесь базовая реализация, при необходимости
+        подправьте селекторы под свой сервер.
+        """
+        self._ensure_browser()
+        server = self.cfg.account.server_url.rstrip("/")
+        cp = "" if mission.origin_id.startswith("p") else f"&cp={mission.origin_id}"
+        url = COMPONENT_URL.format(server=server, component="fleetdispatch") + cp
+        try:
+            self._page.goto(url, wait_until="domcontentloaded")
+            self._dismiss_popups()
+            # Шаг 1: выбрать корабли.
+            for skey, count in mission.ships.items():
+                s = SHIPS[skey]
+                inp = self._page.query_selector(f"#ship_{s.tech_id} input, input[name='am{s.tech_id}']")
+                if inp:
+                    inp.fill(str(count))
+            self._click_if_present("#continueToFleet2, #continue")
+            # Шаг 2: координаты цели.
+            c = Coords.parse(mission.target_coords)
+            for field_id, value in (("galaxy", c.galaxy), ("system", c.system), ("position", c.position)):
+                el = self._page.query_selector(f"#{field_id}Input, input[name='{field_id}']")
+                if el:
+                    el.fill(str(value))
+            self._click_if_present("#continueToFleet3, #continue")
+            # Шаг 3: миссия + ресурсы.
+            self._select_mission(mission.mission)
+            for res_id, val in (("metal", mission.resources.metal),
+                                ("crystal", mission.resources.crystal),
+                                ("deuterium", mission.resources.deuterium)):
+                el = self._page.query_selector(f"#{res_id}Input, input[name='{res_id}']")
+                if el and val > 0:
+                    el.fill(str(int(val)))
+            self._human_pause()
+            self._click_if_present("#sendFleet, .send_fleet, #start")
+            self._page.wait_for_timeout(1200)
+            return True
+        except Exception as exc:  # pragma: no cover - сетевое
+            log.warning("Ошибка отправки флота: %s", exc)
+            return False
+
+    def _select_mission(self, mission: str) -> None:
+        # mission-type: 3 транспорт, 4 развёртывание, 7 колонизация.
+        code = {"transport": "3", "deployment": "4",
+                "colonization": "7", "fleetsave": "4"}.get(mission, "3")
+        self._click_if_present(f"#missionButton{code}, [data-mission='{code}']")
+
+    def _click_if_present(self, selector: str) -> None:
+        el = self._page.query_selector(selector)
+        if el and el.is_visible():
+            el.click()
+            self._page.wait_for_timeout(600)
+
+    def scan_empty_slots(self, near: Coords, max_results: int = 20) -> List[Coords]:
+        """Просканировать галактику вокруг near и вернуть пустые слоты."""
+        self._ensure_browser()
+        server = self.cfg.account.server_url.rstrip("/")
+        found: List[Coords] = []
+        for ds in range(0, 4):
+            for system in {near.system - ds, near.system + ds}:
+                if system < 1 or system > 499 or len(found) >= max_results:
+                    continue
+                url = (COMPONENT_URL.format(server=server, component="galaxy")
+                       + f"&galaxy={near.galaxy}&system={system}")
+                try:
+                    self._page.goto(url, wait_until="domcontentloaded")
+                    self._dismiss_popups()
+                    rows = self._page.query_selector_all(SELECTORS["galaxy_row"])
+                    for pos, row in enumerate(rows, start=1):
+                        if row.query_selector(".empty_filter, .empty"):
+                            found.append(Coords(near.galaxy, system, pos))
+                except Exception:
+                    continue
+        return found[:max_results]
 
     def _human_pause(self) -> None:
         time.sleep(random.uniform(self.cfg.min_action_delay, self.cfg.max_action_delay))

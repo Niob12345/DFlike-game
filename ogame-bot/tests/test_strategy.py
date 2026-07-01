@@ -14,13 +14,13 @@ def _planet(**levels):
 def test_energy_deficit_prioritised():
     p = _planet(metal_mine=5, crystal_mine=5, solar_plant=0)
     order = Strategy(StrategyConfig()).decide(p)
-    assert order.building_key == "solar_plant"
+    assert order.key == "solar_plant"
 
 
 def test_first_build_is_a_mine_when_energy_ok():
     p = _planet(solar_plant=5)
     order = Strategy(StrategyConfig()).decide(p)
-    assert order.building_key in {"metal_mine", "crystal_mine", "deuterium_synthesizer"}
+    assert order.key in {"metal_mine", "crystal_mine", "deuterium_synthesizer"}
     assert order.target_level == 1
 
 
@@ -38,11 +38,11 @@ def test_storage_built_when_almost_full():
                     resources=Resources(metal=9900, crystal=0, deuterium=0))
     p.levels = {"metal_mine": 10, "solar_plant": 20, "metal_storage": 0}
     order = Strategy(cfg).decide(p)
-    assert order.building_key == "metal_storage"
+    assert order.key == "metal_storage"
 
 
 def test_metal_mine_preferred_early_by_roi():
     # На старте у металла лучший ROI (дешевле).
     p = _planet(solar_plant=10)
     order = Strategy(StrategyConfig()).decide(p)
-    assert order.building_key == "metal_mine"
+    assert order.key == "metal_mine"

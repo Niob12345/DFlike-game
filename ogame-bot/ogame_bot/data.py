@@ -100,6 +100,76 @@ BUILDINGS: Dict[str, Building] = {
     ),
 }
 
+@dataclass(frozen=True)
+class Ship:
+    key: str
+    name: str
+    tech_id: int
+    cost: Cost
+    cargo: int          # грузовместимость
+    speed: int          # базовая скорость
+    fuel: int           # расход дейтерия (база)
+
+
+@dataclass(frozen=True)
+class Research:
+    key: str
+    name: str
+    tech_id: int
+    base_cost: Cost
+    factor: float
+
+    def cost(self, target_level: int) -> Cost:
+        if target_level < 1:
+            return Cost()
+        return self.base_cost.scaled(self.factor ** (target_level - 1))
+
+
+# --- Корабли (нужны для флота и колонизации) -------------------------------
+SHIPS: Dict[str, Ship] = {
+    "small_cargo": Ship("small_cargo", "Малый транспорт", 202, Cost(2000, 2000, 0), 5000, 5000, 10),
+    "large_cargo": Ship("large_cargo", "Большой транспорт", 203, Cost(6000, 6000, 0), 25000, 7500, 50),
+    "colony_ship": Ship("colony_ship", "Колонизатор", 208, Cost(10000, 20000, 10000), 7500, 2500, 1000),
+    "recycler": Ship("recycler", "Переработчик", 209, Cost(10000, 6000, 2000), 20000, 2000, 300),
+    "espionage_probe": Ship("espionage_probe", "Шпионский зонд", 210, Cost(0, 1000, 0), 0, 100_000_000, 1),
+}
+
+# --- Исследования ----------------------------------------------------------
+RESEARCH: Dict[str, Research] = {
+    "energy": Research("energy", "Энергетическая технология", 113, Cost(0, 800, 400), 2.0),
+    "laser": Research("laser", "Лазерная технология", 120, Cost(200, 100, 0), 2.0),
+    "ion": Research("ion", "Ионная технология", 121, Cost(1000, 300, 100), 2.0),
+    "hyperspace": Research("hyperspace", "Гиперпространственная технология", 114, Cost(0, 4000, 2000), 2.0),
+    "plasma": Research("plasma", "Плазменная технология", 122, Cost(2000, 4000, 1000), 2.0),
+    "combustion_drive": Research("combustion_drive", "Реактивный двигатель", 115, Cost(400, 0, 600), 2.0),
+    "impulse_drive": Research("impulse_drive", "Импульсный двигатель", 117, Cost(2000, 4000, 600), 2.0),
+    "hyperspace_drive": Research("hyperspace_drive", "Гиперпространственный двигатель", 118, Cost(10000, 20000, 6000), 2.0),
+    "espionage": Research("espionage", "Шпионаж", 106, Cost(200, 1000, 200), 2.0),
+    "computer": Research("computer", "Компьютерная технология", 108, Cost(0, 400, 600), 2.0),
+    "astrophysics": Research("astrophysics", "Астрофизика", 124, Cost(4000, 8000, 4000), 1.75),
+    "intergalactic_research_network": Research(
+        "intergalactic_research_network", "Межгалактическая исследовательская сеть",
+        123, Cost(240000, 400000, 160000), 2.0),
+    "weapons": Research("weapons", "Оружейная технология", 109, Cost(800, 200, 0), 2.0),
+    "shielding": Research("shielding", "Щитовая технология", 110, Cost(200, 600, 0), 2.0),
+    "armor": Research("armor", "Броневая технология", 111, Cost(1000, 0, 0), 2.0),
+}
+
+
+def ship_by_tech_id(tech_id: int) -> Ship | None:
+    for s in SHIPS.values():
+        if s.tech_id == tech_id:
+            return s
+    return None
+
+
+def research_by_tech_id(tech_id: int) -> Research | None:
+    for r in RESEARCH.values():
+        if r.tech_id == tech_id:
+            return r
+    return None
+
+
 # Ключи шахт в порядке приоритета по умолчанию.
 MINES = ["metal_mine", "crystal_mine", "deuterium_synthesizer"]
 STORAGES = {

@@ -1,0 +1,52 @@
+name: Build OGame Bot EXE
+
+# Собирает бота в одиночный Windows-exe (PyInstaller не умеет кросс-компиляцию
+# с Linux) и разбивает результат на части по ~7 МБ — их можно скачать по
+# отдельности и собрать головным reconstruct.py.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "ogame-v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: ogame-bot
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Build exe and split into ~7MB parts
+        run: python tools/build_and_package.py
+
+      - name: Upload whole zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: ogame-bot-windows-zip
+          path: ogame-bot/dist/ogame-bot.zip
+          if-no-files-found: error
+
+      - name: Upload 7MB parts (+ reconstruct.py)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ogame-bot-windows-parts
+          path: ogame-bot/dist/parts/**
+          if-no-files-found: error
