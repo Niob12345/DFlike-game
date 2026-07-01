@@ -55,6 +55,31 @@ def test_planets_under_attack_detects_within_lead():
     assert fleet.planets_under_attack(state, now=0, lead_seconds=100) == []
 
 
+def test_estimate_loot_is_half():
+    p = _planet("home", "1:200:8")  # 100000+50000+20000 = 170000
+    assert fleet.estimate_loot(p) == 85000
+
+
+def test_worth_reacting_threshold():
+    rich = _planet("home", "1:200:8")            # loot 85000
+    poor = _planet("c1", "1:201:8")
+    poor.resources = Resources(1000, 1000, 0)    # loot 1000
+    assert fleet.worth_reacting(rich, min_loot=20000)
+    assert not fleet.worth_reacting(poor, min_loot=20000)
+
+
+def test_next_hostile_attack_skips_minor():
+    home = _planet("home", "1:200:8")            # крупная — стоит реакции
+    home.is_homeworld = True
+    poor = _planet("c1", "1:201:8"); poor.resources = Resources(500, 500, 0)
+    state = GameState(planets=[home, poor], attacks=[
+        Attack("c1", arrival_time=500),          # мелкая, ближе по времени
+        Attack("home", arrival_time=2000),       # крупная, дальше
+    ])
+    atk = fleet.next_hostile_attack(state, now=0, min_loot=20000)
+    assert atk is not None and atk.planet_id == "home"
+
+
 def test_balance_moves_from_rich_to_poor():
     rich = _planet("home", "1:200:8", large_cargo=20)
     rich.is_homeworld = True

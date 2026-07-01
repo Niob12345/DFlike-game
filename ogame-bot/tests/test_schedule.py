@@ -44,8 +44,16 @@ def test_night_offline_over_full_day():
     assert 3 not in active_hours
 
 
+def test_adaptive_active_whole_window():
+    s = _sched(adaptive=True)
+    active, wait = s.poll(12 * HOUR)  # полдень
+    assert active is True
+    # В адаптивном режиме активны до конца окна (без дробления на перерывы).
+    assert wait > 6 * HOUR
+
+
 def test_sessions_and_breaks_alternate():
-    s = _sched(session_min_minutes=10, session_max_minutes=10,
+    s = _sched(adaptive=False, session_min_minutes=10, session_max_minutes=10,
                break_min_minutes=20, break_max_minutes=20)
     states = []
     t = 12 * HOUR

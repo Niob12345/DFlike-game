@@ -67,6 +67,11 @@ class ActivityScheduler:
             nstart, _ = self._window(day + 1)
             self._active = False
             self._phase_until = self._to_now((day + 1) * 24 + nstart)
+        elif self.cfg.adaptive:
+            # Адаптивный режим: весь день «доступны», ритм задаёт сам бот
+            # (спит до момента, когда накопятся ресурсы). Границы — конец окна.
+            self._active = True
+            self._phase_until = window_end_now
         else:
             # Внутри дневного окна: чередуем сессию и перерыв.
             if not self._active:

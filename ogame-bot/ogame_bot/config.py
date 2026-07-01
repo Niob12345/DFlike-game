@@ -44,6 +44,8 @@ class StrategyConfig:
 class ScheduleConfig:
     """Планировщик активности (анти-бан): окна «дня игрока» + сессии/перерывы."""
     enabled: bool = False            # включать для боевого режима
+    adaptive: bool = True            # входить к моменту накопления ресурсов,
+                                     # а не дробить день на фикс. сессии/перерывы
     tz_offset_hours: float = 0.0     # сдвиг «местного» времени
     active_start_hour: float = 8.0   # начало дня игрока
     active_end_hour: float = 24.0    # конец дня игрока (24 = полночь)
@@ -61,6 +63,7 @@ class FleetConfig:
     balance_min_transfer: float = 50_000  # минимальный объём перевозки
     evacuation_enabled: bool = True       # эвакуировать ресурсы при атаке
     evacuation_lead_seconds: float = 1800.0  # за сколько до удара эвакуировать
+    min_loot_to_react: float = 20000.0    # не реагировать, если грабёж меньше этого
 
 
 @dataclass
@@ -88,6 +91,8 @@ class BotConfig:
     min_action_delay: float = 2.0    # антибот: пауза между действиями
     max_action_delay: float = 7.0
     build_jitter_seconds: float = 300.0  # случайная задержка стройки (до 5 мин)
+    adaptive_wait: bool = True           # спать до момента, когда постройка по карману
+    max_wait_seconds: float = 14400.0    # потолок ожидания (4 ч) в адаптивном режиме
     universe_speed: int = 1
     research_speed: int = 1
     energy_tech: int = 0
@@ -121,6 +126,8 @@ def load_config(path: str) -> BotConfig:
     cfg.min_action_delay = raw.get("min_action_delay", cfg.min_action_delay)
     cfg.max_action_delay = raw.get("max_action_delay", cfg.max_action_delay)
     cfg.build_jitter_seconds = raw.get("build_jitter_seconds", cfg.build_jitter_seconds)
+    cfg.adaptive_wait = raw.get("adaptive_wait", cfg.adaptive_wait)
+    cfg.max_wait_seconds = raw.get("max_wait_seconds", cfg.max_wait_seconds)
     cfg.universe_speed = raw.get("universe_speed", cfg.universe_speed)
     cfg.research_speed = raw.get("research_speed", cfg.research_speed)
     cfg.energy_tech = raw.get("energy_tech", cfg.energy_tech)
@@ -135,12 +142,14 @@ def load_config(path: str) -> BotConfig:
         balance_min_transfer=fl.get("balance_min_transfer", fb.balance_min_transfer),
         evacuation_enabled=fl.get("evacuation_enabled", fb.evacuation_enabled),
         evacuation_lead_seconds=fl.get("evacuation_lead_seconds", fb.evacuation_lead_seconds),
+        min_loot_to_react=fl.get("min_loot_to_react", fb.min_loot_to_react),
     )
 
     sc = raw.get("schedule", {}) or {}
     sb = ScheduleConfig()
     cfg.schedule = ScheduleConfig(
         enabled=sc.get("enabled", sb.enabled),
+        adaptive=sc.get("adaptive", sb.adaptive),
         tz_offset_hours=sc.get("tz_offset_hours", sb.tz_offset_hours),
         active_start_hour=sc.get("active_start_hour", sb.active_start_hour),
         active_end_hour=sc.get("active_end_hour", sb.active_end_hour),

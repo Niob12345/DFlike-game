@@ -139,6 +139,32 @@ def planets_under_attack(state: GameState, now: float,
     return [p for p in state.planets if p.id in ids]
 
 
+def estimate_loot(planet: PlanetState) -> float:
+    """Ожидаемый грабёж при атаке: захватчик уносит до ~50% ресурсов."""
+    return 0.5 * planet.resources.total()
+
+
+def worth_reacting(planet: PlanetState, min_loot: float) -> bool:
+    """Стоит ли вообще реагировать на атаку по этой планете.
+
+    Если потенциальный грабёж меньше порога — ущерб невелик, будить бота и
+    гонять флот нет смысла (ресурсы всё равно почти пусты).
+    """
+    return estimate_loot(planet) >= min_loot
+
+
+def next_hostile_attack(state: GameState, now: float, min_loot: float):
+    """Ближайшая враждебная атака, ради которой стоит реагировать, или None."""
+    upcoming = []
+    for a in state.attacks:
+        if not a.hostile or a.arrival_time < now:
+            continue
+        planet = next((p for p in state.planets if p.id == a.planet_id), None)
+        if planet is not None and worth_reacting(planet, min_loot):
+            upcoming.append(a)
+    return min(upcoming, key=lambda a: a.arrival_time) if upcoming else None
+
+
 # --- Балансировка для равномерного развития колоний ------------------------
 
 def _spare(planet: PlanetState) -> float:

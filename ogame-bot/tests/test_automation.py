@@ -55,3 +55,32 @@ def test_evacuation_triggered_on_attack():
     bot.tick()  # эвакуация в приоритете
     # Ресурсы улетели с атакуемой планеты (или груз в пути).
     assert home.resources.metal < metal_before
+
+
+def test_minor_attack_ignored():
+    cfg = BotConfig()  # min_loot_to_react = 20000 по умолчанию
+    bot, c, state = _bot(cfg)
+    home = state.planets[0]
+    home.ships = {"large_cargo": 20}
+    # Мало ресурсов -> грабёж ~ (small)*0.5 < порога -> не реагируем.
+    home.resources.metal = 1000
+    home.resources.crystal = 1000
+    home.resources.deuterium = 0
+    c.inject_attack("home", in_seconds=1000)
+    before = home.resources.metal
+    bot.tick()
+    assert home.resources.metal == before  # эвакуации не было
+
+
+def test_adaptive_wait_allows_long_sleep():
+    cfg = BotConfig()
+    cfg.adaptive_wait = True
+    cfg.max_wait_seconds = 14400
+    bot, c, state = _bot(cfg)
+    p = state.planets[0]
+    # Обнулим ресурсы: следующая постройка недостижима сразу -> длинное ожидание.
+    p.resources.metal = 0
+    p.resources.crystal = 0
+    r = bot.tick()
+    # В адаптивном режиме бот может спать дольше poll_interval (300с).
+    assert r.sleep_seconds > cfg.poll_interval_seconds

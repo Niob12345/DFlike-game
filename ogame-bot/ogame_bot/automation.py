@@ -59,6 +59,12 @@ class Bot:
             return self.client.now()  # type: ignore[attr-defined]
         return time.time()
 
+    def _cap(self) -> float:
+        """Потолок ожидания: в адаптивном режиме спим до готовности ресурсов."""
+        if self.cfg.adaptive_wait:
+            return self.cfg.max_wait_seconds
+        return self.cfg.poll_interval_seconds
+
     # --- Один полный тик ---------------------------------------------------
     def tick(self) -> TickResult:
         # Анти-бан: вне окна активности (ночь/перерыв) бот не действует.
@@ -101,6 +107,15 @@ class Bot:
         # Не действуем дольше текущей сессии — иначе следующий тик уйдёт в перерыв.
         if session_left is not None:
             sleep = min(sleep, session_left)
+        # Проснуться заранее, если приближается атака, ради которой стоит реагировать.
+        if self.cfg.fleet.evacuation_enabled:
+            atk = fleet.next_hostile_attack(state, self._now(),
+                                            self.cfg.fleet.min_loot_to_react)
+            if atk is not None:
+                wake = atk.arrival_time - self.cfg.fleet.evacuation_lead_seconds
+                remaining = wake - self._now()
+                if remaining > 0:
+                    sleep = min(sleep, remaining)
         return TickResult("tick", f"{len(state.planets)} планет", sleep)
 
     # --- 1. Эвакуация ------------------------------------------------------
@@ -110,6 +125,12 @@ class Bot:
         acted = False
         for planet in targets:
             self.client.refresh(planet)
+            # Расчёт целесообразности: если грабёж невелик — не реагируем.
+            if not fleet.worth_reacting(planet, self.cfg.fleet.min_loot_to_react):
+                log.info("[%s] атака неопасна (грабёж ~%.0f < %.0f) — игнорирую",
+                         planet.name, fleet.estimate_loot(planet),
+                         self.cfg.fleet.min_loot_to_react)
+                continue
             hs = state.research_level("hyperspace")
             mission = fleet.evacuation_mission(state, planet, hs)
             if mission and (mission.ships or mission.resources.total() > 0):
@@ -124,10 +145,10 @@ class Bot:
             return max(1.0, state.research_busy_until - self._now())
         home = state.homeworld()
         if home is None or home.level("research_lab") < 1:
-            return self.cfg.poll_interval_seconds
+            return self._cap()
         nxt = self.research_planner.next(state)
         if nxt is None:
-            return self.cfg.poll_interval_seconds
+            return self._cap()
         key, target, reason = nxt
         r = RESEARCH[key]
         cost = r.cost(target)
@@ -140,21 +161,21 @@ class Bot:
         prod = economy.compute_production(home, self.cfg.energy_tech,
                                           state.research_level("plasma"))
         wait = economy.time_to_afford(home, cost, prod)
-        return _clamp(wait, self.cfg.poll_interval_seconds)
+        return _clamp(wait, self._cap())
 
     # --- 3. Колонизация ----------------------------------------------------
     def _handle_colonization(self, state: GameState) -> float:
         if not colonization.needs_more_colonies(state, self.col_cfg):
-            return self.cfg.poll_interval_seconds
+            return self._cap()
         home = state.homeworld()
         if home is None or not home.coords:
-            return self.cfg.poll_interval_seconds
+            return self._cap()
         self.client.refresh(home)
 
         # Нужен колонизатор на родной планете.
         if home.ship_count("colony_ship") < 1:
             if home.level("shipyard") < 1:
-                return self.cfg.poll_interval_seconds  # верфь построит стратегия
+                return self._cap()  # верфь построит стратегия
             s = SHIPS["colony_ship"]
             if home.resources.can_afford(s.cost):
                 if self.client.build_ship(home, "colony_ship", s.tech_id, 1):
@@ -162,13 +183,12 @@ class Bot:
                     return 5.0
             prod = economy.compute_production(home, self.cfg.energy_tech,
                                               state.research_level("plasma"))
-            return _clamp(economy.time_to_afford(home, s.cost, prod),
-                          self.cfg.poll_interval_seconds)
+            return _clamp(economy.time_to_afford(home, s.cost, prod), self._cap())
 
         # Есть колонизатор — ищем цель и отправляем.
         target = self._pick_colony_target(state, home)
         if target is None:
-            return self.cfg.poll_interval_seconds
+            return self._cap()
         mission = fleet.FleetMission(
             home.id, str(target), "colonization",
             ships={"colony_ship": 1}, reason="колонизация",
@@ -208,14 +228,14 @@ class Bot:
         order = self.strategy.decide(planet, state)
         if order is None:
             self._build_eta.pop(planet.id, None)
-            return self.cfg.poll_interval_seconds
+            return self._cap()
 
         if not planet.resources.can_afford(order.cost):
             self._build_eta.pop(planet.id, None)
             prod = economy.compute_production(planet, self.cfg.energy_tech,
                                               state.research_level("plasma"))
             wait = economy.time_to_afford(planet, order.cost, prod)
-            return _clamp(wait, self.cfg.poll_interval_seconds)
+            return _clamp(wait, self._cap())
 
         # Ресурсы есть. Не строим мгновенно: назначаем случайный момент <= 5 мин.
         eta = self._build_eta.get(planet.id)
@@ -245,24 +265,31 @@ class Bot:
                 log.info("Балансировка: %s", mission)
 
     # --- Боевой цикл -------------------------------------------------------
-    def run_forever(self) -> None:
+    def run_forever(self, stop_event=None) -> None:
+        """Основной цикл. stop_event (threading.Event) — для остановки из GUI."""
         self.client.login()
         log.info("Бот запущен в режиме '%s'", self.cfg.mode)
         try:
-            while True:
+            while not (stop_event and stop_event.is_set()):
                 result = self.tick()
                 sleep = max(result.sleep_seconds, self.cfg.min_action_delay)
-                self._human_sleep(sleep)
+                if not self._human_sleep(sleep, stop_event):
+                    break
         except KeyboardInterrupt:
             log.info("Остановлено пользователем.")
         finally:
             self.client.close()
+            log.info("Бот остановлен.")
 
-    def _human_sleep(self, seconds: float) -> None:
+    def _human_sleep(self, seconds: float, stop_event=None) -> bool:
+        """Спим с антибот-джиттером. False если во время сна пришёл стоп."""
         jitter = random.uniform(self.cfg.min_action_delay, self.cfg.max_action_delay)
         total = seconds + jitter
         log.info("Сплю %s", _fmt(total))
+        if stop_event is not None:
+            return not stop_event.wait(total)
         time.sleep(total)
+        return True
 
 
 MIN_SLEEP = 1.0  # нижняя граница шага: гасит «зеноновские» микро-ожидания

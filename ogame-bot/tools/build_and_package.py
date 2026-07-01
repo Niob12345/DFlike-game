@@ -28,9 +28,11 @@ def run(cmd: list[str]) -> None:
 
 
 def main() -> int:
-    run([sys.executable, "-m", "PyInstaller", "ogame-bot.spec", "--noconfirm"])
+    # Собираем десктопное приложение (GUI). Для CLI-версии есть ogame-bot.spec.
+    spec = "ogame-bot-gui.spec"
+    run([sys.executable, "-m", "PyInstaller", spec, "--noconfirm"])
 
-    exe_name = "ogame-bot.exe" if os.name == "nt" else "ogame-bot"
+    exe_name = "OGame-Bot.exe" if os.name == "nt" else "OGame-Bot"
     exe_path = os.path.join(ROOT, "dist", exe_name)
     if not os.path.exists(exe_path):
         sys.exit(f"Не найден собранный файл: {exe_path}")
