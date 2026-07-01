@@ -7,8 +7,13 @@ name: Build OGame Bot EXE
 on:
   workflow_dispatch:
   push:
+    branches:
+      - "claude/ogame-automation-app-o6f2vj"
     tags:
       - "ogame-v*"
+    paths:
+      - "ogame-bot/**"
+      - ".github/workflows/build-ogame-bot.yml"
 
 permissions:
   contents: read
