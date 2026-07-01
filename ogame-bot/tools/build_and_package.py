@@ -15,6 +15,7 @@ Linux-бинарник; для Windows-exe запускайте на Windows и�
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -37,16 +38,25 @@ def main() -> int:
     spec = "ogame-bot-gui.spec"
     run([sys.executable, "-m", "PyInstaller", spec, "--noconfirm"])
 
+    # onedir: PyInstaller кладёт папку dist/OGame-Bot с exe и _internal внутри.
+    app_dir = os.path.join(ROOT, "dist", "OGame-Bot")
     exe_name = "OGame-Bot.exe" if os.name == "nt" else "OGame-Bot"
-    exe_path = os.path.join(ROOT, "dist", exe_name)
-    if not os.path.exists(exe_path):
-        sys.exit(f"Не найден собранный файл: {exe_path}")
+    if not os.path.exists(os.path.join(app_dir, exe_name)):
+        sys.exit(f"Не найдена сборка: {os.path.join(app_dir, exe_name)}")
+
+    # Кладём рядом конфиг и README, затем архивируем всю папку целиком.
+    for extra in ("config.example.yaml", "README.md"):
+        src = os.path.join(ROOT, extra)
+        if os.path.exists(src):
+            shutil.copy(src, os.path.join(app_dir, extra))
 
     zip_path = os.path.join(ROOT, "dist", "ogame-bot.zip")
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.write(exe_path, arcname=exe_name)
-        zf.write(os.path.join(ROOT, "config.example.yaml"), "config.example.yaml")
-        zf.write(os.path.join(ROOT, "README.md"), "README.md")
+        for root, _dirs, files in os.walk(app_dir):
+            for f in files:
+                full = os.path.join(root, f)
+                arc = os.path.join("OGame-Bot", os.path.relpath(full, app_dir))
+                zf.write(full, arcname=arc)
     print("zip:", zip_path)
 
     sys.path.insert(0, os.path.join(ROOT, "tools"))

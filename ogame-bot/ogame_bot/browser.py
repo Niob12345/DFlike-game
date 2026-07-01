@@ -101,10 +101,33 @@ class PlaywrightGameClient(GameClient):
         # Chromium на Windows падает при кириллице/пробелах в user-data-dir —
         # переносим профиль в ASCII-безопасное место.
         profile = self._ascii_safe_profile(self.user_data_dir)
-        self._context = self._pw.chromium.launch_persistent_context(
-            profile, **launch_kwargs
-        )
+        self._clear_singleton(profile)
+        try:
+            self._context = self._pw.chromium.launch_persistent_context(
+                profile, **launch_kwargs
+            )
+        except Exception as exc:
+            # Профиль занят «осиротевшим» Chrome (singleton) или повреждён —
+            # откатываемся на свежий временный профиль, чтобы всё же запуститься.
+            import tempfile
+            import time as _t
+            log.warning("Не удалось открыть профиль (%s). Свежий профиль...",
+                        str(exc).splitlines()[0] if str(exc) else exc)
+            fresh = os.path.join(tempfile.gettempdir(), f"ogame_profile_{int(_t.time())}")
+            os.makedirs(fresh, exist_ok=True)
+            self._context = self._pw.chromium.launch_persistent_context(
+                fresh, **launch_kwargs
+            )
         self._page = self._context.pages[0] if self._context.pages else self._context.new_page()
+
+    def _clear_singleton(self, profile: str) -> None:
+        """Удалить singleton-локи профиля (иначе Chrome «пересылает» и выходит)."""
+        import os as _os
+        for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+            try:
+                _os.remove(_os.path.join(profile, name))
+            except OSError:
+                pass
 
     def _ascii_safe_profile(self, path: str) -> str:
         """Вернуть путь профиля без не-ASCII символов (иначе Chromium падает)."""

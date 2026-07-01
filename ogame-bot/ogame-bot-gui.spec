@@ -37,9 +37,18 @@ if os.path.isdir("pw-browsers"):
 
 pyz = PYZ(a.pure)
 
+# ВАЖНО: onedir (папка), а не onefile. С Chromium onefile ненадёжен — дочерние
+# процессы браузера и crashpad не работают из временной распаковки, из-за чего
+# Chrome стартует и сразу выходит. В onedir браузер лежит на диске (в _internal).
 exe = EXE(
-    pyz, a.scripts, a.binaries, a.datas, [],
+    pyz, a.scripts, [],
+    exclude_binaries=True,
     name="OGame-Bot",
     debug=False, strip=False, upx=True,
     console=False,          # оконное приложение, без консоли
+)
+coll = COLLECT(
+    exe, a.binaries, a.datas,
+    strip=False, upx=True,
+    name="OGame-Bot",
 )
