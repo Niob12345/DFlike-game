@@ -18,6 +18,12 @@ import os
 import shutil
 import sys
 
+# На Windows консоль по умолчанию cp1252 — принудительно выводим в UTF-8.
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
 DEFAULT_PART_SIZE = 7_000_000  # ~7 МБ, с запасом под лимит загрузки
 
 

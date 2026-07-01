@@ -19,6 +19,11 @@ import subprocess
 import sys
 import zipfile
 
+try:
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows cp1252 -> UTF-8
+except Exception:
+    pass
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 

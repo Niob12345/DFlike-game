@@ -40,6 +40,9 @@ jobs:
         run: python -m pytest -q
 
       - name: Build exe and split into ~7MB parts
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: "utf-8"
         run: python tools/build_and_package.py
 
       - name: Upload whole zip
