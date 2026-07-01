@@ -41,6 +41,21 @@ class StrategyConfig:
 
 
 @dataclass
+class ScheduleConfig:
+    """Планировщик активности (анти-бан): окна «дня игрока» + сессии/перерывы."""
+    enabled: bool = False            # включать для боевого режима
+    tz_offset_hours: float = 0.0     # сдвиг «местного» времени
+    active_start_hour: float = 8.0   # начало дня игрока
+    active_end_hour: float = 24.0    # конец дня игрока (24 = полночь)
+    daily_jitter_hours: float = 1.0  # ± случайный сдвиг границ каждый день
+    session_min_minutes: float = 5.0
+    session_max_minutes: float = 40.0
+    break_min_minutes: float = 10.0
+    break_max_minutes: float = 120.0
+    seed: int = 0                    # 0 = случайный сид на каждый запуск
+
+
+@dataclass
 class FleetConfig:
     balance_enabled: bool = True          # выравнивать ресурсы между колониями
     balance_min_transfer: float = 50_000  # минимальный объём перевозки
@@ -80,6 +95,7 @@ class BotConfig:
     strategy: StrategyConfig = field(default_factory=StrategyConfig)
     fleet: FleetConfig = field(default_factory=FleetConfig)
     colonization: ColonizationSettings = field(default_factory=ColonizationSettings)
+    schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
     research_enabled: bool = True
     # Параметры демо-симуляции.
     sim_hours: float = 48.0
@@ -119,6 +135,21 @@ def load_config(path: str) -> BotConfig:
         balance_min_transfer=fl.get("balance_min_transfer", fb.balance_min_transfer),
         evacuation_enabled=fl.get("evacuation_enabled", fb.evacuation_enabled),
         evacuation_lead_seconds=fl.get("evacuation_lead_seconds", fb.evacuation_lead_seconds),
+    )
+
+    sc = raw.get("schedule", {}) or {}
+    sb = ScheduleConfig()
+    cfg.schedule = ScheduleConfig(
+        enabled=sc.get("enabled", sb.enabled),
+        tz_offset_hours=sc.get("tz_offset_hours", sb.tz_offset_hours),
+        active_start_hour=sc.get("active_start_hour", sb.active_start_hour),
+        active_end_hour=sc.get("active_end_hour", sb.active_end_hour),
+        daily_jitter_hours=sc.get("daily_jitter_hours", sb.daily_jitter_hours),
+        session_min_minutes=sc.get("session_min_minutes", sb.session_min_minutes),
+        session_max_minutes=sc.get("session_max_minutes", sb.session_max_minutes),
+        break_min_minutes=sc.get("break_min_minutes", sb.break_min_minutes),
+        break_max_minutes=sc.get("break_max_minutes", sb.break_max_minutes),
+        seed=sc.get("seed", sb.seed),
     )
 
     col = raw.get("colonization", {}) or {}

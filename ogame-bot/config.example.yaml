@@ -41,6 +41,21 @@ fleet:
   evacuation_enabled: true       # эвакуировать ресурсы при атаке
   evacuation_lead_seconds: 1800  # за сколько секунд до удара эвакуировать
 
+# Анти-бан: планировщик активности («день игрока»: ночью офлайн,
+# внутри дня — чередование коротких сессий и перерывов, границы плавают).
+# Рекомендуется включить для боевого режима.
+schedule:
+  enabled: false             # для live поставьте true
+  tz_offset_hours: 0         # сдвиг «местного» времени бота
+  active_start_hour: 8       # начало дня игрока
+  active_end_hour: 24        # конец дня игрока (24 = полночь)
+  daily_jitter_hours: 1      # ± случайный сдвиг границ каждый день
+  session_min_minutes: 5     # длина сессии активности
+  session_max_minutes: 40
+  break_min_minutes: 10      # длина перерыва между сессиями
+  break_max_minutes: 120
+  seed: 0                    # 0 = случайно каждый запуск
+
 # Колонизация
 colonization:
   enabled: true

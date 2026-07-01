@@ -25,6 +25,7 @@ from .data import BUILDINGS, RESEARCH, SHIPS
 from .logger import get_logger
 from .models import BuildOrder, Coords, GameState, PlanetState
 from .research import ResearchPlanner
+from .schedule import ActivityScheduler
 from .strategy import Strategy
 
 log = get_logger()
@@ -48,6 +49,7 @@ class Bot:
             far_galaxy_offset=config.colonization.far_galaxy_offset,
             max_colonies=0,
         )
+        self.scheduler = ActivityScheduler(config.schedule)
         # Запланированное время постройки на планете (джиттер до 5 минут).
         self._build_eta: Dict[str, float] = {}
         self._build_key: Dict[str, str] = {}
@@ -59,6 +61,15 @@ class Bot:
 
     # --- Один полный тик ---------------------------------------------------
     def tick(self) -> TickResult:
+        # Анти-бан: вне окна активности (ночь/перерыв) бот не действует.
+        session_left = None
+        if self.cfg.schedule.enabled:
+            active, until_change = self.scheduler.poll(self._now())
+            if not active:
+                return TickResult("offline", "вне окна активности (анти-бан)",
+                                  max(self.cfg.min_action_delay, until_change))
+            session_left = until_change
+
         state = self.client.get_state()
         sleeps: List[float] = []
 
@@ -87,6 +98,9 @@ class Bot:
             self._handle_balance(state)
 
         sleep = min([s for s in sleeps if s > 0], default=self.cfg.poll_interval_seconds)
+        # Не действуем дольше текущей сессии — иначе следующий тик уйдёт в перерыв.
+        if session_left is not None:
+            sleep = min(sleep, session_left)
         return TickResult("tick", f"{len(state.planets)} планет", sleep)
 
     # --- 1. Эвакуация ------------------------------------------------------
