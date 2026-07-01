@@ -23,6 +23,13 @@ APP_TITLE = "OGame Bot — десктоп"
 LANGS = {"Русский": "ru", "Deutsch": "de", "English": "en"}
 
 
+# Если Chromium вшит в exe — указать Playwright путь к нему (без докачки).
+if getattr(sys, "frozen", False):
+    _bundled = os.path.join(getattr(sys, "_MEIPASS", ""), "pw-browsers")
+    if os.path.isdir(_bundled):
+        os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", _bundled)
+
+
 def base_dir() -> str:
     if getattr(sys, "frozen", False):
         return os.path.dirname(sys.executable)

@@ -16,7 +16,7 @@ on:
       - ".github/workflows/build-ogame-bot.yml"
 
 permissions:
-  contents: read
+  contents: write   # для публикации Release
 
 jobs:
   build:
@@ -39,17 +39,26 @@ jobs:
       - name: Run tests
         run: python -m pytest -q
 
-      - name: Build exe and split into ~7MB parts
+      - name: Install Chromium for bundling
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/ogame-bot/pw-browsers
+        run: python -m playwright install chromium
+
+      - name: Build self-contained exe (Chromium внутри) + split ~7MB
         env:
           PYTHONUTF8: "1"
           PYTHONIOENCODING: "utf-8"
         run: python tools/build_and_package.py
 
+      - name: Rename zip for release
+        shell: pwsh
+        run: Copy-Item dist/ogame-bot.zip dist/OGame-Bot-Windows.zip -Force
+
       - name: Upload whole zip
         uses: actions/upload-artifact@v4
         with:
           name: ogame-bot-windows-zip
-          path: ogame-bot/dist/ogame-bot.zip
+          path: ogame-bot/dist/OGame-Bot-Windows.zip
           if-no-files-found: error
 
       - name: Upload 7MB parts (+ reconstruct.py)
@@ -58,3 +67,18 @@ jobs:
           name: ogame-bot-windows-parts
           path: ogame-bot/dist/parts/**
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ogame-app
+          name: OGame Bot (Windows, Chromium внутри)
+          body: |
+            Десктопное приложение OGame-бота для Windows со встроенным Chromium
+            (live-режим работает без докачки браузера).
+
+            - `OGame-Bot-Windows.zip` — распакуйте и запустите `OGame-Bot.exe`.
+            - `ogame-bot.zip.partNNN` + `reconstruct.py` — версия по частям ~7 МБ.
+          files: |
+            ogame-bot/dist/OGame-Bot-Windows.zip
+            ogame-bot/dist/parts/*

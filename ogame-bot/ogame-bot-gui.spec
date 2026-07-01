@@ -28,6 +28,13 @@ a = Analysis(
     excludes=["pytest"],
     noarchive=False,
 )
+
+# Встроить Chromium, если он предустановлен рядом (папка pw-browsers).
+# Тогда live-режим работает без докачки браузера.
+import os
+if os.path.isdir("pw-browsers"):
+    a.datas += Tree("pw-browsers", prefix="pw-browsers")
+
 pyz = PYZ(a.pure)
 
 exe = EXE(

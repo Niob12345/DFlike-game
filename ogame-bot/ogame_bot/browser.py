@@ -80,6 +80,14 @@ class PlaywrightGameClient(GameClient):
             return
         from playwright.sync_api import sync_playwright
 
+        import os
+        import sys as _sys
+        # Chromium, вшитый в exe (PyInstaller): указать путь до докачки.
+        if getattr(_sys, "frozen", False):
+            bundled = os.path.join(getattr(_sys, "_MEIPASS", ""), "pw-browsers")
+            if os.path.isdir(bundled):
+                os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", bundled)
+
         self._pw = sync_playwright().start()
         # Постоянный контекст -> сессия логина переживает перезапуски.
         launch_kwargs = dict(
@@ -87,7 +95,6 @@ class PlaywrightGameClient(GameClient):
             viewport={"width": 1280, "height": 800},
         )
         # Необязательно: путь к конкретному Chromium (напр. предустановленному).
-        import os
         exe = os.environ.get("PLAYWRIGHT_CHROMIUM_PATH")
         if exe:
             launch_kwargs["executable_path"] = exe
