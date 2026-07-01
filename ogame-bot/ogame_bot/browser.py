@@ -73,6 +73,11 @@ class PlaywrightGameClient(GameClient):
         self._pw = None
         self._context = None
         self._page = None
+        self._server_base = None  # фактический origin игры (узнаём после входа)
+
+    def _srv(self) -> str:
+        """Базовый адрес сервера: фактический (после входа) или из конфига."""
+        return self._server_base or self.cfg.account.server_url.rstrip("/")
 
     # --- Жизненный цикл ----------------------------------------------------
     def _ensure_browser(self) -> None:
@@ -145,53 +150,120 @@ class PlaywrightGameClient(GameClient):
 
     def login(self) -> None:
         self._ensure_browser()
-        server = self.cfg.account.server_url.rstrip("/")
+        server = self._srv()
         if not server:
             raise RuntimeError("Не задан account.server_url в конфиге.")
-        url = COMPONENT_URL.format(server=server, component="overview")
-        self._page.goto(url, wait_until="domcontentloaded")
-        self._dismiss_popups()
 
-        if self._is_logged_in():
+        # 1) Пробуем уже сохранённую сессию: открываем игровой сервер.
+        try:
+            self._page.goto(COMPONENT_URL.format(server=server, component="overview"),
+                            wait_until="domcontentloaded")
+        except Exception as exc:
+            log.warning("Не удалось открыть сервер: %s", exc)
+        self._dismiss_popups()
+        if self._wait_logged_in(8000):
             log.info("Сессия активна, вход не требуется.")
             return
 
-        if not self._try_lobby_login():
-            log.warning(
-                "Автологин не удался. Войдите вручную в открытом браузере "
-                "(headless=false), затем перезапустите бот — сессия сохранится."
-            )
-            # Дать время на ручной вход.
-            self._page.wait_for_timeout(120_000)
+        # 2) Автологин, если заданы логин/пароль.
+        acc = self.cfg.account
+        if acc.email and acc.password:
+            log.info("Пробую автоматический вход в лобби…")
+            self._try_lobby_login()
+            if self._wait_logged_in(25000):
+                log.info("Автовход выполнен.")
+                return
+
+        # 3) Ручной вход: открываем лобби и ЖДЁМ, пока игрок войдёт и откроет
+        #    вселенную (игра откроется в новой вкладке — мы её найдём).
+        try:
+            self._page.goto("https://lobby.ogame.gameforge.com/",
+                            wait_until="domcontentloaded")
+            self._dismiss_popups()
+        except Exception:
+            pass
+        log.warning("Войдите в игру вручную: логин → выбор вселенной → «Играть». "
+                    "Жду входа до 5 минут…")
+        if self._wait_logged_in(300000):
+            log.info("Вход в игру выполнен, продолжаю.")
+        else:
+            log.error("Не дождался входа в игру. Проверьте адрес сервера "
+                      "(account.server_url) и выполните вход.")
+
+    def _find_game_page(self):
+        """Найти вкладку, где мы уже в игре (виден бар ресурсов)."""
+        try:
+            pages = list(self._context.pages)
+        except Exception:
+            pages = [self._page] if self._page else []
+        for p in pages:
+            try:
+                if p.is_closed():
+                    continue
+                if p.query_selector(SELECTORS["resource_metal"]) is not None:
+                    return p
+            except Exception:
+                continue
+        return None
+
+    def _wait_logged_in(self, timeout_ms: int, poll_ms: int = 1500) -> bool:
+        """Ждать, пока в любой вкладке появится игра; переключиться на неё."""
+        deadline = time.time() + timeout_ms / 1000.0
+        while time.time() < deadline:
+            page = self._find_game_page()
+            if page is not None:
+                self._page = page
+                # Запомнить фактический origin сервера (игрок мог выбрать другую
+                # вселенную, чем указано в конфиге).
+                try:
+                    from urllib.parse import urlparse
+                    u = urlparse(page.url)
+                    if u.scheme and u.netloc:
+                        self._server_base = f"{u.scheme}://{u.netloc}"
+                except Exception:
+                    pass
+                try:
+                    page.bring_to_front()
+                except Exception:
+                    pass
+                return True
+            self._dismiss_popups()
+            time.sleep(poll_ms / 1000.0)
+        return False
 
     def _is_logged_in(self) -> bool:
-        try:
-            return self._page.query_selector(SELECTORS["resource_metal"]) is not None
-        except Exception:
-            return False
+        return self._find_game_page() is not None
 
-    def _try_lobby_login(self) -> bool:
+    def _try_lobby_login(self) -> None:
+        """Best-effort автозаполнение формы лобби Gameforge (капчу не решаем)."""
         acc = self.cfg.account
-        if not acc.email or not acc.password:
-            return False
         try:
-            self._page.goto("https://lobby.ogame.gameforge.com/", wait_until="domcontentloaded")
+            self._page.goto("https://lobby.ogame.gameforge.com/",
+                            wait_until="domcontentloaded")
             self._dismiss_popups()
-            self._page.fill(SELECTORS["lobby_email"], acc.email)
-            self._page.fill(SELECTORS["lobby_password"], acc.password)
-            self._page.click(SELECTORS["lobby_login_btn"])
-            self._page.wait_for_timeout(4000)
-            # Здесь обычно нужно выбрать вселенную/аккаунт — зависит от лобби.
-            # Возвращаемся на игровой сервер.
-            url = COMPONENT_URL.format(
-                server=acc.server_url.rstrip("/"), component="overview"
-            )
-            self._page.goto(url, wait_until="domcontentloaded")
-            self._dismiss_popups()
-            return self._is_logged_in()
+            if self._page.query_selector(SELECTORS["lobby_email"]):
+                self._page.fill(SELECTORS["lobby_email"], acc.email)
+                self._page.fill(SELECTORS["lobby_password"], acc.password)
+                self._page.click(SELECTORS["lobby_login_btn"])
+                self._page.wait_for_timeout(5000)
+                self._dismiss_popups()
+            # Нажать «Играть» у нужной вселенной, если получится (иначе игрок сам).
+            self._click_play_button()
         except Exception as exc:  # pragma: no cover - сетевое
-            log.warning("Ошибка автологина: %s", exc)
-            return False
+            log.warning("Автовход в лобби не удался: %s", exc)
+
+    def _click_play_button(self) -> None:
+        for sel in ["button.button-lobby-play",
+                    "a:has-text('Играть')", "a:has-text('Play')",
+                    "button:has-text('Играть')", "button:has-text('Play')"]:
+            try:
+                el = self._page.query_selector(sel)
+                if el and el.is_visible():
+                    el.click()
+                    self._page.wait_for_timeout(3000)
+                    return
+            except Exception:
+                continue
 
     def _dismiss_popups(self) -> None:
         """Закрыть типовые баннеры GDPR / награды / промо."""
@@ -242,7 +314,7 @@ class PlaywrightGameClient(GameClient):
         return planets
 
     def _read_research(self) -> dict:
-        server = self.cfg.account.server_url.rstrip("/")
+        server = self._srv()
         url = COMPONENT_URL.format(server=server, component="research")
         try:
             self._page.goto(url, wait_until="domcontentloaded")
@@ -295,14 +367,14 @@ class PlaywrightGameClient(GameClient):
     def _switch_planet(self, planet: PlanetState) -> None:
         if planet.id.startswith("p"):
             return
-        server = self.cfg.account.server_url.rstrip("/")
+        server = self._srv()
         url = COMPONENT_URL.format(server=server, component="supplies") + f"&cp={planet.id}"
         self._page.goto(url, wait_until="domcontentloaded")
         self._dismiss_popups()
 
     def refresh(self, planet: PlanetState) -> PlanetState:
         self._ensure_browser()
-        server = self.cfg.account.server_url.rstrip("/")
+        server = self._srv()
         url = COMPONENT_URL.format(server=server, component="supplies")
         if not planet.id.startswith("p"):
             url += f"&cp={planet.id}"
@@ -323,7 +395,7 @@ class PlaywrightGameClient(GameClient):
         return planet
 
     def _read_ships_into(self, planet: PlanetState) -> None:
-        server = self.cfg.account.server_url.rstrip("/")
+        server = self._srv()
         url = COMPONENT_URL.format(server=server, component="fleetdispatch")
         if not planet.id.startswith("p"):
             url += f"&cp={planet.id}"
@@ -388,7 +460,7 @@ class PlaywrightGameClient(GameClient):
         self._ensure_browser()
         b = building_by_tech_id(tech_id)
         component = "facilities" if (b and b.category == "facility") else "supplies"
-        server = self.cfg.account.server_url.rstrip("/")
+        server = self._srv()
         url = COMPONENT_URL.format(server=server, component=component)
         if not planet.id.startswith("p"):
             url += f"&cp={planet.id}"
@@ -417,7 +489,7 @@ class PlaywrightGameClient(GameClient):
 
     def research(self, key: str, tech_id: int) -> bool:
         self._ensure_browser()
-        server = self.cfg.account.server_url.rstrip("/")
+        server = self._srv()
         url = COMPONENT_URL.format(server=server, component="research")
         try:
             self._page.goto(url, wait_until="domcontentloaded")
@@ -441,7 +513,7 @@ class PlaywrightGameClient(GameClient):
 
     def build_ship(self, planet: PlanetState, key: str, tech_id: int, amount: int = 1) -> bool:
         self._ensure_browser()
-        server = self.cfg.account.server_url.rstrip("/")
+        server = self._srv()
         url = COMPONENT_URL.format(server=server, component="shipyard")
         if not planet.id.startswith("p"):
             url += f"&cp={planet.id}"
@@ -476,7 +548,7 @@ class PlaywrightGameClient(GameClient):
         подправьте селекторы под свой сервер.
         """
         self._ensure_browser()
-        server = self.cfg.account.server_url.rstrip("/")
+        server = self._srv()
         cp = "" if mission.origin_id.startswith("p") else f"&cp={mission.origin_id}"
         url = COMPONENT_URL.format(server=server, component="fleetdispatch") + cp
         try:
@@ -527,7 +599,7 @@ class PlaywrightGameClient(GameClient):
     def scan_empty_slots(self, near: Coords, max_results: int = 20) -> List[Coords]:
         """Просканировать галактику вокруг near и вернуть пустые слоты."""
         self._ensure_browser()
-        server = self.cfg.account.server_url.rstrip("/")
+        server = self._srv()
         found: List[Coords] = []
         for ds in range(0, 4):
             for system in {near.system - ds, near.system + ds}:
