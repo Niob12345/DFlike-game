@@ -577,6 +577,58 @@ static void testBossPhases() {
     CHECK(spiked); // the boss entered its reflect phase below half HP
 }
 
+// --- autobattle: auto-skills, Fastest policy, Reach objective ---------------
+static void testAutobattle() {
+    // Auto-skills: a defender casts its offensive skill at an enemy on its own.
+    {
+        SkillDef zap; zap.id="zap"; zap.name="Zap"; zap.spCost=0; zap.cooldown=0.5; zap.castTime=0;
+        zap.damageType="fire"; zap.shape={ SkillCell{Hex(1,0),2.0,"",""} };
+        SkillCatalog sc; sc.add(zap);
+        Content ct{ DamageCatalog::defaults(), StatusCatalog::defaults(), sc, HexFXCatalog::defaults() };
+        HexGrid g = rectGrid(4,1); g.setTile(Hex(1,0),"plain",true);
+        UnitTemplate caster; caster.id="c"; caster.name="C"; caster.maxHp=100; caster.attack=30;
+        caster.attackRange=0; caster.attackInterval=1e9; caster.moveSpeed=0; caster.deployCost=0;
+        caster.skills={"zap"}; caster.spMax=100; caster.spStart=100;
+        UnitTemplate mob = mover("mob", 100000, 0.0); mob.attack=0;
+        Mission m; m.playerBases={Hex(3,0)}; m.lives=99; m.startDP=0;
+        m.spawns={ SpawnEvent{0.0,"mob",Hex(2,0),{}} };
+        Battle b(std::move(g), m, ct, {{"c",caster},{"mob",mob}}, 1);
+        b.setAutoSkills(true);
+        b.summon("c",Hex(1,0));
+        for(int i=0;i<30;i++) b.update(1.0/30.0);
+        double hp=100000; for(auto&u:b.units()) if(u.faction==Faction::Attacker) hp=u.hp;
+        CHECK(hp < 100000.0); // the skill fired automatically
+    }
+    // Fastest policy: a shooter targets the fastest enemy in range.
+    {
+        HexGrid g = rectGrid(5,3); g.setTile(Hex(2,1),"plain",true);
+        UnitTemplate sh; sh.id="sh"; sh.name="Sh"; sh.maxHp=100; sh.attack=50; sh.attackRange=3;
+        sh.attackInterval=0.5; sh.moveSpeed=0; sh.deployCost=0; sh.targetPolicy=TargetPolicy::Fastest;
+        UnitTemplate slow = mover("slow", 200, 0.5); slow.attack=0;
+        UnitTemplate fast = mover("fast", 200, 3.0); fast.attack=0;
+        Mission m; m.playerBases={Hex(4,1)}; m.lives=99; m.startDP=0;
+        m.spawns={ SpawnEvent{0.0,"slow",Hex(1,1),{}}, SpawnEvent{0.0,"fast",Hex(2,0),{}} };
+        Battle b = makeBattle(g, m, {{"sh",sh},{"slow",slow},{"fast",fast}}, 1);
+        b.summon("sh", Hex(2,1));
+        b.update(1.0/30.0); b.update(1.0/30.0);
+        double slowHp=200, fastHp=200;
+        for(auto&u:b.units()){ if(std::string(u.tmpl->name)=="slow") slowHp=u.hp; if(std::string(u.tmpl->name)=="fast") fastHp=u.hp; }
+        CHECK(fastHp < slowHp); // the fast one was shot first
+    }
+    // Reach objective: getting a player unit onto the objective hex wins.
+    {
+        HexGrid g = rectGrid(4,1);
+        g.setTile(Hex(1,0),"plain",true);
+        UnitTemplate runner = mover("r", 100, 3.0); runner.deployCost=0;
+        Mission m; m.playerBases={Hex(3,0)}; m.lives=99; m.startDP=0;
+        m.objective = Objective::Reach; m.holdAt = Hex(3,0);
+        Battle b = makeBattle(g, m, {{"r",runner}}, 1);
+        int rid=b.summon("r",Hex(1,0)); b.setWaypoints(rid,{Hex(3,0)});
+        for(int i=0;i<200 && b.outcome()==BattleOutcome::Ongoing;i++) b.update(1.0/30.0);
+        CHECK(b.outcome()==BattleOutcome::Victory);
+    }
+}
+
 // --- mission objectives: survive and hold -----------------------------------
 static void testObjectives() {
     // Survive: victory when the timer elapses with lives intact (no spawns).
@@ -1002,6 +1054,7 @@ int main() {
     testArchetypes();
     testAttackerPath();
     testObjectives();
+    testAutobattle();
     testBossPhases();
     testAura();
     testCasting();

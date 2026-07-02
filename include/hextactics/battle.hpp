@@ -44,7 +44,8 @@ struct GlobalEffect {
 enum class Objective {
     DefendBase, // clear every wave without the base falling (default)
     Survive,    // outlast a timer
-    Hold        // control an objective hex for a duration
+    Hold,       // control an objective hex for a duration
+    Reach       // get any player unit onto the objective hex
 };
 Objective objectiveFromString(const std::string& s);
 
@@ -95,6 +96,10 @@ public:
     void setPaused(bool p) { time_.paused = p; }
     void setSpeed(double s) { time_.speed = s; }
     void update(double realDt);
+
+    // Autobattle: when on, player units auto-cast their ready offensive skills at
+    // enemies (used by the balance harness and an auto-play mode). TЗ §6.
+    void setAutoSkills(bool on) { autoSkills_ = on; }
 
     // --- Summon / DP (TЗ §6) -----------------------------------------------
     // Summon a unit at a player base (or any deployable hex) for its DP cost.
@@ -206,6 +211,7 @@ private:
     int lives_ = 0;
     double dp_ = 0.0;
     double holdProgress_ = 0.0;
+    bool autoSkills_ = false;
     int spawnedTotal_ = 0;
     BattleOutcome outcome_ = BattleOutcome::Ongoing;
 

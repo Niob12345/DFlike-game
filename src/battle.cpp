@@ -32,6 +32,7 @@ static void applyFacing(const Unit& atk, const Unit& tgt, Attack& a, Defense& d)
 Objective objectiveFromString(const std::string& s) {
     if (s == "survive") return Objective::Survive;
     if (s == "hold")    return Objective::Hold;
+    if (s == "reach")   return Objective::Reach;
     return Objective::DefendBase;
 }
 
@@ -318,6 +319,7 @@ void Battle::updateSkills(double dt) {
 
         if (u.faction == Faction::Defender) {
             // Player-scheduled skill orders (fire when the unit reaches the hex).
+            bool acted = false;
             for (auto& ord : u.skillOrders) {
                 if (ord.fired) continue;
                 const SkillDef* def = content_.skills.find(ord.skillId);
@@ -325,8 +327,29 @@ void Battle::updateSkills(double dt) {
                 if (!(ord.immediate || u.pos == ord.at)) continue;
                 if (!skillReady(u, *def)) continue;
                 beginCast(u, *def, ord.dir);
-                ord.fired = true;
+                ord.fired = true; acted = true;
                 break;
+            }
+            // Autobattle: auto-cast a ready offensive skill at the nearest enemy.
+            if (!acted && autoSkills_ && !u.casting()) {
+                const Unit* tgt = nullptr; int bd = std::numeric_limits<int>::max();
+                for (const auto& o : units_)
+                    if (o.alive && o.faction == Faction::Attacker) {
+                        int d = hexDistance(u.pos, o.pos);
+                        if (d < bd) { bd = d; tgt = &o; }
+                    }
+                if (tgt) {
+                    int dir = hexDirectionIndexTo(u.pos, tgt->pos);
+                    for (const auto& sid : u.tmpl->skills) {
+                        const SkillDef* def = content_.skills.find(sid);
+                        if (!def || def->shape.empty() || !skillReady(u, *def)) continue;
+                        for (const auto& c : resolveSkillArea(*def, u.pos, dir)) {
+                            const Unit* occ = occupantAt(c.hex, u.id);
+                            if (occ && occ->faction == Faction::Attacker) { beginCast(u, *def, dir); break; }
+                        }
+                        if (u.casting()) break;
+                    }
+                }
             }
         } else {
             // Enemy / boss skill AI: cast the first ready skill that would hit a
@@ -867,6 +890,8 @@ int Battle::selectTarget(const Unit& u) const {
             case TargetPolicy::HighestHp:   return a->hp > b->hp;
             case TargetPolicy::MostThreat:  return threatOf(a) > threatOf(b);
             case TargetPolicy::LowestArmor: return a->effArmor() < b->effArmor();
+            case TargetPolicy::HighestArmor:return a->effArmor() > b->effArmor();
+            case TargetPolicy::Fastest:     return a->tmpl->moveSpeed > b->tmpl->moveSpeed;
             case TargetPolicy::PreferRole: {
                 bool ar = a->tmpl->role == u.tmpl->preferRole, br = b->tmpl->role == u.tmpl->preferRole;
                 if (ar != br) return ar;                       // preferred role wins
@@ -992,6 +1017,11 @@ void Battle::checkOutcome() {
         case Objective::Hold:
             if (holdProgress_ >= mission_.holdTime) outcome_ = BattleOutcome::Victory;
             break;
+        case Objective::Reach: {
+            const Unit* occ = unitAt(mission_.holdAt);
+            if (occ && occ->faction == Faction::Defender) outcome_ = BattleOutcome::Victory;
+            break;
+        }
         case Objective::DefendBase: default: {
             bool allSpawned = spawnCursor_ >= mission_.spawns.size();
             bool anyAttackers = std::any_of(units_.begin(), units_.end(),

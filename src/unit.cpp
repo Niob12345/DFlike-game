@@ -14,6 +14,9 @@ TargetPolicy targetPolicyFromString(const std::string& s) {
     if (s == "highestHp")   return TargetPolicy::HighestHp;
     if (s == "threat" || s == "mostThreat") return TargetPolicy::MostThreat;
     if (s == "lowestArmor") return TargetPolicy::LowestArmor;
+    if (s == "highestArmor" || s == "tank") return TargetPolicy::HighestArmor;
+    if (s == "fastest")     return TargetPolicy::Fastest;
+    if (s == "boss")        return TargetPolicy::HighestHp;
     if (s == "role" || s == "preferRole")   return TargetPolicy::PreferRole;
     return TargetPolicy::Nearest;
 }

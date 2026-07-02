@@ -130,17 +130,28 @@ static void autoDefend(Battle& b, const std::unordered_map<std::string, UnitTemp
 }
 
 // Monte-Carlo balance harness: run the same scripted defence across many seeds
-// and report the outcome spread (TЗ — tunable, measurable difficulty).
-static int cmdSim(const std::string& dataDir, const std::string& file, int trials) {
+// and report the outcome spread (TЗ — tunable, measurable difficulty). Options
+// let tests/players vary autobattle behaviour: skills on/off, targeting policy,
+// and objective override (clear/TD/survive/hold/reach).
+struct SimOpts { bool useSkills = false; std::string policy; std::string objective; };
+
+static int cmdSim(const std::string& dataDir, const std::string& file, int trials, const SimOpts& opt) {
     Content content = loadContent(dataDir);
     auto templates  = loadUnits(dataDir);
     Mission mission;
     HexGrid gridTmpl = loadMapFile(file, mission);
 
+    // Apply autobattle settings to the roster / mission.
+    if (!opt.policy.empty())
+        for (auto& kv : templates)
+            if (kv.second.deployCost > 0) kv.second.targetPolicy = targetPolicyFromString(opt.policy);
+    if (!opt.objective.empty()) mission.objective = objectiveFromString(opt.objective);
+
     int wins = 0; double sumLives = 0, sumTime = 0; int minLives = 1<<30, maxLives = -1;
     for (int seed = 0; seed < trials; ++seed) {
         HexGrid g = gridTmpl;
         Battle b(std::move(g), mission, content, templates, (uint32_t)(seed + 1));
+        b.setAutoSkills(opt.useSkills);
         autoDefend(b, templates);
         int guard = 0;
         while (b.outcome() == BattleOutcome::Ongoing && guard++ < 200000) b.update(1.0 / 30.0);
@@ -148,7 +159,10 @@ static int cmdSim(const std::string& dataDir, const std::string& file, int trial
         sumLives += b.lives(); sumTime += b.clock();
         minLives = std::min(minLives, b.lives()); maxLives = std::max(maxLives, b.lives());
     }
-    std::cout << "=== balance sim: " << mission.name << "  (" << trials << " trials) ===\n";
+    std::cout << "=== balance sim: " << mission.name << "  (" << trials << " trials"
+              << (opt.useSkills ? ", skills" : "")
+              << (opt.policy.empty() ? "" : ", policy=" + opt.policy)
+              << (opt.objective.empty() ? "" : ", obj=" + opt.objective) << ") ===\n";
     std::cout << "win rate : " << (100.0 * wins / trials) << "%  (" << wins << "/" << trials << ")\n";
     std::cout << "avg lives left: " << (sumLives / trials) << "  [min " << minLives << ", max " << maxLives << "]\n";
     std::cout << "avg battle time: " << (sumTime / trials) << "s\n";
@@ -226,9 +240,16 @@ int main(int argc, char** argv) {
             return cmdMap(dataDir, argv[2]);
         }
         if (cmd == "sim") {
-            if (argc < 3) { std::cerr << "sim <map> [trials]\n"; return 1; }
-            int trials = (argc > 3) ? std::max(1, std::stoi(argv[3])) : 50;
-            return cmdSim(dataDir, argv[2], trials);
+            if (argc < 3) { std::cerr << "sim <map> [trials] [--skills] [--policy P] [--objective O]\n"; return 1; }
+            int trials = 50; SimOpts opt;
+            for (int i = 3; i < argc; ++i) {
+                std::string a = argv[i];
+                if (a == "--skills") opt.useSkills = true;
+                else if (a == "--policy" && i + 1 < argc) opt.policy = argv[++i];
+                else if (a == "--objective" && i + 1 < argc) opt.objective = argv[++i];
+                else if (a[0] != '-') trials = std::max(1, std::stoi(a));
+            }
+            return cmdSim(dataDir, argv[2], trials, opt);
         }
         std::cerr << "unknown command: " << cmd << "\n";
         return 1;

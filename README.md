@@ -44,6 +44,13 @@ Headless C++17 ядро, отделённое от рендеринга: hex gri
 | **Фазы боссов** (порог HP → статус: рефлект/энрейдж) | `UnitTemplate::Phase`, `updatePhases` |
 | **Цели миссий**: defend / survive / hold | `Objective`, `checkOutcome` |
 | **Автобаттлер / Monte-Carlo харнесс** баланса | `hextactics_sandbox sim` |
+| **Вес** (влияет на силу пуша/пула) | `UnitTemplate.weight`, `pushUnit` |
+| **Дистанционный сплэш** (взрыв в радиусе, fireball) | `attackSplashRadius/Mult` |
+| **Ауры бесконечной длительности** (бафф/дебафф поля) | `SkillDef.auraEffect`, `updateAuras` |
+| **Уровни юнитов (XP) и скилов (1..10)** | `level`/`xp`, `skillLevel`, `levelScale` |
+| **Приоритеты**: fastest / highestArmor / boss / … | `TargetPolicy`, `sim --policy` |
+| **Автобой**: цели (defend/survive/hold/reach) + настройки | `Objective`, `sim --skills/--policy/--objective` |
+| **Пассивки** (задел, грузятся и хранятся) | `UnitTemplate.passives` |
 | **Редактор скилов** (гекс-сетка, %/эффект на ячейку, экспорт) | `tools/skill_editor.html` |
 | **Редактор карт** (покраска террейна/сайтов, экспорт) | `tools/map_editor.html` |
 | **Тестовая зона** (обстрел скилом, валидация карты) | `apps/sandbox` |

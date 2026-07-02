@@ -22,9 +22,11 @@ enum class Faction { Defender, Attacker };
 enum class TargetPolicy {
     Nearest,       // closest (default)
     LowestHp,      // finish the wounded
-    HighestHp,     // chip the toughest
+    HighestHp,     // chip the toughest (also "the boss")
     MostThreat,    // whoever dealt this unit the most damage
     LowestArmor,   // softest target
+    HighestArmor,  // crack the tank
+    Fastest,       // stop the runners first
     PreferRole     // a chosen role first (e.g. mages), then nearest
 };
 TargetPolicy targetPolicyFromString(const std::string& s);
