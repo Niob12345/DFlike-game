@@ -59,6 +59,7 @@ SkillCatalog loadSkillCatalog(const JsonValue& root) {
         s.display = e["display"].asString(s.name);
         s.spCost = e["spCost"].asDouble(10.0);
         s.cooldown = e["cooldown"].asDouble(1.0);
+        s.castTime = e["castTime"].asDouble(0.0);
         s.damageType = e["damageType"].asString("");
         s.applyEffect = e["applyEffect"].asString("");
         s.effectDuration = e["effectDuration"].asDouble(0.0);
@@ -76,7 +77,8 @@ SkillCatalog loadSkillCatalog(const JsonValue& root) {
         for (const auto& c : e["shape"].items())
             s.shape.push_back(SkillCell{Hex(c["q"].asInt(), c["r"].asInt()),
                                         c["mult"].asDouble(1.0),
-                                        c["effect"].asString("")});
+                                        c["effect"].asString(""),
+                                        c["damageType"].asString("")});
         cat.add(s);
     }
     return cat;

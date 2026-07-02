@@ -306,7 +306,7 @@ static void testSkillCellEffect() {
     // A skill whose single forward cell also stuns whoever it hits.
     SkillDef bolt; bolt.id = "bolt"; bolt.name = "Bolt"; bolt.spCost = 0; bolt.cooldown = 0;
     bolt.damageType = "arcane";
-    bolt.shape = { SkillCell{Hex(1, 0), 1.0, "stunned"} };
+    bolt.shape = { SkillCell{Hex(1, 0), 1.0, "stunned", ""} };
     SkillCatalog sc; sc.add(bolt);
 
     UnitTemplate caster; caster.id = "c"; caster.name = "C"; caster.maxHp = 100;
@@ -488,6 +488,71 @@ static void testAttackerPath() {
     }
     CHECK(viaWaypoint);
     CHECK(b.outcome() == BattleOutcome::Defeat); // still reaches the base after
+}
+
+// --- cast time / telegraph / interrupt / enemy skills / multi-element -------
+static void testCasting() {
+    // A skill with cast time resolves late and can be interrupted by a stun.
+    SkillDef bolt; bolt.id="bolt"; bolt.name="Bolt"; bolt.spCost=0; bolt.cooldown=0;
+    bolt.castTime=1.0; bolt.damageType="arcane"; bolt.shape={ SkillCell{Hex(1,0),1.0,"",""} };
+    SkillCatalog sc; sc.add(bolt);
+    Content ct{ DamageCatalog::defaults(), StatusCatalog::defaults(), sc, HexFXCatalog::defaults() };
+
+    UnitTemplate caster; caster.id="c"; caster.name="C"; caster.maxHp=100; caster.attack=100;
+    caster.attackRange=0; caster.attackInterval=1e9; caster.moveSpeed=0; caster.deployCost=0;
+    caster.skills={"bolt"}; caster.spMax=100; caster.spStart=100;
+    UnitTemplate dummy = mover("d", 1000, 0.0); dummy.attack=0;
+
+    // Cast lands only after the wind-up.
+    {
+        HexGrid g = rectGrid(4,1); g.setTile(Hex(0,0),"plain",true);
+        Mission m; m.playerBases={Hex(3,0)}; m.lives=99; m.startDP=0;
+        m.spawns={ SpawnEvent{0.0,"d",Hex(1,0),{}} };
+        Battle b(std::move(g), m, ct, {{"c",caster},{"d",dummy}}, 1);
+        int cid=b.summon("c",Hex(0,0)); b.update(1.0/30.0);
+        CHECK(b.castSkill(cid,"bolt",0));
+        b.update(1.0/30.0); // still winding up
+        double midHp=-9; for(auto&u:b.units()) if(u.faction==Faction::Attacker) midHp=u.hp;
+        CHECK(approx(midHp,1000.0)); // no damage yet
+        for(int i=0;i<40;i++) b.update(1.0/30.0); // >1s → resolves
+        double endHp=-9; for(auto&u:b.units()) if(u.faction==Faction::Attacker) endHp=u.hp;
+        CHECK(endHp < 1000.0);
+    }
+    // A stun during the wind-up interrupts the cast (no damage).
+    {
+        HexGrid g = rectGrid(4,1); g.setTile(Hex(0,0),"plain",true);
+        Mission m; m.playerBases={Hex(3,0)}; m.lives=99; m.startDP=0;
+        m.spawns={ SpawnEvent{0.0,"d",Hex(1,0),{}} };
+        Battle b(std::move(g), m, ct, {{"c",caster},{"d",dummy}}, 1);
+        int cid=b.summon("c",Hex(0,0)); b.update(1.0/30.0);
+        CHECK(b.castSkill(cid,"bolt",0));
+        b.applyHexEffect(Hex(0,0), "stunned", 1.0); // stun the caster mid-cast
+        for(int i=0;i<60;i++) b.update(1.0/30.0);
+        double endHp=-9; for(auto&u:b.units()) if(u.faction==Faction::Attacker) endHp=u.hp;
+        CHECK(approx(endHp,1000.0)); // interrupted → target unhurt
+    }
+}
+
+static void testEnemySkills() {
+    // An enemy caster with a skill will cast it at a player unit in its footprint.
+    SkillDef zap; zap.id="zap"; zap.name="Zap"; zap.spCost=0; zap.cooldown=1.0; zap.castTime=0.5;
+    zap.damageType="fire"; zap.shape={ SkillCell{Hex(1,0),2.0,"",""} };
+    SkillCatalog sc; sc.add(zap);
+    Content ct{ DamageCatalog::defaults(), StatusCatalog::defaults(), sc, HexFXCatalog::defaults() };
+
+    HexGrid g = rectGrid(5,1); g.setTile(Hex(2,0),"plain",/*deployable=*/true);
+    UnitTemplate mob; mob.id="mob"; mob.name="Mob"; mob.maxHp=200; mob.attack=25;
+    mob.attackRange=1; mob.attackInterval=2.0; mob.moveSpeed=0; mob.skills={"zap"};
+    UnitTemplate wall; wall.id="wall"; wall.name="Wall"; wall.maxHp=300; wall.attack=0;
+    wall.attackRange=1; wall.moveSpeed=0; wall.deployCost=0;
+    Mission m; m.playerBases={Hex(4,0)}; m.lives=99; m.startDP=0;
+    m.spawns={ SpawnEvent{0.0,"mob",Hex(1,0),{}} };  // mob at (1,0), casts east onto (2,0)
+    Battle b(std::move(g), m, ct, {{"mob",mob},{"wall",wall}}, 1);
+    b.summon("wall", Hex(2,0)); // player wall right in the mob's skill cell
+    double hp0=300;
+    for(int i=0;i<120;i++) b.update(1.0/30.0);
+    double hp=-9; for(auto&u:b.units()) if(u.faction==Faction::Defender) hp=u.hp;
+    CHECK(hp >= 0 && hp < hp0); // the enemy skill damaged the player unit
 }
 
 // --- targeting policies, taunt, stealth, break, reflect ---------------------
@@ -749,6 +814,8 @@ int main() {
     testHexElements();
     testArchetypes();
     testAttackerPath();
+    testCasting();
+    testEnemySkills();
     testTargeting();
     testTauntStealthBreakReflect();
     testDisplacement();

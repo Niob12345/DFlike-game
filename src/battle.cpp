@@ -182,18 +182,40 @@ bool Battle::queueSkill(int unitId, const std::string& skillId, const Hex& at, i
     return true;
 }
 
+// True if a unit is ready to start this skill (SP, cooldown, not already casting).
+bool Battle::skillReady(const Unit& u, const SkillDef& def) const {
+    if (u.casting()) return false;
+    if (u.sp < def.spCost) return false;
+    auto it = u.skillCooldown.find(def.id);
+    return it == u.skillCooldown.end() || it->second <= 0.0;
+}
+
+// Begin a skill: pay SP, then either resolve instantly or wind up a telegraphed
+// cast that resolves after castTime (interruptible by a stun).
+void Battle::beginCast(Unit& u, const SkillDef& def, int dir) {
+    dir = ((dir % 6) + 6) % 6;
+    u.sp -= def.spCost;
+    u.facing = dir;
+    if (def.castTime <= 0.0) { executeSkill(u, def, dir); return; }
+    u.castingSkill = def.id;
+    u.castRemaining = def.castTime;
+    u.castDir = dir;
+    u.castCells.clear();
+    for (const auto& c : resolveSkillArea(def, u.pos, dir)) u.castCells.push_back(c.hex);
+    std::ostringstream os;
+    os << u.tmpl->name << " begins casting " << def.name << " (" << def.castTime << "s)";
+    log(os.str());
+}
+
 bool Battle::castSkill(int unitId, const std::string& skillId, int dir) {
     Unit* u = findUnit(unitId);
     const SkillDef* def = content_.skills.find(skillId);
-    if (!u || u->faction != Faction::Defender || !def) return false;
-    if (u->sp < def->spCost) return false;
-    if (u->skillCooldown[skillId] > 0.0) return false;
-    executeSkill(*u, *def, ((dir % 6) + 6) % 6);
+    if (!u || u->faction != Faction::Defender || !def || !skillReady(*u, *def)) return false;
+    beginCast(*u, *def, dir);
     return true;
 }
 
 void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
-    caster.sp -= def.spCost;
     caster.skillCooldown[def.id] = def.cooldown;
     caster.facing = ((dir % 6) + 6) % 6; // the unit turns to aim the skill
     // Self-buff (taunt / stealth / rally): applied to the caster on cast.
@@ -218,7 +240,7 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
 
         Attack a;
         a.amount = caster.effAttack() * cell.multiplier * elevationMult(caster.pos, target->pos);
-        a.type = dtype;
+        a.type = cell.damageType.empty() ? dtype : cell.damageType; // multi-element skills
         a.penetration = caster.tmpl->penetration;
         a.critChance = caster.tmpl->critChance;
         a.critMultiplier = caster.tmpl->critMultiplier;
@@ -251,18 +273,60 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
 }
 
 void Battle::updateSkills(double dt) {
-    (void)dt;
     for (auto& u : units_) {
-        if (!u.alive || u.faction != Faction::Defender || u.stunned()) continue;
-        for (auto& ord : u.skillOrders) {
-            if (ord.fired) continue;
-            const SkillDef* def = content_.skills.find(ord.skillId);
-            if (!def) { ord.fired = true; continue; }
-            bool here = ord.immediate || u.pos == ord.at;
-            if (!here) continue;
-            if (u.sp < def->spCost || u.skillCooldown[ord.skillId] > 0.0) continue;
-            executeSkill(u, *def, ord.dir);
-            ord.fired = true;
+        if (!u.alive) continue;
+
+        // Progress an in-flight cast; a stun interrupts it (SP already spent).
+        if (u.casting()) {
+            if (u.stunned()) {
+                std::ostringstream os; os << u.tmpl->name << "'s cast is interrupted"; log(os.str());
+                u.castingSkill.clear(); u.castRemaining = 0.0; u.castCells.clear();
+                continue;
+            }
+            u.castRemaining -= dt;
+            if (u.castRemaining <= 0.0) {
+                const SkillDef* def = content_.skills.find(u.castingSkill);
+                int dir = u.castDir;
+                u.castingSkill.clear(); u.castCells.clear();
+                if (def) executeSkill(u, *def, dir);
+            }
+            continue;
+        }
+        if (u.stunned()) continue;
+
+        if (u.faction == Faction::Defender) {
+            // Player-scheduled skill orders (fire when the unit reaches the hex).
+            for (auto& ord : u.skillOrders) {
+                if (ord.fired) continue;
+                const SkillDef* def = content_.skills.find(ord.skillId);
+                if (!def) { ord.fired = true; continue; }
+                if (!(ord.immediate || u.pos == ord.at)) continue;
+                if (!skillReady(u, *def)) continue;
+                beginCast(u, *def, ord.dir);
+                ord.fired = true;
+                break;
+            }
+        } else {
+            // Enemy / boss skill AI: cast the first ready skill that would hit a
+            // player unit, aimed at the nearest one (telegraphed via castTime).
+            const Unit* tgt = nullptr; int bd = std::numeric_limits<int>::max();
+            for (const auto& o : units_)
+                if (o.alive && o.faction == Faction::Defender) {
+                    int d = hexDistance(u.pos, o.pos);
+                    if (d < bd) { bd = d; tgt = &o; }
+                }
+            if (!tgt) continue;
+            int dir = hexDirectionIndexTo(u.pos, tgt->pos);
+            for (const auto& sid : u.tmpl->skills) {
+                const SkillDef* def = content_.skills.find(sid);
+                if (!def || !skillReady(u, *def)) continue;
+                bool wouldHit = false;
+                for (const auto& c : resolveSkillArea(*def, u.pos, dir)) {
+                    const Unit* occ = occupantAt(c.hex, u.id);
+                    if (occ && occ->faction == Faction::Defender) { wouldHit = true; break; }
+                }
+                if (wouldHit || !def->selfEffect.empty()) { beginCast(u, *def, dir); break; }
+            }
         }
     }
 }
@@ -641,7 +705,7 @@ bool Battle::tryStep(Unit& u, double dt) {
 
 void Battle::updateMovement(double dt) {
     for (auto& u : units_) {
-        if (!u.alive || u.stunned()) continue;
+        if (!u.alive || u.stunned() || u.casting()) continue; // casting locks movement
         if (u.faction == Faction::Defender && u.waypoints.empty()) continue; // holding
         tryStep(u, dt);
 
@@ -735,7 +799,7 @@ int Battle::selectTarget(const Unit& u) const {
 
 void Battle::updateCombat(double dt) {
     for (auto& u : units_) {
-        if (!u.alive || u.stunned()) continue;
+        if (!u.alive || u.stunned() || u.casting()) continue; // casting locks attacks
         if (u.attackCooldown > 0.0) u.attackCooldown -= dt;
 
         int targetId = selectTarget(u);

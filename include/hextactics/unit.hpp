@@ -107,10 +107,18 @@ struct Unit {
     double moveProgress = 0.0;  // progress into the next tile, in move-cost units
     int facing = 0;             // last move direction (0..5), default skill aim
 
-    // Skills / SP (player units).
+    // Skills / SP.
     std::vector<SkillOrder> skillOrders;
     std::unordered_map<std::string, double> skillCooldown; // id → seconds left
     double sp = 0.0;
+
+    // Telegraphed casting: while castRemaining > 0 the unit is winding up a skill
+    // (locked in place, footprint visible) and can be interrupted by a stun.
+    std::string castingSkill;
+    double castRemaining = 0.0;
+    int castDir = 0;
+    std::vector<Hex> castCells;  // telegraph footprint (for the view)
+    bool casting() const { return !castingSkill.empty(); }
 
     // Enemy AI.
     AIState ai = AIState::Advance;

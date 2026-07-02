@@ -37,6 +37,8 @@ Headless C++17 ядро, отделённое от рендеринга: hex gri
 | **Приоритеты целей**: nearest/lowestHp/threat/role/armor | `TargetPolicy`, `selectTarget` |
 | **Threat/aggro, taunt, stealth** | `threatFrom`, статусы `taunting`/`hidden` |
 | **Пробой/стаггер (exposed) и рефлект урона** | статусы `exposed`/`spikes` |
+| **Каст-тайм и телеграфы** (заводка, прерывание станом) | `castTime`, `Unit::castCells` |
+| **Скилы врагов и боссов** (ИИ каста, мультиэлемент) | `updateSkills`, `SkillCell.damageType` |
 | **Редактор скилов** (гекс-сетка, %/эффект на ячейку, экспорт) | `tools/skill_editor.html` |
 | **Редактор карт** (покраска террейна/сайтов, экспорт) | `tools/map_editor.html` |
 | **Тестовая зона** (обстрел скилом, валидация карты) | `apps/sandbox` |

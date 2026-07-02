@@ -143,7 +143,9 @@ private:
     void updateAI(double dt);           // enemy detection / aggro
     void updateMovement(double dt);     // all units, occupancy-aware
     void updateCombat(double dt);       // all units auto-attack
-    void updateSkills(double dt);       // player skill orders fire
+    void updateSkills(double dt);       // casts progress; player + enemy skills
+    bool skillReady(const Unit& u, const SkillDef& def) const;
+    void beginCast(Unit& u, const SkillDef& def, int dir);
     void decayHexEffects(double dt);
     void reapDead();
     void checkOutcome();

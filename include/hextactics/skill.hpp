@@ -23,6 +23,7 @@ struct SkillCell {
     Hex offset;              // (1,0) = one hex "forward"
     double multiplier = 1.0; // fraction of the caster's attack dealt here
     std::string effect;      // optional status applied to whoever stands here
+    std::string damageType;  // optional per-cell damage type (multi-element skills)
 };
 
 // Immutable, data-driven definition of a skill.
@@ -31,6 +32,7 @@ struct SkillDef {
     std::string name;
     double spCost = 10.0;          // SP consumed per cast
     double cooldown = 1.0;         // seconds before it can fire again
+    double castTime = 0.0;         // wind-up before it resolves (telegraphed; 0 = instant)
     std::string damageType = "";   // empty → use the caster's own damage type
     std::string applyEffect = "";  // optional status applied to those hit
     double effectDuration = 0.0;   // override duration for the applied effect
@@ -69,6 +71,7 @@ struct SkillTargetCell {
     Hex hex;
     double multiplier;
     std::string effect;
+    std::string damageType;
 };
 
 // Resolve a skill's footprint from `origin` aimed along direction index `dir`.

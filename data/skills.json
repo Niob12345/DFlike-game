@@ -4,37 +4,187 @@
   "// note3": "which a renderer shades darker for harder-hitting cells.",
   "skills": [
     {
-      "id": "lance", "name": "Piercing Lance",
-      "spCost": 12, "cooldown": 2.0, "damageType": "piercing",
-      "shape": [ { "q": 1, "r": 0, "mult": 1.2 },
-                 { "q": 2, "r": 0, "mult": 0.8 },
-                 { "q": 3, "r": 0, "mult": 0.8 } ]
+      "id": "lance",
+      "name": "Piercing Lance",
+      "spCost": 12,
+      "cooldown": 2.0,
+      "damageType": "piercing",
+      "shape": [
+        {
+          "q": 1,
+          "r": 0,
+          "mult": 1.2
+        },
+        {
+          "q": 2,
+          "r": 0,
+          "mult": 0.8
+        },
+        {
+          "q": 3,
+          "r": 0,
+          "mult": 0.8
+        }
+      ]
     },
     {
-      "id": "firestorm", "name": "Firestorm",
-      "spCost": 18, "cooldown": 3.0, "damageType": "fire",
-      "applyEffect": "burning", "groundElement": "fire", "groundAmount": 1.0,
-      "shape": [ { "q": 1, "r": 0,  "mult": 1.0 },
-                 { "q": 1, "r": -1, "mult": 0.7 },
-                 { "q": 2, "r": -1, "mult": 0.7 } ]
+      "id": "firestorm",
+      "name": "Firestorm",
+      "spCost": 18,
+      "cooldown": 3.0,
+      "damageType": "fire",
+      "applyEffect": "burning",
+      "groundElement": "fire",
+      "groundAmount": 1.0,
+      "shape": [
+        {
+          "q": 1,
+          "r": 0,
+          "mult": 1.0
+        },
+        {
+          "q": 1,
+          "r": -1,
+          "mult": 0.7
+        },
+        {
+          "q": 2,
+          "r": -1,
+          "mult": 0.7
+        }
+      ]
     },
     {
-      "id": "smite", "name": "Smite",
-      "spCost": 10, "cooldown": 1.0,
-      "applyEffect": "stunned", "effectDuration": 1.0,
-      "shape": [ { "q": 1, "r": 0, "mult": 1.6 } ]
+      "id": "smite",
+      "name": "Smite",
+      "spCost": 10,
+      "cooldown": 1.0,
+      "applyEffect": "stunned",
+      "effectDuration": 1.0,
+      "shape": [
+        {
+          "q": 1,
+          "r": 0,
+          "mult": 1.6
+        }
+      ]
     },
     {
-      "id": "shove", "name": "Shove",
-      "spCost": 8, "cooldown": 1.5, "damageType": "bludgeoning",
-      "push": "away", "pushDistance": 2,
-      "shape": [ { "q": 1, "r": 0, "mult": 0.5 } ]
+      "id": "shove",
+      "name": "Shove",
+      "spCost": 8,
+      "cooldown": 1.5,
+      "damageType": "bludgeoning",
+      "push": "away",
+      "pushDistance": 2,
+      "shape": [
+        {
+          "q": 1,
+          "r": 0,
+          "mult": 0.5
+        }
+      ]
     },
     {
-      "id": "provoke", "name": "Provoke", "spCost": 6, "cooldown": 4.0,
-      "selfEffect": "taunting", "shape": [] },
+      "id": "provoke",
+      "name": "Provoke",
+      "spCost": 6,
+      "cooldown": 4.0,
+      "selfEffect": "taunting",
+      "shape": []
+    },
     {
-      "id": "vanish", "name": "Vanish", "spCost": 10, "cooldown": 8.0,
-      "selfEffect": "hidden", "shape": [] }
+      "id": "vanish",
+      "name": "Vanish",
+      "spCost": 10,
+      "cooldown": 8.0,
+      "selfEffect": "hidden",
+      "shape": []
+    },
+    {
+      "id": "hex_bolt",
+      "name": "Hex Bolt",
+      "spCost": 0,
+      "cooldown": 2.5,
+      "castTime": 1.0,
+      "damageType": "arcane",
+      "shape": [
+        {
+          "q": 1,
+          "r": 0,
+          "mult": 1.0
+        },
+        {
+          "q": 2,
+          "r": 0,
+          "mult": 1.0
+        }
+      ]
+    },
+    {
+      "id": "elemental_cross",
+      "name": "Elemental Cross",
+      "spCost": 0,
+      "cooldown": 4.0,
+      "castTime": 1.5,
+      "damageType": "fire",
+      "groundElement": "fire",
+      "groundAmount": 1.0,
+      "shape": [
+        {
+          "q": 1,
+          "r": 0,
+          "mult": 1.2,
+          "damageType": "fire"
+        },
+        {
+          "q": 1,
+          "r": -1,
+          "mult": 0.9,
+          "damageType": "ice"
+        },
+        {
+          "q": 1,
+          "r": 1,
+          "mult": 0.9,
+          "damageType": "ice"
+        },
+        {
+          "q": 2,
+          "r": 0,
+          "mult": 0.8,
+          "damageType": "lightning"
+        }
+      ]
+    },
+    {
+      "id": "quake_slam",
+      "name": "Quake Slam",
+      "spCost": 0,
+      "cooldown": 5.0,
+      "castTime": 1.2,
+      "damageType": "bludgeoning",
+      "push": "away",
+      "pushDistance": 2,
+      "applyEffect": "stunned",
+      "effectDuration": 1.0,
+      "shape": [
+        {
+          "q": 1,
+          "r": 0,
+          "mult": 1.0
+        },
+        {
+          "q": 1,
+          "r": -1,
+          "mult": 1.0
+        },
+        {
+          "q": 1,
+          "r": 1,
+          "mult": 1.0
+        }
+      ]
+    }
   ]
 }
