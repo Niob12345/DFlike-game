@@ -12,7 +12,10 @@
   "attackInterval": 1.2,
   "moveSpeed": 1.0,
   "deployCost": 8,
-  "skills": ["smite"],
+  "skills": [
+    "smite",
+    "provoke"
+  ],
   "spMax": 20,
   "spStart": 8,
   "spRegen": 1.0

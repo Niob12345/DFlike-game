@@ -9,6 +9,10 @@
     { "id": "mired",    "kind": "slow",           "magnitude": 0.55, "duration": 0,         "maxStacks": 1, "display": "Mired" },
     { "id": "rallied",  "kind": "attackMod",      "magnitude": 15, "duration": 0,           "maxStacks": 3, "display": "Rallied" },
     { "id": "weakened", "kind": "defenseMod",     "magnitude": -8, "duration": 0,           "maxStacks": 3, "display": "Weakened" },
-    { "id": "stunned",  "kind": "stun",           "magnitude": 0,  "duration": 1.5,         "maxStacks": 1, "display": "Stunned" }
+    { "id": "stunned",  "kind": "stun",           "magnitude": 0,  "duration": 1.5,         "maxStacks": 1, "display": "Stunned" },
+    { "id": "taunting", "kind": "taunt",          "magnitude": 0,  "duration": 3.0,         "maxStacks": 1, "display": "Taunting" },
+    { "id": "hidden",   "kind": "stealth",        "magnitude": 0,  "duration": 4.0,         "maxStacks": 1, "display": "Hidden" },
+    { "id": "exposed",  "kind": "damageTakenMod", "magnitude": 0.35, "duration": 4.0,       "maxStacks": 3, "display": "Exposed" },
+    { "id": "spikes",   "kind": "reflect",        "magnitude": 0.30, "duration": 5.0,       "maxStacks": 1, "display": "Spiked" }
   ]
 }

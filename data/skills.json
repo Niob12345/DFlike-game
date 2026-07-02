@@ -29,6 +29,12 @@
       "spCost": 8, "cooldown": 1.5, "damageType": "bludgeoning",
       "push": "away", "pushDistance": 2,
       "shape": [ { "q": 1, "r": 0, "mult": 0.5 } ]
-    }
+    },
+    {
+      "id": "provoke", "name": "Provoke", "spCost": 6, "cooldown": 4.0,
+      "selfEffect": "taunting", "shape": [] },
+    {
+      "id": "vanish", "name": "Vanish", "spCost": 10, "cooldown": 8.0,
+      "selfEffect": "hidden", "shape": [] }
   ]
 }

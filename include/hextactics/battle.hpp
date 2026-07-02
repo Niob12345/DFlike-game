@@ -154,6 +154,7 @@ private:
     int attackRangeOf(const Unit& u) const;
     bool canSee(const Unit& shooter, const Unit& target) const;
     int nearestEnemyInRange(const Unit& u) const;
+    int selectTarget(const Unit& u) const;  // honours stealth, taunt, and policy
     void resolveHit(Unit& attacker, Unit& target, double amountMult, const std::string& typeOverride);
     void provokeZoC(Unit& mover, const Hex& from, const Hex& to);
     double elevationMult(const Hex& from, const Hex& to) const;

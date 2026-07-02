@@ -18,6 +18,17 @@ const char* roleToString(Role r);
 // are the incoming waves that try to reach the goal (Arknights-style defence).
 enum class Faction { Defender, Attacker };
 
+// How a unit chooses among the enemies it can hit (TЗ §4 — varied targeting).
+enum class TargetPolicy {
+    Nearest,       // closest (default)
+    LowestHp,      // finish the wounded
+    HighestHp,     // chip the toughest
+    MostThreat,    // whoever dealt this unit the most damage
+    LowestArmor,   // softest target
+    PreferRole     // a chosen role first (e.g. mages), then nearest
+};
+TargetPolicy targetPolicyFromString(const std::string& s);
+
 // Immutable, data-driven definition of a unit kind (loaded from JSON).
 struct UnitTemplate {
     std::string id;
@@ -55,6 +66,10 @@ struct UnitTemplate {
     // Archetype capabilities (classic TD roles are stat combos + these flags).
     bool flying = false;   // ignores terrain (walls/holes/liquids), immune to holes
     double hpRegen = 0.0;  // self-heal per second
+
+    // Targeting behaviour.
+    TargetPolicy targetPolicy = TargetPolicy::Nearest;
+    Role preferRole = Role::Support; // used when targetPolicy == PreferRole
 };
 
 // A queued skill activation. The player either casts immediately from the unit's
@@ -127,11 +142,29 @@ struct Unit {
                 d += s.def->magnitude * s.stacks;
         return d;
     }
-    bool stunned() const {
-        for (const auto& s : statuses)
-            if (s.def && s.def->kind == EffectKind::Stun) return true;
+    bool stunned() const { return hasKind(EffectKind::Stun); }
+    bool taunting() const { return hasKind(EffectKind::Taunt); }
+    bool stealthed() const { return hasKind(EffectKind::Stealth); }
+    bool hasKind(EffectKind k) const {
+        for (const auto& s : statuses) if (s.def && s.def->kind == k) return true;
         return false;
     }
+    // Damage-taken multiplier (armor break / stagger raise it above 1).
+    double damageTakenMult() const {
+        double m = 1.0;
+        for (const auto& s : statuses)
+            if (s.def && s.def->kind == EffectKind::DamageTakenMod) m += s.def->magnitude * s.stacks;
+        return std::max(0.0, m);
+    }
+    // Fraction of incoming damage reflected back at the attacker.
+    double reflectFraction() const {
+        double f = 0.0;
+        for (const auto& s : statuses)
+            if (s.def && s.def->kind == EffectKind::Reflect) f += s.def->magnitude;
+        return std::min(1.0, f);
+    }
+    // Threat: how much damage each enemy has dealt to this unit (for MostThreat).
+    std::unordered_map<int, double> threatFrom;
     double effAttack() const { return std::max(0.0, tmpl->attack + attackDelta()); }
     double effArmor()  const { return std::max(0.0, tmpl->armor + armorDelta()); }
     double effMoveSpeed() const { return tmpl->moveSpeed * slowMultiplier(); }

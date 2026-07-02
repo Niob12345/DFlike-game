@@ -62,6 +62,8 @@ SkillCatalog loadSkillCatalog(const JsonValue& root) {
         s.damageType = e["damageType"].asString("");
         s.applyEffect = e["applyEffect"].asString("");
         s.effectDuration = e["effectDuration"].asDouble(0.0);
+        s.selfEffect = e["selfEffect"].asString("");
+        s.selfEffectDuration = e["selfEffectDuration"].asDouble(0.0);
         s.groundEffect = e["groundEffect"].asString("");
         s.groundDuration = e["groundDuration"].asDouble(0.0);
         s.groundElement = e["groundElement"].asString("");
@@ -171,6 +173,8 @@ UnitTemplate loadUnitTemplate(const JsonValue& o) {
     t.detectionRadius = o["detectionRadius"].asInt(0);
     t.flying = o["flying"].asBool(false);
     t.hpRegen = o["hpRegen"].asDouble(0.0);
+    t.targetPolicy = targetPolicyFromString(o["targetPolicy"].asString("nearest"));
+    t.preferRole = roleFromString(o["preferRole"].asString("support"));
     return t;
 }
 

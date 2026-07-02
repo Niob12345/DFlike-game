@@ -196,6 +196,10 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
     caster.sp -= def.spCost;
     caster.skillCooldown[def.id] = def.cooldown;
     caster.facing = ((dir % 6) + 6) % 6; // the unit turns to aim the skill
+    // Self-buff (taunt / stealth / rally): applied to the caster on cast.
+    if (!def.selfEffect.empty())
+        applyStatus(caster.statuses, content_.statuses.find(def.selfEffect),
+                    def.selfEffectDuration > 0.0 ? def.selfEffectDuration : kUseDefDuration);
     std::string dtype = def.damageType.empty() ? caster.tmpl->damageType : def.damageType;
 
     std::ostringstream os;
@@ -221,7 +225,10 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
         Defense d = target->makeDefense(grid_.cover(target->pos));
         applyFacing(caster, *target, a, d);
         HitResult hit = resolveAttack(content_.damage, a, d, rng_);
-        target->hp -= hit.damage;
+        double dmg = hit.damage * target->damageTakenMult();
+        target->hp -= dmg;
+        target->threatFrom[caster.id] += dmg;
+        if (target->reflectFraction() > 0.0) caster.hp -= dmg * target->reflectFraction();
         // Displacement: shove away from / pull toward the caster.
         if (def.push != SkillDef::Push::None && def.pushDistance > 0) {
             int pdir = def.push == SkillDef::Push::Away
@@ -678,12 +685,60 @@ int Battle::nearestEnemyInRange(const Unit& u) const {
     return best;
 }
 
+// Choose a target among the enemies this unit can hit, honouring stealth
+// (untargetable), taunt (forced) and the unit's targeting policy (TЗ §4).
+int Battle::selectTarget(const Unit& u) const {
+    int range = attackRangeOf(u);
+    Faction enemy = (u.faction == Faction::Defender) ? Faction::Attacker : Faction::Defender;
+
+    std::vector<const Unit*> cand;
+    bool anyTaunt = false;
+    for (const auto& o : units_) {
+        if (!o.alive || o.faction != enemy || o.stealthed()) continue;
+        if (hexDistance(u.pos, o.pos) > range || !canSee(u, o)) continue;
+        cand.push_back(&o);
+        if (o.taunting()) anyTaunt = true;
+    }
+    if (cand.empty()) return -1;
+    // A taunter in reach forces the choice down to taunters.
+    if (anyTaunt) {
+        std::vector<const Unit*> t;
+        for (auto* o : cand) if (o->taunting()) t.push_back(o);
+        cand.swap(t);
+    }
+
+    auto threatOf = [&](const Unit* o) {
+        auto it = u.threatFrom.find(o->id);
+        return it == u.threatFrom.end() ? 0.0 : it->second;
+    };
+    auto better = [&](const Unit* a, const Unit* b) {
+        switch (u.tmpl->targetPolicy) {
+            case TargetPolicy::LowestHp:    return a->hp < b->hp;
+            case TargetPolicy::HighestHp:   return a->hp > b->hp;
+            case TargetPolicy::MostThreat:  return threatOf(a) > threatOf(b);
+            case TargetPolicy::LowestArmor: return a->effArmor() < b->effArmor();
+            case TargetPolicy::PreferRole: {
+                bool ar = a->tmpl->role == u.tmpl->preferRole, br = b->tmpl->role == u.tmpl->preferRole;
+                if (ar != br) return ar;                       // preferred role wins
+                return hexDistance(u.pos, a->pos) < hexDistance(u.pos, b->pos);
+            }
+            case TargetPolicy::Nearest: default:
+                return hexDistance(u.pos, a->pos) < hexDistance(u.pos, b->pos);
+        }
+        return false;
+    };
+    const Unit* best = cand.front();
+    for (auto* o : cand) if (o != best && (better(o, best) ||
+        (!better(best, o) && o->id < best->id))) best = o;
+    return best->id;
+}
+
 void Battle::updateCombat(double dt) {
     for (auto& u : units_) {
         if (!u.alive || u.stunned()) continue;
         if (u.attackCooldown > 0.0) u.attackCooldown -= dt;
 
-        int targetId = nearestEnemyInRange(u);
+        int targetId = selectTarget(u);
         if (targetId < 0) continue;
         Unit* target = findUnit(targetId);
         if (!target) continue;
@@ -694,6 +749,11 @@ void Battle::updateCombat(double dt) {
 
         resolveHit(u, *target, 1.0, "");
         u.attackCooldown = u.tmpl->attackInterval;
+        // Acting breaks stealth.
+        if (u.stealthed())
+            u.statuses.erase(std::remove_if(u.statuses.begin(), u.statuses.end(),
+                [](const ActiveStatus& s){ return s.def && s.def->kind == EffectKind::Stealth; }),
+                u.statuses.end());
     }
 }
 
@@ -714,12 +774,17 @@ void Battle::resolveHit(Unit& attacker, Unit& target, double amountMult,
     Defense d = target.makeDefense(grid_.cover(target.pos));
     applyFacing(attacker, target, a, d);
     HitResult hit = resolveAttack(content_.damage, a, d, rng_);
-    target.hp -= hit.damage;
+    double dmg = hit.damage * target.damageTakenMult(); // armor break / stagger
+    target.hp -= dmg;
+    target.threatFrom[attacker.id] += dmg;              // remember who hurt us
     if (attacker.faction == Faction::Defender && target.faction == Faction::Attacker)
         damageEnemyFromPlayer(target, attacker.id);
+    // Reflect: some damage bounces back to the attacker.
+    double refl = target.reflectFraction();
+    if (refl > 0.0) attacker.hp -= dmg * refl;
     std::ostringstream os;
     os << attacker.tmpl->name << " hits " << target.tmpl->name << " for "
-       << (int)std::lround(hit.damage) << (hit.crit ? " (crit)" : "");
+       << (int)std::lround(dmg) << (hit.crit ? " (crit)" : "");
     log(os.str());
 }
 

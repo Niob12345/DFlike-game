@@ -9,6 +9,15 @@ Role roleFromString(const std::string& s) {
     return Role::DPS;
 }
 
+TargetPolicy targetPolicyFromString(const std::string& s) {
+    if (s == "lowestHp")    return TargetPolicy::LowestHp;
+    if (s == "highestHp")   return TargetPolicy::HighestHp;
+    if (s == "threat" || s == "mostThreat") return TargetPolicy::MostThreat;
+    if (s == "lowestArmor") return TargetPolicy::LowestArmor;
+    if (s == "role" || s == "preferRole")   return TargetPolicy::PreferRole;
+    return TargetPolicy::Nearest;
+}
+
 const char* roleToString(Role r) {
     switch (r) {
         case Role::Tank:    return "tank";

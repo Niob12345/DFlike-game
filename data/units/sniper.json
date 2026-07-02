@@ -1,0 +1,7 @@
+{
+  "id": "sniper", "name": "Sniper", "role": "dps",
+  "maxHp": 90, "attack": 60, "damageType": "piercing", "penetration": 6,
+  "attackRange": 5, "attackInterval": 1.6, "moveSpeed": 1.4,
+  "deployCost": 0, "detectionRadius": 4,
+  "targetPolicy": "preferRole", "preferRole": "support"
+}

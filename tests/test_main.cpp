@@ -490,6 +490,76 @@ static void testAttackerPath() {
     CHECK(b.outcome() == BattleOutcome::Defeat); // still reaches the base after
 }
 
+// --- targeting policies, taunt, stealth, break, reflect ---------------------
+static void testTargeting() {
+    // A shooter that can see three enemies; policy picks which one it hits.
+    // Enemies are placed as stationary attackers just inside range.
+    auto build = [](TargetPolicy pol) {
+        HexGrid g = rectGrid(7, 3);
+        g.setTile(Hex(3, 1), "plain", /*deployable=*/true);
+        UnitTemplate sh; sh.id = "sh"; sh.name = "Sh"; sh.maxHp = 100; sh.attack = 40;
+        sh.damageType = "slashing"; sh.attackRange = 3; sh.attackInterval = 0.5;
+        sh.moveSpeed = 0; sh.deployCost = 0; sh.targetPolicy = pol; sh.preferRole = Role::Support;
+        // three targets: a fat tank, a wounded dps, and a mage (support role)
+        UnitTemplate tank = mover("tank", 500, 0.0); tank.attack = 0; tank.role = Role::Tank; tank.armor = 30;
+        UnitTemplate dps  = mover("dps", 60, 0.0);  dps.attack = 0;  dps.role = Role::DPS;
+        UnitTemplate mage = mover("mage", 200, 0.0); mage.attack = 0; mage.role = Role::Support; mage.armor = 0;
+        Mission m; m.playerBases = {Hex(6, 1)}; m.lives = 99; m.startDP = 0;
+        m.spawns = { SpawnEvent{0.0, "tank", Hex(2, 1), {}}, SpawnEvent{0.0, "dps", Hex(3, 0), {}},
+                     SpawnEvent{0.0, "mage", Hex(4, 1), {}} };
+        Battle b = makeBattle(g, m, {{"sh",sh},{"tank",tank},{"dps",dps},{"mage",mage}}, 3);
+        b.summon("sh", Hex(3, 1));
+        for (int i = 0; i < 6; ++i) b.update(1.0 / 30.0); // let one attack land
+        return b;
+    };
+    auto hpOf = [](Battle& b, const std::string& name) {
+        for (auto& u : b.units()) if (std::string(u.tmpl->name) == name) return u.hp;
+        return -1.0; // dead/absent
+    };
+    { Battle b = build(TargetPolicy::LowestHp);  CHECK(hpOf(b,"dps")  < 60.0 || hpOf(b,"dps")  < 0); }
+    { Battle b = build(TargetPolicy::HighestHp); CHECK(hpOf(b,"tank") < 500.0); }
+    { Battle b = build(TargetPolicy::PreferRole);CHECK(hpOf(b,"mage") < 200.0); }
+    { Battle b = build(TargetPolicy::LowestArmor);CHECK(hpOf(b,"mage") < 200.0 || hpOf(b,"dps") < 60.0); }
+}
+
+static void testTauntStealthBreakReflect() {
+    StatusCatalog sc = StatusCatalog::defaults();
+    // Taunt forces the shooter onto the taunter even though it's not nearest.
+    {
+        HexGrid g = rectGrid(6, 1);
+        g.setTile(Hex(3, 0), "plain", true);
+        UnitTemplate sh; sh.id="sh"; sh.name="Sh"; sh.maxHp=100; sh.attack=40; sh.attackRange=3;
+        sh.attackInterval=0.5; sh.moveSpeed=0; sh.deployCost=0;
+        UnitTemplate near = mover("near", 200, 0.0); near.attack=0;
+        UnitTemplate far  = mover("far", 200, 0.0);  far.attack=0;
+        Mission m; m.playerBases={Hex(5,0)}; m.lives=99; m.startDP=0;
+        m.spawns = { SpawnEvent{0.0,"near",Hex(2,0),{}}, SpawnEvent{0.0,"far",Hex(4,0),{}} };
+        Battle b = makeBattle(g, m, {{"sh",sh},{"near",near},{"far",far}}, 1);
+        b.summon("sh", Hex(3,0));
+        b.update(1.0/30.0); // spawn the two enemies
+        // Taunt the far enemy (a lingering hex effect keeps refreshing it).
+        b.applyHexEffect(Hex(4,0), "taunting", 5.0);
+        for (int i=0;i<120;i++) b.update(1.0/30.0);
+        double nearHp=-9, farHp=-9;
+        for (auto& u : b.units()){ if(std::string(u.tmpl->name)=="near") nearHp=u.hp; if(std::string(u.tmpl->name)=="far") farHp=u.hp; }
+        CHECK(farHp < 200.0);      // the taunter drew fire
+        CHECK(farHp < nearHp);     // and took far more than the nearer enemy
+    }
+    // Exposed raises damage taken; reflect returns damage to the attacker.
+    {
+        DamageCatalog cat = DamageCatalog::defaults(); std::mt19937 rng(1);
+        Attack a; a.amount = 100; Defense d;
+        double base = resolveAttack(cat, a, d, rng).damage;
+        CHECK(approx(base, 100.0));
+        // exposed is applied on the unit side (damageTakenMult), tested via unit helper:
+        UnitTemplate tt; Unit u; u.tmpl=&tt;
+        applyStatus(u.statuses, sc.find("exposed"));
+        CHECK(u.damageTakenMult() > 1.3);
+        applyStatus(u.statuses, sc.find("spikes"));
+        CHECK(u.reflectFraction() > 0.25);
+    }
+}
+
 // --- displacement (push into hazards / walls / units) -----------------------
 static void testDisplacement() {
     UnitTemplate w = mover("w", 100, 0.0); w.deployCost = 5;
@@ -679,6 +749,8 @@ int main() {
     testHexElements();
     testArchetypes();
     testAttackerPath();
+    testTargeting();
+    testTauntStealthBreakReflect();
     testDisplacement();
     testZoC();
     testElevation();

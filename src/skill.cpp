@@ -49,6 +49,18 @@ SkillCatalog SkillCatalog::defaults() {
         s.shape = { {Hex(1,0), 0.5, ""} };
         c.add(s);
     }
+    // Provoke: taunt — force nearby enemies to attack this unit.
+    {
+        SkillDef s; s.id = "provoke"; s.name = "Provoke"; s.display = "Provoke";
+        s.spCost = 6; s.cooldown = 4.0; s.selfEffect = "taunting";
+        c.add(s);
+    }
+    // Vanish: become untargetable until the unit next acts.
+    {
+        SkillDef s; s.id = "vanish"; s.name = "Vanish"; s.display = "Vanish";
+        s.spCost = 10; s.cooldown = 8.0; s.selfEffect = "hidden";
+        c.add(s);
+    }
     return c;
 }
 

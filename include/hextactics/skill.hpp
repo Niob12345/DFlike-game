@@ -34,6 +34,8 @@ struct SkillDef {
     std::string damageType = "";   // empty → use the caster's own damage type
     std::string applyEffect = "";  // optional status applied to those hit
     double effectDuration = 0.0;   // override duration for the applied effect
+    std::string selfEffect = "";   // optional status applied to the caster (taunt/stealth/buffs)
+    double selfEffectDuration = 0.0;
     std::string groundEffect = ""; // optional temporary hex status hazard left behind
     double groundDuration = 0.0;
     std::string groundElement = "";// optional hex element deposited on struck cells

@@ -34,6 +34,9 @@ Headless C++17 ядро, отделённое от рендеринга: hex gri
 | **Displacement** (push/pull, толчок в дыры/лаву) | `Battle::pushUnit`, скилы `push` |
 | **Zones of Control** (выход из-под ближнего = удар вдогонку) | `battle.cpp` (`provokeZoC`) |
 | **Высота** (урон сверху/снизу, дороже в гору, LOS) | `Tile.elevation`, `battle.cpp` |
+| **Приоритеты целей**: nearest/lowestHp/threat/role/armor | `TargetPolicy`, `selectTarget` |
+| **Threat/aggro, taunt, stealth** | `threatFrom`, статусы `taunting`/`hidden` |
+| **Пробой/стаггер (exposed) и рефлект урона** | статусы `exposed`/`spikes` |
 | **Редактор скилов** (гекс-сетка, %/эффект на ячейку, экспорт) | `tools/skill_editor.html` |
 | **Редактор карт** (покраска террейна/сайтов, экспорт) | `tools/map_editor.html` |
 | **Тестовая зона** (обстрел скилом, валидация карты) | `apps/sandbox` |

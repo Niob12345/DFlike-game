@@ -8,6 +8,10 @@ EffectKind effectKindFromString(const std::string& s) {
     if (s == "attackMod")   return EffectKind::AttackMod;
     if (s == "defenseMod")  return EffectKind::DefenseMod;
     if (s == "stun")        return EffectKind::Stun;
+    if (s == "taunt")       return EffectKind::Taunt;
+    if (s == "stealth")     return EffectKind::Stealth;
+    if (s == "damageTakenMod") return EffectKind::DamageTakenMod;
+    if (s == "reflect")     return EffectKind::Reflect;
     return EffectKind::DamageOverTime; // default / "damageOverTime"
 }
 
@@ -18,6 +22,10 @@ const char* effectKindToString(EffectKind k) {
         case EffectKind::AttackMod:    return "attackMod";
         case EffectKind::DefenseMod:   return "defenseMod";
         case EffectKind::Stun:         return "stun";
+        case EffectKind::Taunt:        return "taunt";
+        case EffectKind::Stealth:      return "stealth";
+        case EffectKind::DamageTakenMod: return "damageTakenMod";
+        case EffectKind::Reflect:      return "reflect";
         case EffectKind::DamageOverTime: default: return "damageOverTime";
     }
 }
@@ -37,6 +45,12 @@ StatusCatalog StatusCatalog::defaults() {
     c.add({"weakened",  EffectKind::DefenseMod,     -8.0, "",          0.0, 3, "Weakened"});
     // Hard crowd control.
     c.add({"stunned",   EffectKind::Stun,            0.0, "",          1.5, 1, "Stunned"});
+    // Threat / positioning.
+    c.add({"taunting",  EffectKind::Taunt,           0.0, "",          3.0, 1, "Taunting"});
+    c.add({"hidden",    EffectKind::Stealth,         0.0, "",          4.0, 1, "Hidden"});
+    // Break / stagger: takes extra damage. Reflect: returns damage to attackers.
+    c.add({"exposed",   EffectKind::DamageTakenMod,  0.35, "",         4.0, 3, "Exposed"});
+    c.add({"spikes",    EffectKind::Reflect,         0.30, "",         5.0, 1, "Spiked"});
     return c;
 }
 

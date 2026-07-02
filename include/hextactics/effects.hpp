@@ -21,7 +21,11 @@ enum class EffectKind {
     Slow,           // magnitude = fraction (0..1) of move speed removed
     AttackMod,      // magnitude = flat attack delta (negative = debuff)
     DefenseMod,     // magnitude = flat armor delta (negative = debuff)
-    Stun            // unit cannot move or attack while active
+    Stun,           // unit cannot move or attack while active
+    Taunt,          // enemies must target this unit
+    Stealth,        // this unit cannot be targeted
+    DamageTakenMod, // magnitude = extra fraction of damage taken (armor break / stagger)
+    Reflect         // magnitude = fraction of damage returned to the attacker
 };
 
 EffectKind effectKindFromString(const std::string& s);
