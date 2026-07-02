@@ -62,6 +62,13 @@ struct UnitTemplate {
     // Groundwork for passives (executed later; loaded and carried now).
     std::vector<std::string> passives;
 
+    // Levelling (TЗ §4): units start at `level`, gain XP in battle and grow up to
+    // `levelCap` (100 for player units); enemies use a fixed level (cap 1000).
+    // Each level scales hp and attack by `statsPerLevel`.
+    int level = 1;
+    int levelCap = 100;
+    double statsPerLevel = 0.03;
+
     // Skills (player units) and SP economy.
     std::vector<std::string> skills;
     double spMax = 0.0;
@@ -107,7 +114,13 @@ struct Unit {
 
     Hex pos;
     double hp = 0.0;
+    double maxHp = 0.0;         // effective max after level scaling (set at creation)
     bool alive = true;
+
+    // Levelling state.
+    int level = 1;
+    double xp = 0.0;
+    std::unordered_map<std::string, int> skillLevel; // per-skill level (1..10)
 
     // Timers (seconds).
     double attackCooldown = 0.0;
@@ -192,7 +205,9 @@ struct Unit {
     }
     // Threat: how much damage each enemy has dealt to this unit (for MostThreat).
     std::unordered_map<int, double> threatFrom;
-    double effAttack() const { return std::max(0.0, tmpl->attack + attackDelta()); }
+    // Level scaling multiplier applied to hp and attack.
+    double levelMult() const { return 1.0 + (level - 1) * tmpl->statsPerLevel; }
+    double effAttack() const { return std::max(0.0, (tmpl->attack + attackDelta()) * levelMult()); }
     double effArmor()  const { return std::max(0.0, tmpl->armor + armorDelta()); }
     double effMoveSpeed() const { return tmpl->moveSpeed * slowMultiplier(); }
 

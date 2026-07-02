@@ -164,6 +164,7 @@ private:
     void updatePhases();
     void updateAuras(double dt);
     void updateObjective(double dt);
+    void gainXp(Unit& u, double amount); // level up player units from battle
     void reapDead();
     void checkOutcome();
     void log(const std::string& s) { if (onEvent) onEvent(s); }

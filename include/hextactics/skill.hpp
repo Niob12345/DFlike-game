@@ -33,6 +33,7 @@ struct SkillDef {
     double spCost = 10.0;          // SP consumed per cast
     double cooldown = 1.0;         // seconds before it can fire again
     double castTime = 0.0;         // wind-up before it resolves (telegraphed; 0 = instant)
+    double levelScale = 0.06;      // per-skill-level damage bonus (TЗ §5, levels 1..10)
     std::string damageType = "";   // empty → use the caster's own damage type
     std::string applyEffect = "";  // optional status applied to those hit
     double effectDuration = 0.0;   // override duration for the applied effect

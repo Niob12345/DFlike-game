@@ -60,6 +60,7 @@ SkillCatalog loadSkillCatalog(const JsonValue& root) {
         s.spCost = e["spCost"].asDouble(10.0);
         s.cooldown = e["cooldown"].asDouble(1.0);
         s.castTime = e["castTime"].asDouble(0.0);
+        s.levelScale = e["levelScale"].asDouble(0.06);
         s.damageType = e["damageType"].asString("");
         s.applyEffect = e["applyEffect"].asString("");
         s.effectDuration = e["effectDuration"].asDouble(0.0);
@@ -189,6 +190,9 @@ UnitTemplate loadUnitTemplate(const JsonValue& o) {
     t.hpRegen = o["hpRegen"].asDouble(0.0);
     t.targetPolicy = targetPolicyFromString(o["targetPolicy"].asString("nearest"));
     t.preferRole = roleFromString(o["preferRole"].asString("support"));
+    t.level = o["level"].asInt(1);
+    t.levelCap = o["levelCap"].asInt(100);
+    t.statsPerLevel = o["statsPerLevel"].asDouble(0.03);
     for (const auto& p : o["phases"].items())
         t.phases.push_back(UnitTemplate::Phase{p["atHp"].asDouble(0.5), p["effect"].asString("")});
     // Phases trigger as HP falls, so keep them ordered by descending threshold.

@@ -435,6 +435,54 @@ static void testHexElements() {
     }
 }
 
+// --- levelling: units gain XP from kills; skills grow with use --------------
+static void testLevelling() {
+    // A strong defender kills a stream of weak attackers and levels up (hp grows).
+    {
+        HexGrid g = rectGrid(4, 1);
+        g.setTile(Hex(1, 0), "plain", /*deployable=*/true);
+        UnitTemplate hero; hero.id="hero"; hero.name="Hero"; hero.maxHp=1000; hero.attack=100;
+        hero.attackRange=2; hero.attackInterval=0.3; hero.moveSpeed=0; hero.deployCost=0;
+        hero.statsPerLevel=0.10; hero.levelCap=100;
+        UnitTemplate mob = mover("mob", 30, 1.5); mob.attack=0; // harmless fodder
+        Mission m; m.playerBases={Hex(3,0)}; m.lives=999; m.startDP=0;
+        for (double t=0; t<6.0; t+=0.7) m.spawns.push_back(SpawnEvent{t,"mob",Hex(0,0),{}});
+        Battle b = makeBattle(g, m, {{"hero",hero},{"mob",mob}}, 1);
+        int hid = b.summon("hero", Hex(1,0));
+        for (int i=0;i<400 && b.outcome()==BattleOutcome::Ongoing;i++) b.update(1.0/30.0);
+        const Unit* h=nullptr; for(auto&u:b.units()) if(u.id==hid) h=&u;
+        CHECK(h && h->level > 1);          // levelled up from the kills
+        CHECK(h && h->maxHp > 1000.0);     // and its HP pool grew with level
+    }
+    // A skill deals more on later casts as its level rises with use.
+    {
+        SkillDef bolt; bolt.id="bolt"; bolt.name="Bolt"; bolt.spCost=0; bolt.cooldown=0;
+        bolt.castTime=0; bolt.damageType="arcane"; bolt.levelScale=0.5;
+        bolt.shape={ SkillCell{Hex(1,0),1.0,"",""} };
+        SkillCatalog sc; sc.add(bolt);
+        Content ct{ DamageCatalog::defaults(), StatusCatalog::defaults(), sc, HexFXCatalog::defaults() };
+        HexGrid g = rectGrid(4,1); g.setTile(Hex(0,0),"plain",true);
+        UnitTemplate caster; caster.id="c"; caster.name="C"; caster.maxHp=100; caster.attack=20;
+        caster.attackRange=0; caster.attackInterval=1e9; caster.moveSpeed=0; caster.deployCost=0;
+        caster.skills={"bolt"}; caster.spMax=1000; caster.spStart=1000;
+        UnitTemplate dummy = mover("d", 1e9, 0.0); dummy.attack=0;
+        Mission m; m.playerBases={Hex(3,0)}; m.lives=99; m.startDP=0;
+        m.spawns={ SpawnEvent{0.0,"d",Hex(1,0),{}} };
+        Battle b(std::move(g), m, ct, {{"c",caster},{"d",dummy}}, 1);
+        int cid=b.summon("c",Hex(0,0)); b.update(1.0/30.0);
+        auto castOnce = [&](){
+            double before=0; for(auto&u:b.units()) if(u.faction==Faction::Attacker) before=u.hp;
+            b.castSkill(cid,"bolt",0); b.update(1.0/30.0);
+            double after=0; for(auto&u:b.units()) if(u.faction==Faction::Attacker) after=u.hp;
+            return before-after;
+        };
+        double first = castOnce();
+        for (int i=0;i<6;i++) castOnce(); // level the skill up through use
+        double later = castOnce();
+        CHECK(later > first); // higher skill level → more damage
+    }
+}
+
 // --- reaction burst + armour-class matchups ---------------------------------
 static void testReactionBurstAndArmor() {
     // oil + fire reaction deals a one-off burst to the occupant.
@@ -949,6 +997,7 @@ int main() {
     testSkillCellEffect();
     testEnemyAI();
     testHexElements();
+    testLevelling();
     testReactionBurstAndArmor();
     testArchetypes();
     testAttackerPath();

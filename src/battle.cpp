@@ -100,7 +100,9 @@ int Battle::summon(const std::string& templateId, const Hex& at) {
     u.tmpl = &templates_.at(templateId);
     u.faction = Faction::Defender;
     u.pos = at;
-    u.hp = t.maxHp;
+    u.level = t.level;
+    u.maxHp = t.maxHp * u.levelMult();
+    u.hp = u.maxHp;
     u.sp = t.spStart;
     u.alive = true;
     units_.push_back(u);
@@ -238,8 +240,14 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
     }
     std::string dtype = def.damageType.empty() ? caster.tmpl->damageType : def.damageType;
 
+    // Skill level (1..10) rises with use and scales the skill's damage (TЗ §5).
+    int& lvl = caster.skillLevel[def.id];
+    if (lvl < 1) lvl = 1;
+    double skillMult = 1.0 + (lvl - 1) * def.levelScale;
+    if (lvl < 10) ++lvl; // level up from use
+
     std::ostringstream os;
-    os << caster.tmpl->name << " casts " << def.name;
+    os << caster.tmpl->name << " casts " << def.name << " (Lv" << (lvl > 1 ? lvl - 1 : 1) << ")";
     log(os.str());
 
     for (const auto& cell : resolveSkillArea(def, caster.pos, dir)) {
@@ -253,7 +261,7 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
         if (!target || target->faction == caster.faction) continue;
 
         Attack a;
-        a.amount = caster.effAttack() * cell.multiplier * elevationMult(caster.pos, target->pos);
+        a.amount = caster.effAttack() * cell.multiplier * skillMult * elevationMult(caster.pos, target->pos);
         a.type = cell.damageType.empty() ? dtype : cell.damageType; // multi-element skills
         a.penetration = caster.tmpl->penetration;
         a.critChance = caster.tmpl->critChance;
@@ -548,7 +556,7 @@ void Battle::updateAuras(double /*dt*/) {
 void Battle::updatePhases() {
     for (auto& u : units_) {
         if (!u.alive || u.tmpl->phases.empty()) continue;
-        double frac = u.hp / std::max(1.0, u.tmpl->maxHp);
+        double frac = u.hp / std::max(1.0, u.maxHp);
         while (u.phaseIndex < u.tmpl->phases.size() &&
                frac <= u.tmpl->phases[u.phaseIndex].atHpFraction) {
             const auto& ph = u.tmpl->phases[u.phaseIndex];
@@ -577,7 +585,7 @@ void Battle::regenResources(double dt) {
         if (u.tmpl->spMax > 0.0)
             u.sp = std::min(u.tmpl->spMax, u.sp + u.tmpl->spRegen * dt);
         if (u.tmpl->hpRegen > 0.0) // regenerating archetype
-            u.hp = std::min(u.tmpl->maxHp, u.hp + u.tmpl->hpRegen * dt);
+            u.hp = std::min(u.maxHp, u.hp + u.tmpl->hpRegen * dt);
         for (auto& kv : u.skillCooldown)
             if (kv.second > 0.0) kv.second = std::max(0.0, kv.second - dt);
     }
@@ -596,7 +604,9 @@ void Battle::spawnDue() {
             u.tmpl = &it->second;
             u.faction = Faction::Attacker;
             u.pos = ev.spawn;
-            u.hp = t.maxHp;
+            u.level = t.level;
+            u.maxHp = t.maxHp * u.levelMult();
+            u.hp = u.maxHp;
             u.alive = true;
             u.waypoints = ev.path; // optional fixed TD route (empty = A* to base)
             u.wpCursor = 0;
@@ -662,7 +672,7 @@ void Battle::tickStatuses(double dt) {
                 }
                 u.hp -= dmg;
             } else if (s.def->kind == EffectKind::HealOverTime) {
-                u.hp = std::min(u.tmpl->maxHp, u.hp + s.def->magnitude * s.stacks * dt);
+                u.hp = std::min(u.maxHp, u.hp + s.def->magnitude * s.stacks * dt);
             }
             if (s.remaining >= 0.0) { s.remaining -= dt; if (s.remaining <= 0.0) continue; }
             keep.push_back(s);
@@ -937,10 +947,32 @@ void Battle::resolveHit(Unit& attacker, Unit& target, double amountMult,
     log(os.str());
 }
 
+// Award XP to a player unit and level it up (capped) when the threshold is met.
+void Battle::gainXp(Unit& u, double amount) {
+    if (u.faction != Faction::Defender) return; // enemies use a fixed level
+    u.xp += amount;
+    while (u.level < u.tmpl->levelCap && u.xp >= u.level * 50.0) {
+        u.xp -= u.level * 50.0;
+        ++u.level;
+        double newMax = u.tmpl->maxHp * u.levelMult();
+        u.hp += (newMax - u.maxHp); // grow current HP by the gain
+        u.maxHp = newMax;
+        std::ostringstream os; os << u.tmpl->name << " reaches level " << u.level;
+        log(os.str());
+    }
+}
+
 void Battle::reapDead() {
     for (auto& u : units_) {
         if (u.alive && u.hp <= 0.0) {
             u.alive = false;
+            // XP: reward the player unit that dealt this enemy the most damage.
+            if (u.faction == Faction::Attacker && !u.threatFrom.empty()) {
+                int best = -1; double bestDmg = -1;
+                for (const auto& kv : u.threatFrom)
+                    if (kv.second > bestDmg) { bestDmg = kv.second; best = kv.first; }
+                if (Unit* killer = findUnit(best)) gainXp(*killer, u.maxHp * 0.5);
+            }
             std::ostringstream os;
             os << (u.faction == Faction::Defender ? "defender " : "attacker ")
                << u.tmpl->name << " defeated";
