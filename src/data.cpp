@@ -47,6 +47,35 @@ StatusCatalog loadStatusCatalogFile(const std::string& path) {
     return loadStatusCatalog(JsonValue::parseFile(path));
 }
 
+SkillCatalog loadSkillCatalog(const JsonValue& root) {
+    const JsonValue& list = root["skills"];
+    if (!list.isArray()) return SkillCatalog::defaults();
+    SkillCatalog cat;
+    for (const auto& e : list.items()) {
+        SkillDef s;
+        s.id = e["id"].asString();
+        if (s.id.empty()) continue;
+        s.name = e["name"].asString(s.id);
+        s.display = e["display"].asString(s.name);
+        s.spCost = e["spCost"].asDouble(10.0);
+        s.cooldown = e["cooldown"].asDouble(1.0);
+        s.damageType = e["damageType"].asString("");
+        s.applyEffect = e["applyEffect"].asString("");
+        s.effectDuration = e["effectDuration"].asDouble(0.0);
+        s.groundEffect = e["groundEffect"].asString("");
+        s.groundDuration = e["groundDuration"].asDouble(0.0);
+        for (const auto& c : e["shape"].items())
+            s.shape.push_back(SkillCell{Hex(c["q"].asInt(), c["r"].asInt()),
+                                        c["mult"].asDouble(1.0)});
+        cat.add(s);
+    }
+    return cat;
+}
+
+SkillCatalog loadSkillCatalogFile(const std::string& path) {
+    return loadSkillCatalog(JsonValue::parseFile(path));
+}
+
 static std::unordered_map<std::string, double> loadResist(const JsonValue& obj) {
     std::unordered_map<std::string, double> out;
     if (obj.isObject())
@@ -79,6 +108,13 @@ UnitTemplate loadUnitTemplate(const JsonValue& o) {
     t.moveSpeed = o["moveSpeed"].asDouble(1.0);
     t.blockCount = o["blockCount"].asInt(0);
     t.deployCost = o["deployCost"].asInt(5);
+
+    for (const auto& s : o["skills"].items())
+        if (s.isString()) t.skills.push_back(s.asString());
+    t.spMax = o["spMax"].asDouble(0.0);
+    t.spStart = o["spStart"].asDouble(0.0);
+    t.spRegen = o["spRegen"].asDouble(1.0);
+    t.detectionRadius = o["detectionRadius"].asInt(0);
     return t;
 }
 
@@ -146,7 +182,12 @@ HexGrid loadMap(const JsonValue& root, Mission& mission) {
     const JsonValue& m = root["mission"];
     mission.name = m["name"].asString("Mission");
     mission.lives = m["lives"].asInt(3);
-    mission.deployPoints = m["deployPoints"].asInt(20);
+    // DP economy: `startDP` (or legacy `deployPoints`) seeds the pool.
+    mission.startDP = m.has("startDP") ? m["startDP"].asDouble()
+                                       : m["deployPoints"].asDouble(10.0);
+    mission.dpRegen = m["dpRegen"].asDouble(1.0);
+    mission.dpMax = m["dpMax"].asDouble(99.0);
+    mission.maxWaypoints = m["maxWaypoints"].asInt(3);
 
     // Player bases: explicit list, else every tile marked as a player-base site.
     mission.playerBases.clear();

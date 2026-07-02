@@ -1,14 +1,16 @@
 // battle.hpp — the real-time-with-pause tactical simulation (TЗ §2.2–2.5).
 //
-// The simulation is a pure model: it advances by fixed time steps, knows
-// nothing about rendering, and is fully driven by data (map, units, waves,
-// tile/global effects). A renderer or the console demo observes it through
-// read-only accessors — the Model/View split the TЗ asks for (§4.2).
+// Pure model: it advances by fixed time steps, knows nothing about rendering,
+// and is fully driven by data. Units (both sides) move along hex routes built
+// from ordered waypoints, never sharing a hex; the player summons units from a
+// base for DP, plots their route, and queues skills to fire along it, while
+// enemies advance on the base and divert to attack any player unit they detect.
 #pragma once
 #include "grid.hpp"
 #include "unit.hpp"
 #include "damage.hpp"
 #include "effects.hpp"
+#include "skill.hpp"
 #include <vector>
 #include <string>
 #include <random>
@@ -16,45 +18,42 @@
 
 namespace ht {
 
-// One scheduled enemy spawn (typically from an enemy-base tile).
 struct SpawnEvent {
-    double time = 0.0;          // mission time (seconds) when it appears
-    std::string unitId;         // template to instantiate
-    Hex spawn;                  // entry hex
+    double time = 0.0;
+    std::string unitId;
+    Hex spawn;
 };
 
-// A map-wide effect (weather): the named status is continuously refreshed on
-// every matching unit (TЗ — global map effects like deep cold / scorching heat).
 struct GlobalEffect {
     std::string effectId;
     enum Target { All, Attackers, Defenders } target = All;
 };
 
-// Mission definition (data-driven; loaded alongside the map).
 struct Mission {
     std::string name;
-    std::vector<Hex> playerBases;   // attackers reaching any of these cost a life
-    int lives = 3;                  // defender loses when this hits zero
-    int deployPoints = 20;          // budget for placing operators
+    std::vector<Hex> playerBases;
+    int lives = 3;
+
+    // DP economy (TЗ §6 flow — accumulate DP, then summon from a base).
+    double startDP = 10.0;
+    double dpRegen = 1.0;       // DP per second
+    double dpMax = 99.0;
+    int maxWaypoints = 3;       // route points the player may set (tunable)
+
     std::vector<SpawnEvent> spawns;
     std::vector<GlobalEffect> globalEffects;
 
-    // Nearest player base to `from` (the attacker's objective).
     Hex nearestBase(const Hex& from) const;
-    // True if `h` is one of the player bases (reaching it costs a life).
     bool isBase(const Hex& h) const;
 };
 
 enum class BattleOutcome { Ongoing, Victory, Defeat };
 
-// Time controls (TЗ §2.2). Pause plus discrete speed multipliers.
 struct TimeControl {
     bool paused = false;
     double speed = 1.0;         // 0.25 / 0.5 / 1 / 2 / 4
 };
 
-// A temporary, tile-local hazard (e.g. a patch left by a fire spell). While it
-// lives it refreshes its status on whatever stands on the tile.
 struct TempHexEffect {
     std::string effectId;
     double remaining = 0.0;
@@ -63,7 +62,7 @@ struct TempHexEffect {
 class Battle {
 public:
     Battle(HexGrid grid, Mission mission, DamageCatalog catalog,
-           StatusCatalog statuses,
+           StatusCatalog statuses, SkillCatalog skills,
            std::unordered_map<std::string, UnitTemplate> templates,
            uint32_t seed = 12345);
 
@@ -72,18 +71,29 @@ public:
     const TimeControl& time() const { return time_; }
     void setPaused(bool p) { time_.paused = p; }
     void setSpeed(double s) { time_.speed = s; }
-
-    // Advance the simulation by `realDt` seconds of wall time. Honours pause
-    // and speed; internally steps in small fixed slices for stability.
     void update(double realDt);
 
-    // --- Deployment (TЗ §2.3) ----------------------------------------------
-    int deploy(const std::string& templateId, const Hex& at);
-    bool canDeploy(const std::string& templateId, const Hex& at) const;
-    int deployPointsRemaining() const { return deployRemaining_; }
+    // --- Summon / DP (TЗ §6) -----------------------------------------------
+    // Summon a unit at a player base (or any deployable hex) for its DP cost.
+    int summon(const std::string& templateId, const Hex& at);
+    bool canSummon(const std::string& templateId, const Hex& at) const;
+    double dp() const { return dp_; }
 
-    // --- Player / event actions on tiles (TЗ — temporary hex effects) -------
-    // Stamp a temporary status-bearing hazard onto a tile (e.g. a fire spell).
+    // --- Routing (TЗ §1 — up to maxWaypoints, simultaneous, one per hex) ----
+    int maxWaypoints() const { return mission_.maxWaypoints; }
+    void setMaxWaypoints(int n) { mission_.maxWaypoints = std::max(1, n); }
+    // Set a unit's ordered route (truncated to maxWaypoints); recomputes path.
+    bool setWaypoints(int unitId, const std::vector<Hex>& points);
+
+    // --- Skills (TЗ §2 — player-only, shaped, directional) ------------------
+    // Schedule a skill to fire when the unit reaches `at`, aimed along `dir`.
+    bool queueSkill(int unitId, const std::string& skillId, const Hex& at, int dir);
+    // Fire a skill immediately from the unit's current hex (mid-move casting).
+    bool castSkill(int unitId, const std::string& skillId, int dir);
+    // The footprint a skill would hit from a unit's current hex (for previews).
+    std::vector<SkillTargetCell> previewSkill(int unitId, const std::string& skillId, int dir) const;
+
+    // --- Events on tiles ----------------------------------------------------
     void applyHexEffect(const Hex& at, const std::string& effectId, double duration);
 
     // --- State queries (read-only view) ------------------------------------
@@ -95,49 +105,57 @@ public:
     BattleOutcome outcome() const { return outcome_; }
     const Unit* unitAt(const Hex& h) const;
     const std::vector<TempHexEffect>* hexEffectsAt(const Hex& h) const;
-    // Owner of a neutral objective tile: -1 none, 0 defender, 1 attacker.
-    int objectiveOwner(const Hex& h) const;
 
     std::function<void(const std::string&)> onEvent;
 
 private:
     void step(double dt);
     void spawnDue();
-    void applyEnvironment(double dt);   // tile auras, temp hazards, global weather
-    void tickStatuses(double dt);       // DoT / HoT + expiry
-    void updateAttackers(double dt);
-    void updateDefenders(double dt);
+    void regenResources(double dt);     // DP, unit SP, skill cooldowns
+    void applyEnvironment(double dt);
+    void tickStatuses(double dt);
+    void updateAI(double dt);           // enemy detection / aggro
+    void updateMovement(double dt);     // all units, occupancy-aware
+    void updateCombat(double dt);       // all units auto-attack
+    void updateSkills(double dt);       // player skill orders fire
     void decayHexEffects(double dt);
     void reapDead();
-    void releaseBlocks(int deadDefenderId);
     void checkOutcome();
     void log(const std::string& s) { if (onEvent) onEvent(s); }
 
     void applyEffectList(Unit& u, const std::vector<std::string>& ids, double durationOverride);
-    void onEnterTile(Unit& u);          // enter effects + instant-death check
+    void onEnterTile(Unit& u);
     int attackRangeOf(const Unit& u) const;
     bool canSee(const Unit& shooter, const Unit& target) const;
+    int nearestEnemyInRange(const Unit& u) const;
 
     Unit* findUnit(int id);
     const Unit* findUnit(int id) const;
-    int nearestEnemyInRange(const Unit& u) const;
+    Unit* occupantAt(const Hex& h, int excludeId);
+    const Unit* occupantAt(const Hex& h, int excludeId) const;
+
+    Hex routeGoal(const Unit& u);            // where this unit is currently headed
+    void recomputePath(Unit& u, const Hex& goal);
+    bool tryStep(Unit& u, double dt);        // advance one unit along its path
+    void executeSkill(Unit& caster, const SkillDef& def, int dir);
+    void damageEnemyFromPlayer(Unit& target, int playerId); // aggro/retaliation
 
     HexGrid grid_;
     Mission mission_;
     DamageCatalog catalog_;
     StatusCatalog statuses_;
+    SkillCatalog skills_;
     std::unordered_map<std::string, UnitTemplate> templates_;
 
     std::vector<Unit> units_;
     std::unordered_map<Hex, std::vector<TempHexEffect>, HexHash> hexEffects_;
-    std::unordered_map<Hex, int, HexHash> objectiveOwner_;
     int nextUnitId_ = 0;
     size_t spawnCursor_ = 0;
 
     TimeControl time_;
     double clock_ = 0.0;
     int lives_ = 0;
-    int deployRemaining_ = 0;
+    double dp_ = 0.0;
     int spawnedTotal_ = 0;
     BattleOutcome outcome_ = BattleOutcome::Ongoing;
 

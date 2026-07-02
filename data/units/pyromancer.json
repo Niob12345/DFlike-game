@@ -8,7 +8,10 @@
   "penetration": 0.1,
   "attackRange": 3,
   "attackInterval": 1.6,
-  "moveSpeed": 0.0,
-  "blockCount": 0,
-  "deployCost": 9
+  "moveSpeed": 1.2,
+  "deployCost": 9,
+  "skills": ["firestorm"],
+  "spMax": 30,
+  "spStart": 6,
+  "spRegen": 1.0
 }

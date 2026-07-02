@@ -9,6 +9,6 @@
   "attackRange": 1,
   "attackInterval": 1.1,
   "moveSpeed": 2.2,
-  "blockCount": 0,
-  "deployCost": 0
+  "deployCost": 0,
+  "detectionRadius": 2
 }

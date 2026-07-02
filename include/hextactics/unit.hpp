@@ -40,9 +40,32 @@ struct UnitTemplate {
     int attackRange = 1;        // in hexes (1 = melee)
     double attackInterval = 1.0;// seconds between auto-attacks
     double moveSpeed = 1.0;     // move-cost units cleared per second
-    int blockCount = 0;         // how many attackers this unit can physically block
-    int deployCost = 5;         // deployment points to place this unit
+    int blockCount = 0;         // legacy field, retained for data compatibility
+    int deployCost = 5;         // DP cost to summon this unit
+
+    // Skills (player units) and SP economy.
+    std::vector<std::string> skills;
+    double spMax = 0.0;
+    double spStart = 0.0;
+    double spRegen = 1.0;       // SP gained per second
+
+    // Enemy AI: hexes within this radius trigger aggro toward player units.
+    int detectionRadius = 0;
 };
+
+// A queued skill activation. The player either casts immediately from the unit's
+// current hex, or schedules it to fire when the unit reaches `at` along its route
+// (TЗ §6 flow — plot a route, then mark where skills fire).
+struct SkillOrder {
+    std::string skillId;
+    Hex at;                 // hex at which to fire (ignored when immediate)
+    int dir = 0;            // facing direction index 0..5
+    bool immediate = false; // fire as soon as ready, from wherever the unit is
+    bool fired = false;
+};
+
+// Enemy movement behaviour.
+enum class AIState { Advance, Aggro };
 
 // A live unit on the battlefield.
 struct Unit {
@@ -57,13 +80,22 @@ struct Unit {
     // Timers (seconds).
     double attackCooldown = 0.0;
 
-    // Movement state (attackers walk a path toward the goal).
+    // Movement state. `waypoints` is the player's (or AI's) ordered intent;
+    // `path` is the concrete hex route computed through them.
+    std::vector<Hex> waypoints;
     std::vector<Hex> path;
     size_t pathIndex = 0;
     double moveProgress = 0.0;  // progress into the next tile, in move-cost units
+    int facing = 0;             // last move direction (0..5), default skill aim
 
-    int blockedBy = -1;         // attacker: id of the defender blocking it, or -1
-    int blockingCount = 0;      // defender: how many attackers it currently blocks
+    // Skills / SP (player units).
+    std::vector<SkillOrder> skillOrders;
+    std::unordered_map<std::string, double> skillCooldown; // id → seconds left
+    double sp = 0.0;
+
+    // Enemy AI.
+    AIState ai = AIState::Advance;
+    int aggroTarget = -1;       // id of the player unit being chased, or -1
 
     // Active buffs / debuffs / DoTs imposed by skills, tiles or weather.
     std::vector<ActiveStatus> statuses;

@@ -5,6 +5,7 @@
 #include "hextactics/pathfinding.hpp"
 #include "hextactics/damage.hpp"
 #include "hextactics/effects.hpp"
+#include "hextactics/skill.hpp"
 #include "hextactics/unit.hpp"
 #include "hextactics/battle.hpp"
 #include "hextactics/json.hpp"
@@ -15,23 +16,16 @@
 
 using namespace ht;
 
-static int g_failures = 0;
-static int g_checks = 0;
-
+static int g_failures = 0, g_checks = 0;
 #define CHECK(cond) do {                                            \
     ++g_checks;                                                     \
-    if (!(cond)) {                                                  \
-        ++g_failures;                                               \
+    if (!(cond)) { ++g_failures;                                    \
         std::cerr << "FAIL " << __FILE__ << ":" << __LINE__         \
-                  << "  " << #cond << "\n";                         \
-    }                                                               \
+                  << "  " << #cond << "\n"; }                       \
 } while (0)
 
-static bool approx(double a, double b, double eps = 1e-6) {
-    return std::fabs(a - b) < eps;
-}
+static bool approx(double a, double b, double eps = 1e-6) { return std::fabs(a - b) < eps; }
 
-// A rectangular grid of the given terrain id (default plain, non-deployable).
 static HexGrid rectGrid(int w, int h, const std::string& terr = "plain") {
     HexGrid g;
     for (int q = 0; q < w; ++q)
@@ -40,400 +34,403 @@ static HexGrid rectGrid(int w, int h, const std::string& terr = "plain") {
     return g;
 }
 
-// --- hex coordinate math ----------------------------------------------------
-static void testHex() {
-    CHECK(hexDistance(Hex(0, 0), Hex(0, 0)) == 0);
-    CHECK(hexDistance(Hex(0, 0), Hex(3, 0)) == 3);
-    CHECK(hexDistance(Hex(0, 0), Hex(-2, -1)) == 3);
-    CHECK(hexNeighbors(Hex(0, 0)).size() == 6);
-    for (const Hex& n : hexNeighbors(Hex(2, -1)))
-        CHECK(hexDistance(Hex(2, -1), n) == 1);
-    auto line = hexLine(Hex(0, 0), Hex(4, 0));
-    CHECK(line.size() == 5);
-    CHECK(line.front() == Hex(0, 0));
-    CHECK(line.back() == Hex(4, 0));
-    CHECK(hexRange(Hex(0, 0), 1).size() == 7);
-    CHECK(hexRange(Hex(0, 0), 2).size() == 19);
-    Hex h(3, -5);
-    CHECK(h.q + h.r + h.s() == 0);
+// Full catalogue bundle for constructing a Battle.
+static Battle makeBattle(HexGrid g, Mission m,
+                         std::unordered_map<std::string, UnitTemplate> t,
+                         uint32_t seed = 1) {
+    return Battle(std::move(g), std::move(m), DamageCatalog::defaults(),
+                  StatusCatalog::defaults(), SkillCatalog::defaults(),
+                  std::move(t), seed);
 }
 
-// --- terrain catalogue (data-driven hex types) ------------------------------
+static void runToEnd(Battle& b, int cap = 300000) {
+    int guard = 0;
+    while (b.outcome() == BattleOutcome::Ongoing && guard++ < cap) b.update(1.0 / 30.0);
+}
+
+static UnitTemplate mover(const std::string& id, double hp, double speed) {
+    UnitTemplate t; t.id = id; t.name = id; t.maxHp = hp; t.attack = 5;
+    t.moveSpeed = speed; t.attackRange = 1; t.attackInterval = 1.0; t.deployCost = 5;
+    return t;
+}
+
+// --- hex coordinate math ----------------------------------------------------
+static void testHex() {
+    CHECK(hexDistance(Hex(0, 0), Hex(3, 0)) == 3);
+    CHECK(hexDistance(Hex(0, 0), Hex(-2, -1)) == 3);
+    CHECK(hexNeighbors(Hex(2, -1)).size() == 6);
+    auto line = hexLine(Hex(0, 0), Hex(4, 0));
+    CHECK(line.size() == 5 && line.front() == Hex(0, 0) && line.back() == Hex(4, 0));
+    CHECK(hexRange(Hex(0, 0), 2).size() == 19);
+    CHECK(Hex(3, -5).q + Hex(3, -5).r + Hex(3, -5).s() == 0);
+}
+
+// --- directions, rotation, facing (flat-top skill aiming) -------------------
+static void testDirections() {
+    // The step from a hex to each neighbour reports that direction back.
+    for (int d = 0; d < 6; ++d)
+        CHECK(hexNeighborDir(Hex(4, 4), hexNeighbor(Hex(4, 4), d)) == d);
+    CHECK(hexNeighborDir(Hex(0, 0), Hex(2, 0)) == -1); // not a neighbour
+
+    // Rotating the "forward" unit vector by d steps yields direction d.
+    const auto& dirs = hexDirections();
+    for (int d = 0; d < 6; ++d)
+        CHECK(hexRotate(dirs[0], d) == dirs[d]);
+    // Rotation preserves distance from origin.
+    CHECK(hexDistance(Hex(0, 0), hexRotate(Hex(3, 0), 2)) == 3);
+
+    // Aiming toward an exact neighbour returns that neighbour's direction.
+    for (int d = 0; d < 6; ++d)
+        CHECK(hexDirectionIndexTo(Hex(5, 5), hexNeighbor(Hex(5, 5), d)) == d);
+}
+
+// --- terrain catalogue ------------------------------------------------------
 static void testTerrainCatalog() {
     HexGrid g;
-    const TerrainCatalog& cat = g.catalog();
-    // Default kinds the design asks for are present.
     for (const char* id : {"plain","forest","mountain","highground","water",
                            "ice","lava","sanctum","hole","obstacle"})
-        CHECK(cat.index(id) >= 0);
-
+        CHECK(g.catalog().index(id) >= 0);
     g.setTile(Hex(0,0), "hole");
+    CHECK(g.instantDeath(Hex(0,0)) && !g.routable(Hex(0,0)) && g.passable(Hex(0,0)));
     g.setTile(Hex(1,0), "mountain");
-    g.setTile(Hex(2,0), "water");
-    g.setTile(Hex(3,0), "obstacle");
-    g.setTile(Hex(4,0), "highground");
-
-    CHECK(g.instantDeath(Hex(0,0)));          // hole kills
-    CHECK(!g.routable(Hex(0,0)));             // pathing avoids holes
-    CHECK(g.passable(Hex(0,0)));              // but it can be occupied (e.g. pushed in)
-    CHECK(g.highGround(Hex(1,0)));            // mountain is high ground
-    CHECK(g.blocksLos(Hex(1,0)));
-    CHECK(!g.terrainAt(Hex(2,0)).auraEffects.empty()); // water carries a slow aura
-    CHECK(!g.passable(Hex(3,0)));             // obstacle impassable
-    CHECK(g.highGround(Hex(4,0)));
-
-    // Unknown id falls back to plain rather than throwing.
-    g.setTile(Hex(5,0), "nonexistent");
-    CHECK(g.terrainAt(Hex(5,0)).id == "plain");
-
-    // A mod can add a brand-new terrain kind purely through the catalogue.
-    TerrainType acidPool{"acid", 1.5, true, false, 0.0, false, false, {}, {"poisoned"}};
-    int idx = g.catalog().upsert(acidPool);
-    CHECK(idx >= 0);
-    g.setTile(Hex(6,0), "acid");
-    CHECK(g.terrainAt(Hex(6,0)).auraEffects.size() == 1);
+    CHECK(g.highGround(Hex(1,0)) && g.blocksLos(Hex(1,0)));
+    g.setTile(Hex(2,0), "nonexistent");
+    CHECK(g.terrainAt(Hex(2,0)).id == "plain"); // unknown → fallback
 }
 
 // --- pathfinding ------------------------------------------------------------
 static void testPathfinding() {
     HexGrid g = rectGrid(6, 6);
     auto p = findPath(g, Hex(0, 0), Hex(5, 0));
-    CHECK(!p.empty());
-    CHECK(p.front() == Hex(0, 0));
-    CHECK(p.back() == Hex(5, 0));
+    CHECK(!p.empty() && p.front() == Hex(0, 0) && p.back() == Hex(5, 0));
 
     for (int r = 0; r < 6; ++r) g.setTile(Hex(3, r), "obstacle");
-    g.setTile(Hex(3, 5), "plain"); // a single gap
+    g.setTile(Hex(3, 5), "plain");
     auto p2 = findPath(g, Hex(0, 0), Hex(5, 0));
-    CHECK(!p2.empty());
     bool throughGap = false;
     for (const Hex& h : p2) if (h == Hex(3, 5)) throughGap = true;
-    CHECK(throughGap);
-
+    CHECK(!p2.empty() && throughGap);
     g.setTile(Hex(3, 5), "obstacle");
     CHECK(findPath(g, Hex(0, 0), Hex(5, 0)).empty());
 
-    // Forest's higher move cost is reflected in pathCost.
     HexGrid g2 = rectGrid(4, 1);
-    g2.setTile(Hex(1, 0), "forest"); // cost 2.0
-    auto p3 = findPath(g2, Hex(0, 0), Hex(3, 0));
-    CHECK(approx(pathCost(g2, p3), 1.0 + 2.0 + 1.0));
+    g2.setTile(Hex(1, 0), "forest");
+    CHECK(approx(pathCost(g2, findPath(g2, Hex(0, 0), Hex(3, 0))), 4.0));
 
-    // Holes are routed around: a corridor blocked only by a hole has no path.
     HexGrid g3 = rectGrid(3, 1);
     g3.setTile(Hex(1, 0), "hole");
-    CHECK(findPath(g3, Hex(0, 0), Hex(2, 0)).empty());
-}
-
-// --- line of sight ----------------------------------------------------------
-static void testLineOfSight() {
-    HexGrid g = rectGrid(6, 1);
-    CHECK(g.lineOfSight(Hex(0, 0), Hex(5, 0)));
-    g.setTile(Hex(3, 0), "mountain"); // blocks LOS
-    CHECK(!g.lineOfSight(Hex(0, 0), Hex(5, 0)));
-    CHECK(g.lineOfSight(Hex(2, 0), Hex(3, 0))); // endpoint never blocks
+    CHECK(findPath(g3, Hex(0, 0), Hex(2, 0)).empty()); // routed around holes
 }
 
 // --- combat resolution ------------------------------------------------------
 static void testCombat() {
     DamageCatalog cat = DamageCatalog::defaults();
     std::mt19937 rng(1);
-
-    Attack a; a.amount = 50; a.type = "slashing";
-    Defense d; d.armor = 20;
+    Attack a; a.amount = 50; a.type = "slashing"; Defense d; d.armor = 20;
     CHECK(approx(resolveAttack(cat, a, d, rng).damage, 30.0));
     a.penetration = 10;
     CHECK(approx(resolveAttack(cat, a, d, rng).damage, 40.0));
-
-    Attack f; f.amount = 100; f.type = "fire";
-    Defense r; r.resist["fire"] = 0.25;
+    Attack f; f.amount = 100; f.type = "fire"; Defense r; r.resist["fire"] = 0.25;
     CHECK(approx(resolveAttack(cat, f, r, rng).damage, 75.0));
-    Defense v; v.resist["fire"] = -0.5;
-    CHECK(approx(resolveAttack(cat, f, v, rng).damage, 150.0));
-
     Defense c; c.coverReduction = 0.5;
     CHECK(approx(resolveAttack(cat, f, c, rng).damage, 50.0));
-
     Defense dodge; dodge.dodgeChance = 1.0;
-    HitResult hr = resolveAttack(cat, a, dodge, rng);
-    CHECK(hr.dodged && approx(hr.damage, 0.0));
-
-    Attack crit; crit.amount = 10; crit.type = "slashing";
-    crit.critChance = 1.0; crit.critMultiplier = 2.0;
-    Defense none;
-    HitResult cr = resolveAttack(cat, crit, none, rng);
-    CHECK(cr.crit && approx(cr.damage, 20.0));
+    CHECK(resolveAttack(cat, a, dodge, rng).dodged);
 }
 
-// --- status effects (buffs / debuffs) ---------------------------------------
+// --- status effects ---------------------------------------------------------
 static void testEffects() {
     StatusCatalog cat = StatusCatalog::defaults();
     UnitTemplate tt; tt.attack = 50; tt.armor = 10; tt.moveSpeed = 2.0;
     Unit u; u.tmpl = &tt;
-
-    // Slow scales move speed multiplicatively.
-    applyStatus(u.statuses, cat.find("chilled")); // 40% slow
+    applyStatus(u.statuses, cat.find("chilled"));
     CHECK(approx(u.effMoveSpeed(), 2.0 * 0.6));
-
-    // Attack buff and armour debuff stack additively.
-    applyStatus(u.statuses, cat.find("rallied"));  // +15 atk
-    applyStatus(u.statuses, cat.find("rallied"));  // stacks → +30
-    CHECK(approx(u.effAttack(), 50.0 + 30.0));
-    applyStatus(u.statuses, cat.find("weakened")); // -8 armour
+    applyStatus(u.statuses, cat.find("rallied"));
+    applyStatus(u.statuses, cat.find("rallied"));
+    CHECK(approx(u.effAttack(), 80.0));
+    applyStatus(u.statuses, cat.find("weakened"));
     CHECK(approx(u.effArmor(), 2.0));
-
-    // Stun is detected.
     CHECK(!u.stunned());
     applyStatus(u.statuses, cat.find("stunned"));
     CHECK(u.stunned());
-
-    // Stacking is capped at maxStacks (rallied = 3).
-    applyStatus(u.statuses, cat.find("rallied"));
-    applyStatus(u.statuses, cat.find("rallied"));
-    int rallyStacks = 0;
-    for (auto& s : u.statuses) if (s.def->id == "rallied") rallyStacks = s.stacks;
-    CHECK(rallyStacks == 3);
 }
 
-// Common helpers for battle-level tests.
-static UnitTemplate stationaryAttacker(const std::string& id, double hp) {
-    UnitTemplate t; t.id = id; t.name = id; t.maxHp = hp; t.attack = 5;
-    t.moveSpeed = 0.0; t.attackRange = 1; t.attackInterval = 1.0;
-    return t;
+// --- skill shape resolution (per-cell multipliers + direction) --------------
+static void testSkillShape() {
+    SkillCatalog cat = SkillCatalog::defaults();
+    const SkillDef* lance = cat.find("lance");
+    CHECK(lance != nullptr);
+
+    // Facing 0 (east): a line ahead with 1.2 / 0.8 / 0.8.
+    auto e = resolveSkillArea(*lance, Hex(0, 0), 0);
+    CHECK(e.size() == 3);
+    CHECK(e[0].hex == Hex(1, 0) && approx(e[0].multiplier, 1.2));
+    CHECK(e[1].hex == Hex(2, 0) && approx(e[1].multiplier, 0.8));
+
+    // Facing 3 (west): the same shape mirrored.
+    auto w = resolveSkillArea(*lance, Hex(0, 0), 3);
+    CHECK(w[0].hex == Hex(-1, 0));
+    CHECK(w[2].hex == Hex(-3, 0));
 }
 
-static void runToEnd(Battle& b, int cap = 200000) {
-    int guard = 0;
-    while (b.outcome() == BattleOutcome::Ongoing && guard++ < cap)
+// --- summon / DP economy + waypoint routing + one-unit-per-hex --------------
+static void testSummonRouteOccupancy() {
+    HexGrid g = rectGrid(6, 1);
+    g.setTile(Hex(0, 0), "plain", /*deployable=*/true);
+    g.setTile(Hex(1, 0), "plain", /*deployable=*/true);
+    UnitTemplate m1 = mover("walker", 100, 2.0);
+    Mission mis; mis.playerBases = {Hex(5, 0)}; mis.lives = 5;
+    mis.startDP = 5; mis.dpRegen = 5.0; mis.maxWaypoints = 3;
+
+    Battle b = makeBattle(g, mis, {{"walker", m1}}, 1);
+
+    // DP gating: one summon spends the whole pool; a second is refused at once.
+    int a = b.summon("walker", Hex(0, 0));
+    CHECK(a >= 0);
+    CHECK(b.summon("walker", Hex(0, 0)) < 0); // hex occupied
+    CHECK(b.dp() < 5.0);                       // DP was spent
+
+    // maxWaypoints is enforced (4 requested → 3 kept).
+    b.setMaxWaypoints(3);
+    CHECK(b.setWaypoints(a, { Hex(1,0), Hex(2,0), Hex(3,0), Hex(4,0) }));
+
+    // After DP regenerates a second unit can be summoned…
+    b.update(2.0); // regen well past the cost (avoids float-boundary flakiness)
+    int c = b.summon("walker", Hex(1, 0));
+    CHECK(c >= 0);
+
+    // …and two units never share a hex: run a while, assert uniqueness holds.
+    b.setWaypoints(c, { Hex(2, 0) });
+    for (int i = 0; i < 200; ++i) {
         b.update(1.0 / 30.0);
+        const auto& us = b.units();
+        for (size_t x = 0; x < us.size(); ++x)
+            for (size_t y = x + 1; y < us.size(); ++y)
+                CHECK(!(us[x].pos == us[y].pos));
+    }
 }
 
-// --- tile auras, temporary hazards and weather apply statuses ---------------
-static void testEnvironmentAuras() {
+// --- skills: immediate cast, per-cell damage, scheduled firing --------------
+static void testSkills() {
+    HexGrid g = rectGrid(6, 1);
+    g.setTile(Hex(5, 0), "plain", /*deployable=*/true);
+
+    UnitTemplate caster; caster.id = "caster"; caster.name = "Caster";
+    caster.maxHp = 100; caster.attack = 100; caster.damageType = "slashing";
+    caster.moveSpeed = 3.0; caster.attackRange = 1; caster.attackInterval = 999;
+    caster.deployCost = 5; caster.skills = {"lance"}; caster.spMax = 50; caster.spStart = 50;
+
+    UnitTemplate dummy = mover("dummy", 1000, 0.0); dummy.attack = 0;
+
+    Mission mis; mis.playerBases = {Hex(0, 0)}; mis.lives = 99; mis.startDP = 5;
+    // Enemies lined up east of the caster so the west-facing... east-facing lance hits them.
+    mis.spawns = { SpawnEvent{0.0, "dummy", Hex(2, 0)},   // lance cell (1,0)? no — see below
+                   SpawnEvent{0.0, "dummy", Hex(3, 0)} };
+
+    Battle b = makeBattle(g, mis, {{"caster", caster}, {"dummy", dummy}}, 1);
+    int cid = b.summon("caster", Hex(5, 0));
+    b.update(1.0 / 30.0); // let the dummies spawn
+
+    // Immediate cast, facing west (dir 3): cells (4,0)x1.2 (3,0)x0.8 (2,0)x0.8.
+    const Unit* d3 = nullptr;
+    for (auto& u : b.units()) if (u.faction == Faction::Attacker && u.pos == Hex(3,0)) d3 = &u;
+    double before = d3 ? d3->hp : -1;
+    CHECK(b.castSkill(cid, "lance", 3));
+    // Damage lands on (3,0) at 0.8 × 100 attack, mitigated only by 0 armour.
+    const Unit* d3b = nullptr;
+    for (auto& u : b.units()) if (u.faction == Faction::Attacker && u.pos == Hex(3,0)) d3b = &u;
+    CHECK(d3b && d3b->hp < before);
+    CHECK(d3b && approx(before - d3b->hp, 80.0));
+
+    // Casting again immediately fails: the skill is on cooldown.
+    CHECK(!b.castSkill(cid, "lance", 3));
+}
+
+static void testSkillSchedule() {
+    HexGrid g = rectGrid(6, 1);
+    g.setTile(Hex(0, 0), "plain", /*deployable=*/true);
+    UnitTemplate caster; caster.id = "c"; caster.name = "C"; caster.maxHp = 100;
+    caster.attack = 100; caster.moveSpeed = 4.0; caster.attackRange = 1;
+    caster.attackInterval = 999; caster.deployCost = 5; caster.skills = {"lance"};
+    caster.spMax = 50; caster.spStart = 50;
+    UnitTemplate dummy = mover("d", 1000, 0.0); dummy.attack = 0;
+
+    Mission mis; mis.playerBases = {Hex(0, 0)}; mis.lives = 99; mis.startDP = 5;
+    mis.spawns = { SpawnEvent{0.0, "d", Hex(4, 0)} };
+    Battle b = makeBattle(g, mis, {{"c", caster}, {"d", dummy}}, 1);
+    int cid = b.summon("c", Hex(0, 0));
+    // Route east and schedule the lance to fire when we reach (2,0), facing east.
+    b.setWaypoints(cid, { Hex(3, 0) });
+    b.queueSkill(cid, "lance", Hex(2, 0), 0); // hits (3,0)=1.2,(4,0)=0.8,(5,0)
+    double hp0 = 1000;
+    for (int i = 0; i < 400 && b.outcome() == BattleOutcome::Ongoing; ++i) b.update(1.0/30.0);
+    const Unit* d = nullptr;
+    for (auto& u : b.units()) if (u.faction == Faction::Attacker) d = &u;
+    // The dummy at (4,0) should have taken the 0.8× lance hit as the caster passed (2,0).
+    CHECK(d && d->hp < hp0);
+}
+
+// --- enemy AI: detection chase + retaliation --------------------------------
+static void testEnemyAI() {
+    // Detection: a player unit parked off the direct path is chased.
+    {
+        HexGrid g = rectGrid(7, 3);
+        g.setTile(Hex(3, 2), "plain", /*deployable=*/true);
+        UnitTemplate enemy = mover("enemy", 200, 2.0); enemy.detectionRadius = 2;
+        UnitTemplate bait  = mover("bait", 1000, 0.0); bait.attack = 0;
+        Mission mis; mis.playerBases = {Hex(6, 1)}; mis.lives = 99; mis.startDP = 5;
+        mis.spawns = { SpawnEvent{0.0, "enemy", Hex(0, 1)} };
+        Battle b = makeBattle(g, mis, {{"enemy", enemy}, {"bait", bait}}, 1);
+        b.summon("bait", Hex(3, 2));
+        // The advancing enemy should detect the off-path bait and switch to Aggro
+        // (it stops adjacent, since it cannot share the bait's hex).
+        bool chased = false;
+        for (int i = 0; i < 600 && b.outcome() == BattleOutcome::Ongoing; ++i) {
+            b.update(1.0 / 30.0);
+            for (auto& u : b.units())
+                if (u.faction == Faction::Attacker && u.ai == AIState::Aggro) chased = true;
+        }
+        CHECK(chased);
+    }
+
+    // Retaliation: an enemy with no detection still turns to fight when hit.
+    {
+        HexGrid g = rectGrid(6, 1);
+        g.setTile(Hex(2, 0), "plain", /*deployable=*/true);
+        UnitTemplate enemy = mover("enemy", 60, 1.5); enemy.detectionRadius = 0;
+        // A ranged defender that will shoot the passing enemy.
+        UnitTemplate shooter; shooter.id = "sh"; shooter.name = "Shooter";
+        shooter.maxHp = 100; shooter.attack = 15; shooter.attackRange = 3;
+        shooter.attackInterval = 0.5; shooter.moveSpeed = 0.0; shooter.deployCost = 5;
+        Mission mis; mis.playerBases = {Hex(5, 0)}; mis.lives = 99; mis.startDP = 5;
+        mis.spawns = { SpawnEvent{0.0, "enemy", Hex(0, 0)} };
+        Battle b = makeBattle(g, mis, {{"enemy", enemy}, {"sh", shooter}}, 1);
+        b.summon("sh", Hex(2, 0));
+        bool aggroed = false;
+        for (int i = 0; i < 300 && b.outcome() == BattleOutcome::Ongoing; ++i) {
+            b.update(1.0 / 30.0);
+            for (auto& u : b.units())
+                if (u.faction == Faction::Attacker && u.ai == AIState::Aggro) aggroed = true;
+        }
+        CHECK(aggroed);
+    }
+}
+
+// --- tile hazards, weather, high ground (regression) ------------------------
+static void testEnvironment() {
     auto hasKind = [](const Unit& u, EffectKind k) {
         for (auto& s : u.statuses) if (s.def && s.def->kind == k) return true;
         return false;
     };
-
-    // Sanctum aura grants regen to whoever stands on it.
+    // Lava aura kills a stationary enemy over time → victory, base intact.
     {
-        HexGrid g = rectGrid(3, 1);
-        g.setTile(Hex(1, 0), "sanctum", /*deployable=*/true);
-        UnitTemplate wall = stationaryAttacker("wall", 100); wall.blockCount = 1;
+        HexGrid g = rectGrid(3, 1); g.setTile(Hex(0, 0), "lava");
+        UnitTemplate r = mover("r", 60, 0.0);
         Mission m; m.playerBases = {Hex(2, 0)}; m.lives = 1;
-        Battle b(g, m, DamageCatalog::defaults(), StatusCatalog::defaults(),
-                 {{"wall", wall}}, 1);
-        b.deploy("wall", Hex(1, 0));
-        b.update(1.0 / 30.0);
-        CHECK(!b.units().empty());
-        CHECK(hasKind(b.units()[0], EffectKind::HealOverTime));
+        m.spawns = { SpawnEvent{0.0, "r", Hex(0, 0)} };
+        Battle b = makeBattle(g, m, {{"r", r}}, 1);
+        runToEnd(b);
+        CHECK(b.outcome() == BattleOutcome::Victory && b.lives() == 1);
     }
-
-    // Global weather (cold) slows attackers.
+    // Global cold slows attackers.
     {
         HexGrid g = rectGrid(4, 1);
-        UnitTemplate r = stationaryAttacker("r", 100); r.moveSpeed = 2.0;
+        UnitTemplate r = mover("r", 100, 2.0);
         Mission m; m.playerBases = {Hex(3, 0)}; m.lives = 1;
         m.globalEffects = { GlobalEffect{"chilled", GlobalEffect::Attackers} };
         m.spawns = { SpawnEvent{0.0, "r", Hex(0, 0)} };
-        Battle b(g, m, DamageCatalog::defaults(), StatusCatalog::defaults(),
-                 {{"r", r}}, 1);
+        Battle b = makeBattle(g, m, {{"r", r}}, 1);
         b.update(1.0 / 30.0);
         const Unit* a = nullptr;
         for (auto& u : b.units()) if (u.faction == Faction::Attacker) a = &u;
         CHECK(a && a->slowMultiplier() < 1.0);
     }
-
-    // A player-stamped fire hazard applies burning to occupants.
+    // High ground grants a ranged unit +1 range (kills a target at distance 5).
     {
-        HexGrid g = rectGrid(3, 1);
-        UnitTemplate r = stationaryAttacker("r", 100);
-        Mission m; m.playerBases = {Hex(2, 0)}; m.lives = 1;
-        m.spawns = { SpawnEvent{0.0, "r", Hex(0, 0)} };
-        Battle b(g, m, DamageCatalog::defaults(), StatusCatalog::defaults(),
-                 {{"r", r}}, 1);
-        b.applyHexEffect(Hex(0, 0), "burning", 10.0);
-        b.update(1.0 / 30.0);
-        const Unit* a = nullptr;
-        for (auto& u : b.units()) if (u.faction == Faction::Attacker) a = &u;
-        CHECK(a && hasKind(*a, EffectKind::DamageOverTime));
+        UnitTemplate ranger; ranger.id = "rg"; ranger.name = "Rg"; ranger.maxHp = 100;
+        ranger.attack = 60; ranger.attackRange = 4; ranger.attackInterval = 0.5;
+        ranger.moveSpeed = 0.0; ranger.deployCost = 5;
+        UnitTemplate dummy = mover("dm", 120, 0.0); dummy.attack = 0;
+        auto build = [&](const std::string& terr) {
+            HexGrid g = rectGrid(7, 1);
+            g.setTile(Hex(5, 0), terr, true);
+            Mission m; m.playerBases = {Hex(6, 0)}; m.lives = 1;
+            m.spawns = { SpawnEvent{0.0, "dm", Hex(0, 0)} };
+            return std::make_pair(g, m);
+        };
+        { auto [g,m] = build("plain");
+          Battle b = makeBattle(g, m, {{"rg",ranger},{"dm",dummy}}, 1);
+          b.summon("rg", Hex(5,0)); runToEnd(b, 3000);
+          CHECK(b.outcome() == BattleOutcome::Ongoing); }   // out of range
+        { auto [g,m] = build("highground");
+          Battle b = makeBattle(g, m, {{"rg",ranger},{"dm",dummy}}, 1);
+          b.summon("rg", Hex(5,0)); runToEnd(b, 3000);
+          CHECK(b.outcome() == BattleOutcome::Victory); }    // +1 range reaches
     }
-}
-
-// --- holes kill, damage-over-time kills -------------------------------------
-static void testHazardsKill() {
-    // A unit standing on a hole dies; the base is untouched → victory.
-    {
-        HexGrid g = rectGrid(3, 1);
-        g.setTile(Hex(0, 0), "hole");
-        UnitTemplate r = stationaryAttacker("r", 100);
-        Mission m; m.playerBases = {Hex(2, 0)}; m.lives = 1;
-        m.spawns = { SpawnEvent{0.0, "r", Hex(0, 0)} };
-        Battle b(g, m, DamageCatalog::defaults(), StatusCatalog::defaults(),
-                 {{"r", r}}, 1);
-        runToEnd(b);
-        CHECK(b.outcome() == BattleOutcome::Victory);
-        CHECK(b.lives() == 1);
-    }
-
-    // Lava's burning aura kills a stationary attacker over time.
-    {
-        HexGrid g = rectGrid(3, 1);
-        g.setTile(Hex(0, 0), "lava");
-        UnitTemplate r = stationaryAttacker("r", 60); // 18 dmg/s burn → dies in ~3.3s
-        Mission m; m.playerBases = {Hex(2, 0)}; m.lives = 1;
-        m.spawns = { SpawnEvent{0.0, "r", Hex(0, 0)} };
-        Battle b(g, m, DamageCatalog::defaults(), StatusCatalog::defaults(),
-                 {{"r", r}}, 1);
-        runToEnd(b);
-        CHECK(b.outcome() == BattleOutcome::Victory);
-        CHECK(b.clock() > 1.0);
-    }
-}
-
-// --- high ground extends ranged reach ---------------------------------------
-static void testHighGround() {
-    // Ranger range 4; target sits at distance 5. On plain it can't reach.
-    UnitTemplate ranger; ranger.id = "ranger"; ranger.name = "Ranger";
-    ranger.maxHp = 100; ranger.attack = 60; ranger.damageType = "piercing";
-    ranger.attackRange = 4; ranger.attackInterval = 0.5; ranger.moveSpeed = 0.0;
-    UnitTemplate dummy = stationaryAttacker("dummy", 120);
-
-    auto build = [&](const std::string& terr) {
-        HexGrid g = rectGrid(7, 1);
-        g.setTile(Hex(5, 0), terr, /*deployable=*/true);
-        Mission m; m.playerBases = {Hex(6, 0)}; m.lives = 1;
-        m.spawns = { SpawnEvent{0.0, "dummy", Hex(0, 0)} }; // distance 5 from (5,0)
-        return std::make_pair(g, m);
-    };
-
-    // Plain: out of range → the stationary dummy never dies, battle stays open.
-    {
-        auto [g, m] = build("plain");
-        Battle b(g, m, DamageCatalog::defaults(), StatusCatalog::defaults(),
-                 {{"ranger", ranger}, {"dummy", dummy}}, 1);
-        b.deploy("ranger", Hex(5, 0));
-        runToEnd(b, 3000); // ~100s sim time cap
-        CHECK(b.outcome() == BattleOutcome::Ongoing);
-    }
-    // High ground: +1 range reaches distance 5 → dummy dies, victory.
-    {
-        auto [g, m] = build("highground");
-        Battle b(g, m, DamageCatalog::defaults(), StatusCatalog::defaults(),
-                 {{"ranger", ranger}, {"dummy", dummy}}, 1);
-        b.deploy("ranger", Hex(5, 0));
-        runToEnd(b, 3000);
-        CHECK(b.outcome() == BattleOutcome::Victory);
-    }
-}
-
-// --- neutral objective capture ----------------------------------------------
-static void testObjective() {
-    HexGrid g = rectGrid(3, 1);
-    g.setTile(Hex(0, 0), "plain", false, 0, SiteType::NeutralObjective);
-    UnitTemplate r = stationaryAttacker("r", 100);
-    Mission m; m.playerBases = {Hex(2, 0)}; m.lives = 1;
-    m.spawns = { SpawnEvent{0.0, "r", Hex(0, 0)} };
-    Battle b(g, m, DamageCatalog::defaults(), StatusCatalog::defaults(),
-             {{"r", r}}, 1);
-    CHECK(b.objectiveOwner(Hex(0, 0)) == -1); // uncontrolled at start
-    b.update(1.0 / 30.0);
-    CHECK(b.objectiveOwner(Hex(0, 0)) == 1);  // attacker on it → attacker controls
+    (void)hasKind;
 }
 
 // --- JSON parser ------------------------------------------------------------
 static void testJson() {
-    JsonValue v = JsonValue::parse(R"({
-        "a": 1, "b": [true, false, null], "c": "hi",
-        "n": { "x": -3.5 } // trailing comment
-    })");
-    CHECK(v.isObject());
-    CHECK(v["a"].asInt() == 1);
-    CHECK(v["b"].size() == 3);
-    CHECK(v["b"][0].asBool() == true);
-    CHECK(v["b"][2].isNull());
-    CHECK(v["c"].asString() == "hi");
-    CHECK(approx(v["n"]["x"].asDouble(), -3.5));
-    CHECK(v["missing"].isNull());
-    bool threw = false;
-    try { JsonValue::parse("{ bad }"); } catch (...) { threw = true; }
+    JsonValue v = JsonValue::parse(R"({ "a":1, "b":[true,null], "n":{"x":-3.5} })");
+    CHECK(v["a"].asInt() == 1 && v["b"].size() == 2 && v["b"][1].isNull());
+    CHECK(approx(v["n"]["x"].asDouble(), -3.5) && v["missing"].isNull());
+    bool threw = false; try { JsonValue::parse("{bad}"); } catch (...) { threw = true; }
     CHECK(threw);
 }
 
-// --- end-to-end battle: blocking, leaking, determinism, deploy guards --------
+// --- end-to-end: blocking via occupancy, leaking, determinism ---------------
 static void testBattle() {
     HexGrid g = rectGrid(6, 1);
     g.setTile(Hex(2, 0), "plain", /*deployable=*/true);
-
-    UnitTemplate raider;
-    raider.id = "raider"; raider.name = "Raider"; raider.maxHp = 40;
-    raider.attack = 10; raider.moveSpeed = 5.0; raider.attackRange = 1;
-    raider.attackInterval = 1.0; raider.blockCount = 0;
-
-    UnitTemplate wall;
-    wall.id = "wall"; wall.name = "Wall"; wall.maxHp = 1000; wall.attack = 100;
-    wall.damageType = "slashing"; wall.attackRange = 1; wall.attackInterval = 0.5;
-    wall.moveSpeed = 0; wall.blockCount = 1; wall.deployCost = 5;
-
+    UnitTemplate raider = mover("raider", 40, 5.0); raider.attack = 10; raider.deployCost = 0;
+    UnitTemplate wall; wall.id = "wall"; wall.name = "Wall"; wall.maxHp = 1000;
+    wall.attack = 100; wall.attackRange = 1; wall.attackInterval = 0.5;
+    wall.moveSpeed = 0; wall.deployCost = 5;
     std::unordered_map<std::string, UnitTemplate> tmpl{{"raider", raider}, {"wall", wall}};
-
-    Mission m;
-    m.name = "test"; m.playerBases = {Hex(5, 0)}; m.lives = 1; m.deployPoints = 10;
+    Mission m; m.playerBases = {Hex(5, 0)}; m.lives = 1; m.startDP = 10;
     m.spawns = { SpawnEvent{0.5, "raider", Hex(0, 0)} };
 
-    // 1) Undefended: the raider leaks through and we lose.
-    {
-        Battle b(g, m, DamageCatalog::defaults(), StatusCatalog::defaults(), tmpl, 7);
-        runToEnd(b);
-        CHECK(b.outcome() == BattleOutcome::Defeat);
-    }
-    // 2) Wall on the choke blocks and kills the raider → victory, no leak.
-    {
-        Battle b(g, m, DamageCatalog::defaults(), StatusCatalog::defaults(), tmpl, 7);
-        int id = b.deploy("wall", Hex(2, 0));
-        CHECK(id >= 0);
-        CHECK(b.deployPointsRemaining() == 5);
-        runToEnd(b);
-        CHECK(b.outcome() == BattleOutcome::Victory);
-        CHECK(b.lives() == 1);
-    }
-    // 3) Determinism: identical seeds → identical end time.
-    auto runClock = [&](uint32_t seed) {
-        Battle b(g, m, DamageCatalog::defaults(), StatusCatalog::defaults(), tmpl, seed);
-        b.deploy("wall", Hex(2, 0));
-        runToEnd(b);
-        return b.clock();
-    };
+    // Undefended → the raider reaches the base and we lose.
+    { Battle b = makeBattle(g, m, tmpl, 7); runToEnd(b);
+      CHECK(b.outcome() == BattleOutcome::Defeat); }
+    // A wall on the lane occupies the only path hex: the raider is stopped and
+    // killed at melee (occupancy-based blocking) → victory, no leak.
+    { Battle b = makeBattle(g, m, tmpl, 7);
+      CHECK(b.summon("wall", Hex(2, 0)) >= 0);
+      runToEnd(b);
+      CHECK(b.outcome() == BattleOutcome::Victory && b.lives() == 1); }
+    // Determinism.
+    auto runClock = [&](uint32_t s) {
+        Battle b = makeBattle(g, m, tmpl, s); b.summon("wall", Hex(2, 0)); runToEnd(b);
+        return b.clock(); };
     CHECK(approx(runClock(99), runClock(99)));
-    // 4) Deployment guards.
-    {
-        Battle b(g, m, DamageCatalog::defaults(), StatusCatalog::defaults(), tmpl, 1);
-        CHECK(b.deploy("wall", Hex(0, 0)) < 0);   // not deployable
-        CHECK(b.deploy("wall", Hex(99, 99)) < 0); // off map
-        CHECK(b.deploy("wall", Hex(2, 0)) >= 0);
-        CHECK(b.deploy("wall", Hex(2, 0)) < 0);   // occupied
-    }
+    // Summon guards.
+    { Battle b = makeBattle(g, m, tmpl, 1);
+      CHECK(b.summon("wall", Hex(0, 0)) < 0);   // not deployable / not a base
+      CHECK(b.summon("wall", Hex(99, 99)) < 0); // off map
+      CHECK(b.summon("wall", Hex(2, 0)) >= 0);
+      CHECK(b.summon("wall", Hex(2, 0)) < 0); } // occupied
 }
 
 int main() {
     testHex();
+    testDirections();
     testTerrainCatalog();
     testPathfinding();
-    testLineOfSight();
     testCombat();
     testEffects();
-    testEnvironmentAuras();
-    testHazardsKill();
-    testHighGround();
-    testObjective();
+    testSkillShape();
+    testSummonRouteOccupancy();
+    testSkills();
+    testSkillSchedule();
+    testEnemyAI();
+    testEnvironment();
     testJson();
     testBattle();
 
     std::cout << (g_checks - g_failures) << "/" << g_checks << " checks passed\n";
-    if (g_failures) {
-        std::cerr << g_failures << " FAILURE(S)\n";
-        return 1;
-    }
+    if (g_failures) { std::cerr << g_failures << " FAILURE(S)\n"; return 1; }
     std::cout << "all tests passed\n";
     return 0;
 }

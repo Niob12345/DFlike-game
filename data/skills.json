@@ -1,0 +1,28 @@
+{
+  "// note": "Skills are player-activated. `shape` cells are authored facing direction 0",
+  "// note2": "(+q = forward); `mult` is the fraction of the caster's attack dealt there,",
+  "// note3": "which a renderer shades darker for harder-hitting cells.",
+  "skills": [
+    {
+      "id": "lance", "name": "Piercing Lance",
+      "spCost": 12, "cooldown": 2.0, "damageType": "piercing",
+      "shape": [ { "q": 1, "r": 0, "mult": 1.2 },
+                 { "q": 2, "r": 0, "mult": 0.8 },
+                 { "q": 3, "r": 0, "mult": 0.8 } ]
+    },
+    {
+      "id": "firestorm", "name": "Firestorm",
+      "spCost": 18, "cooldown": 3.0, "damageType": "fire",
+      "applyEffect": "burning", "groundEffect": "burning", "groundDuration": 4.0,
+      "shape": [ { "q": 1, "r": 0,  "mult": 1.0 },
+                 { "q": 1, "r": -1, "mult": 0.7 },
+                 { "q": 2, "r": -1, "mult": 0.7 } ]
+    },
+    {
+      "id": "smite", "name": "Smite",
+      "spCost": 10, "cooldown": 1.0,
+      "applyEffect": "stunned", "effectDuration": 1.0,
+      "shape": [ { "q": 1, "r": 0, "mult": 1.6 } ]
+    }
+  ]
+}

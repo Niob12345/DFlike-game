@@ -9,6 +9,7 @@
 #include <vector>
 #include <cmath>
 #include <functional>
+#include <limits>
 
 namespace ht {
 
@@ -49,6 +50,51 @@ inline std::vector<Hex> hexNeighbors(const Hex& h) {
     out.reserve(6);
     for (int d = 0; d < 6; ++d) out.push_back(hexNeighbor(h, d));
     return out;
+}
+
+// Direction index (0..5) of the step from `from` to its neighbour `to`, or -1
+// if `to` is not a neighbour. Used to read a unit's facing from its last move.
+inline int hexNeighborDir(const Hex& from, const Hex& to) {
+    const auto& d = hexDirections();
+    Hex delta = to - from;
+    for (int i = 0; i < 6; ++i) if (d[i] == delta) return i;
+    return -1;
+}
+
+// Rotate an axial vector/offset about the origin by `steps` × 60°. Step +1
+// advances to the next direction index, so a shape authored along direction 0
+// can be re-aimed along any facing. Works in cube space.
+inline Hex hexRotate(const Hex& h, int steps) {
+    int x = h.q, z = h.r, y = -x - z;
+    steps = ((steps % 6) + 6) % 6;
+    for (int i = 0; i < steps; ++i) {
+        int nx = -y, ny = -z, nz = -x; // +60° (index +1) in cube space
+        x = nx; y = ny; z = nz;
+    }
+    return Hex(x, z);
+}
+
+// Best-matching direction index (0..5) pointing from `from` toward `to`.
+// Used when the player aims a skill at an arbitrary target hex.
+inline int hexDirectionIndexTo(const Hex& from, const Hex& to) {
+    Hex delta = to - from;
+    if (delta.q == 0 && delta.r == 0) return 0;
+    int dx = delta.q, dz = delta.r, dy = -dx - dz;
+    const auto& dirs = hexDirections();
+    int best = 0; long bestDot = std::numeric_limits<long>::min();
+    for (int i = 0; i < 6; ++i) {
+        int vx = dirs[i].q, vz = dirs[i].r, vy = -vx - vz;
+        long dot = (long)dx * vx + (long)dy * vy + (long)dz * vz;
+        if (dot > bestDot) { bestDot = dot; best = i; }
+    }
+    return best;
+}
+
+// Pixel centre of a hex for a FLAT-TOP layout (flat side down), the orientation
+// the game uses. Provided for the future renderer; `size` is the hex radius.
+inline void hexToPixelFlat(const Hex& h, double size, double& x, double& y) {
+    x = size * (1.5 * h.q);
+    y = size * (1.7320508075688772 * (h.r + h.q / 2.0)); // sqrt(3)
 }
 
 // Manhattan-on-cube distance between two hexes.

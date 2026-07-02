@@ -6,6 +6,7 @@
 #pragma once
 #include "damage.hpp"
 #include "effects.hpp"
+#include "skill.hpp"
 #include "unit.hpp"
 #include "grid.hpp"
 #include "battle.hpp"
@@ -23,6 +24,11 @@ DamageCatalog loadDamageCatalogFile(const std::string& path);
 // to the built-in defaults when the file omits the list.
 StatusCatalog loadStatusCatalog(const JsonValue& root);
 StatusCatalog loadStatusCatalogFile(const std::string& path);
+
+// Parse a skill catalogue from JSON (see data/skills.json). Falls back to the
+// built-in defaults when the file omits the list.
+SkillCatalog loadSkillCatalog(const JsonValue& root);
+SkillCatalog loadSkillCatalogFile(const std::string& path);
 
 // Parse one unit template from a JSON object.
 UnitTemplate loadUnitTemplate(const JsonValue& obj);

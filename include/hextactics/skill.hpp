@@ -1,0 +1,67 @@
+// skill.hpp — player-activated abilities (TЗ §2.4 — active skills).
+//
+// Skills are data-driven and Arknights-like: each declares a *shape* — a set of
+// hex offsets (authored facing direction 0) each with a damage multiplier — and
+// is fired in a chosen direction from the caster's current hex. The per-offset
+// multiplier is what a renderer shades darker for harder-hitting cells (e.g. a
+// 3-hex line that hits 120% / 80% / 80%).
+//
+// Skills are powered by SP, which a unit accumulates over time (the 1-second
+// base tick governs SP gain and cooldowns alike). Only the player casts skills;
+// enemies rely on basic attacks.
+#pragma once
+#include "hex.hpp"
+#include "effects.hpp"
+#include <string>
+#include <vector>
+#include <unordered_map>
+
+namespace ht {
+
+// One cell of a skill's area, relative to the caster, in canonical facing 0.
+struct SkillCell {
+    Hex offset;            // (1,0) = one hex "forward"
+    double multiplier = 1.0; // fraction of the caster's attack dealt here
+};
+
+// Immutable, data-driven definition of a skill.
+struct SkillDef {
+    std::string id;
+    std::string name;
+    double spCost = 10.0;          // SP consumed per cast
+    double cooldown = 1.0;         // seconds before it can fire again
+    std::string damageType = "";   // empty → use the caster's own damage type
+    std::string applyEffect = "";  // optional status applied to those hit
+    double effectDuration = 0.0;   // override duration for the applied effect
+    std::string groundEffect = ""; // optional temporary hex hazard left behind
+    double groundDuration = 0.0;
+    std::vector<SkillCell> shape;  // cells, authored along direction 0
+    std::string display;
+};
+
+// Catalogue of skills, loaded from data.
+class SkillCatalog {
+public:
+    void add(const SkillDef& s) { defs_[s.id] = s; }
+    bool has(const std::string& id) const { return defs_.count(id) > 0; }
+    const SkillDef* find(const std::string& id) const {
+        auto it = defs_.find(id);
+        return it == defs_.end() ? nullptr : &it->second;
+    }
+    const std::unordered_map<std::string, SkillDef>& all() const { return defs_; }
+    static SkillCatalog defaults();
+private:
+    std::unordered_map<std::string, SkillDef> defs_;
+};
+
+// A resolved target cell: an absolute hex plus its damage multiplier. The
+// preview a renderer draws (and what execution iterates) is exactly this list.
+struct SkillTargetCell {
+    Hex hex;
+    double multiplier;
+};
+
+// Resolve a skill's footprint from `origin` aimed along direction index `dir`.
+std::vector<SkillTargetCell> resolveSkillArea(const SkillDef& def, const Hex& origin, int dir);
+
+} // namespace ht
