@@ -179,6 +179,11 @@ UnitTemplate loadUnitTemplate(const JsonValue& o) {
     t.hpRegen = o["hpRegen"].asDouble(0.0);
     t.targetPolicy = targetPolicyFromString(o["targetPolicy"].asString("nearest"));
     t.preferRole = roleFromString(o["preferRole"].asString("support"));
+    for (const auto& p : o["phases"].items())
+        t.phases.push_back(UnitTemplate::Phase{p["atHp"].asDouble(0.5), p["effect"].asString("")});
+    // Phases trigger as HP falls, so keep them ordered by descending threshold.
+    std::sort(t.phases.begin(), t.phases.end(),
+        [](const UnitTemplate::Phase& a, const UnitTemplate::Phase& b){ return a.atHpFraction > b.atHpFraction; });
     return t;
 }
 
@@ -279,6 +284,10 @@ HexGrid loadMap(const JsonValue& root, Mission& mission) {
     mission.dpRegen = m["dpRegen"].asDouble(1.0);
     mission.dpMax = m["dpMax"].asDouble(99.0);
     mission.maxWaypoints = m["maxWaypoints"].asInt(3);
+    mission.objective = objectiveFromString(m["objective"].asString("defend"));
+    mission.surviveTime = m["surviveTime"].asDouble(60.0);
+    mission.holdTime = m["holdTime"].asDouble(20.0);
+    if (m.has("holdAt")) mission.holdAt = loadHex(m["holdAt"]);
 
     // Player bases: explicit list, else every tile marked as a player-base site.
     mission.playerBases.clear();

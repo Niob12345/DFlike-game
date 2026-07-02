@@ -39,6 +39,11 @@ Headless C++17 ядро, отделённое от рендеринга: hex gri
 | **Пробой/стаггер (exposed) и рефлект урона** | статусы `exposed`/`spikes` |
 | **Каст-тайм и телеграфы** (заводка, прерывание станом) | `castTime`, `Unit::castCells` |
 | **Скилы врагов и боссов** (ИИ каста, мультиэлемент) | `updateSkills`, `SkillCell.damageType` |
+| **Матчапы урона/брони** (классы брони → резисты) | `armorClass`, `armor_classes.json` |
+| **Реакции с уроном** (oil+fire → вспышка) | `HexReactionDef.burstDamage` |
+| **Фазы боссов** (порог HP → статус: рефлект/энрейдж) | `UnitTemplate::Phase`, `updatePhases` |
+| **Цели миссий**: defend / survive / hold | `Objective`, `checkOutcome` |
+| **Автобаттлер / Monte-Carlo харнесс** баланса | `hextactics_sandbox sim` |
 | **Редактор скилов** (гекс-сетка, %/эффект на ячейку, экспорт) | `tools/skill_editor.html` |
 | **Редактор карт** (покраска террейна/сайтов, экспорт) | `tools/map_editor.html` |
 | **Тестовая зона** (обстрел скилом, валидация карты) | `apps/sandbox` |

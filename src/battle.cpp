@@ -29,6 +29,12 @@ static void applyFacing(const Unit& atk, const Unit& tgt, Attack& a, Defense& d)
 }
 
 // ---- Mission helpers -------------------------------------------------------
+Objective objectiveFromString(const std::string& s) {
+    if (s == "survive") return Objective::Survive;
+    if (s == "hold")    return Objective::Hold;
+    return Objective::DefendBase;
+}
+
 bool Mission::isBase(const Hex& h) const {
     for (const Hex& b : playerBases) if (b == h) return true;
     return false;
@@ -500,8 +506,37 @@ void Battle::step(double dt) {
     updateCombat(dt);
     updateHexElements(dt);
     decayHexEffects(dt);
+    updatePhases();
+    updateObjective(dt);
     reapDead();
     checkOutcome();
+}
+
+// Boss phases: as HP crosses each threshold (descending), apply the phase's
+// status to the boss (enrage / reflect / …), once each.
+void Battle::updatePhases() {
+    for (auto& u : units_) {
+        if (!u.alive || u.tmpl->phases.empty()) continue;
+        double frac = u.hp / std::max(1.0, u.tmpl->maxHp);
+        while (u.phaseIndex < u.tmpl->phases.size() &&
+               frac <= u.tmpl->phases[u.phaseIndex].atHpFraction) {
+            const auto& ph = u.tmpl->phases[u.phaseIndex];
+            if (!ph.applyStatus.empty())
+                applyStatus(u.statuses, content_.statuses.find(ph.applyStatus), kUseDefDuration);
+            std::ostringstream os; os << u.tmpl->name << " enters a new phase";
+            log(os.str());
+            ++u.phaseIndex;
+        }
+    }
+}
+
+// Hold objective: accrue control time while a defender (and no attacker) sits on
+// the objective hex.
+void Battle::updateObjective(double dt) {
+    if (mission_.objective != Objective::Hold) return;
+    const Unit* occ = unitAt(mission_.holdAt);
+    if (occ && occ->faction == Faction::Defender)
+        holdProgress_ += dt;
 }
 
 void Battle::regenResources(double dt) {
@@ -878,11 +913,22 @@ void Battle::reapDead() {
 
 void Battle::checkOutcome() {
     if (lives_ <= 0) { outcome_ = BattleOutcome::Defeat; return; }
-    bool allSpawned = spawnCursor_ >= mission_.spawns.size();
-    bool anyAttackers = std::any_of(units_.begin(), units_.end(),
-        [](const Unit& u) { return u.alive && u.faction == Faction::Attacker; });
-    if (allSpawned && !anyAttackers && spawnedTotal_ > 0)
-        outcome_ = BattleOutcome::Victory;
+    switch (mission_.objective) {
+        case Objective::Survive:
+            if (clock_ >= mission_.surviveTime) outcome_ = BattleOutcome::Victory;
+            break;
+        case Objective::Hold:
+            if (holdProgress_ >= mission_.holdTime) outcome_ = BattleOutcome::Victory;
+            break;
+        case Objective::DefendBase: default: {
+            bool allSpawned = spawnCursor_ >= mission_.spawns.size();
+            bool anyAttackers = std::any_of(units_.begin(), units_.end(),
+                [](const Unit& u) { return u.alive && u.faction == Faction::Attacker; });
+            if (allSpawned && !anyAttackers && spawnedTotal_ > 0)
+                outcome_ = BattleOutcome::Victory;
+            break;
+        }
+    }
 }
 
 } // namespace ht

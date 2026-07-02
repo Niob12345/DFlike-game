@@ -40,10 +40,23 @@ struct GlobalEffect {
     enum Target { All, Attackers, Defenders } target = All;
 };
 
+// Win condition of a mission (TЗ §2.5 — varied objectives).
+enum class Objective {
+    DefendBase, // clear every wave without the base falling (default)
+    Survive,    // outlast a timer
+    Hold        // control an objective hex for a duration
+};
+Objective objectiveFromString(const std::string& s);
+
 struct Mission {
     std::string name;
     std::vector<Hex> playerBases;
     int lives = 3;
+
+    Objective objective = Objective::DefendBase;
+    double surviveTime = 60.0;  // Survive: seconds to outlast
+    Hex holdAt;                 // Hold: the objective hex
+    double holdTime = 20.0;     // Hold: seconds of control needed
 
     // DP economy (TЗ §6 flow — accumulate DP, then summon from a base).
     double startDP = 10.0;
@@ -125,6 +138,7 @@ public:
     const std::vector<Unit>& units() const { return units_; }
     double clock() const { return clock_; }
     int lives() const { return lives_; }
+    double objectiveProgress() const { return holdProgress_; } // Hold: seconds controlled
     BattleOutcome outcome() const { return outcome_; }
     const Unit* unitAt(const Hex& h) const;
     const std::vector<TempHexEffect>* hexEffectsAt(const Hex& h) const;
@@ -147,6 +161,8 @@ private:
     bool skillReady(const Unit& u, const SkillDef& def) const;
     void beginCast(Unit& u, const SkillDef& def, int dir);
     void decayHexEffects(double dt);
+    void updatePhases();
+    void updateObjective(double dt);
     void reapDead();
     void checkOutcome();
     void log(const std::string& s) { if (onEvent) onEvent(s); }
@@ -187,6 +203,7 @@ private:
     double clock_ = 0.0;
     int lives_ = 0;
     double dp_ = 0.0;
+    double holdProgress_ = 0.0;
     int spawnedTotal_ = 0;
     BattleOutcome outcome_ = BattleOutcome::Ongoing;
 

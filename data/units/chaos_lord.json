@@ -1,9 +1,35 @@
 {
-  "id": "chaos_lord", "name": "Chaos Lord", "role": "special",
-  "maxHp": 2600, "attack": 48, "damageType": "arcane",
-  "armor": 14, "resist": { "fire": 0.3, "ice": 0.3, "arcane": 0.5 },
-  "attackRange": 2, "attackInterval": 1.5, "moveSpeed": 0.7,
-  "deployCost": 0, "detectionRadius": 5,
-  "skills": ["elemental_cross", "quake_slam"],
-  "targetPolicy": "preferRole", "preferRole": "support"
+  "id": "chaos_lord",
+  "name": "Chaos Lord",
+  "role": "special",
+  "maxHp": 2600,
+  "attack": 48,
+  "damageType": "arcane",
+  "armor": 14,
+  "resist": {
+    "fire": 0.3,
+    "ice": 0.3,
+    "arcane": 0.5
+  },
+  "attackRange": 2,
+  "attackInterval": 1.5,
+  "moveSpeed": 0.7,
+  "deployCost": 0,
+  "detectionRadius": 5,
+  "skills": [
+    "elemental_cross",
+    "quake_slam"
+  ],
+  "targetPolicy": "preferRole",
+  "preferRole": "support",
+  "phases": [
+    {
+      "atHp": 0.5,
+      "effect": "spikes"
+    },
+    {
+      "atHp": 0.25,
+      "effect": "rallied"
+    }
+  ]
 }

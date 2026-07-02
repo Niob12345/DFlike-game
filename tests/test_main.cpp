@@ -503,6 +503,59 @@ static void testArchetypes() {
     }
 }
 
+// --- boss phases: a threshold applies a status to the boss ------------------
+static void testBossPhases() {
+    HexGrid g = rectGrid(3, 1);
+    g.setTile(Hex(1, 0), "plain", /*deployable=*/true);
+    // A boss that gains reflect ("spikes") once it drops below half HP.
+    UnitTemplate boss; boss.id="boss"; boss.name="Boss"; boss.maxHp=100; boss.attack=0;
+    boss.attackRange=1; boss.moveSpeed=0;
+    boss.phases = { UnitTemplate::Phase{0.5, "spikes"} };
+    // A player attacker that whittles the boss down.
+    UnitTemplate dps; dps.id="dps"; dps.name="Dps"; dps.maxHp=100; dps.attack=15;
+    dps.attackRange=1; dps.attackInterval=0.4; dps.moveSpeed=0; dps.deployCost=0;
+    Mission m; m.playerBases={Hex(2,0)}; m.lives=99; m.startDP=0;
+    m.spawns = { SpawnEvent{0.0, "boss", Hex(0, 0), {}} }; // boss at (0,0)... needs adjacency
+    // Put the dps adjacent to the boss's spawn: spawn boss at (0,0), dps at (1,0)? boss goal is base.
+    // Keep boss stationary (moveSpeed 0) at (0,0); dps summoned at (1,0) adjacent.
+    Battle b = makeBattle(g, m, {{"boss",boss},{"dps",dps}}, 1);
+    b.update(1.0/30.0); // spawn boss
+    b.summon("dps", Hex(1, 0));
+    bool spiked = false;
+    for (int i=0;i<400 && b.outcome()==BattleOutcome::Ongoing;i++){
+        b.update(1.0/30.0);
+        for (auto& u : b.units()) if (std::string(u.tmpl->name)=="Boss" && u.reflectFraction() > 0.0) spiked = true;
+    }
+    CHECK(spiked); // the boss entered its reflect phase below half HP
+}
+
+// --- mission objectives: survive and hold -----------------------------------
+static void testObjectives() {
+    // Survive: victory when the timer elapses with lives intact (no spawns).
+    {
+        HexGrid g = rectGrid(3, 1);
+        Mission m; m.playerBases = {Hex(2, 0)}; m.lives = 1;
+        m.objective = Objective::Survive; m.surviveTime = 1.0;
+        Battle b = makeBattle(g, m, {}, 1);
+        for (int i = 0; i < 40 && b.outcome() == BattleOutcome::Ongoing; ++i) b.update(1.0 / 30.0);
+        CHECK(b.outcome() == BattleOutcome::Victory);
+        CHECK(b.clock() >= 1.0);
+    }
+    // Hold: victory after controlling the objective hex long enough.
+    {
+        HexGrid g = rectGrid(3, 1);
+        g.setTile(Hex(1, 0), "plain", /*deployable=*/true);
+        UnitTemplate holder = mover("h", 100, 0.0); holder.deployCost = 0;
+        Mission m; m.playerBases = {Hex(2, 0)}; m.lives = 1;
+        m.objective = Objective::Hold; m.holdAt = Hex(1, 0); m.holdTime = 1.0;
+        Battle b = makeBattle(g, m, {{"h", holder}}, 1);
+        b.summon("h", Hex(1, 0)); // stand on the objective
+        for (int i = 0; i < 60 && b.outcome() == BattleOutcome::Ongoing; ++i) b.update(1.0 / 30.0);
+        CHECK(b.outcome() == BattleOutcome::Victory);
+        CHECK(b.objectiveProgress() >= 1.0);
+    }
+}
+
 // --- TD fixed route: an attacker follows its authored path -------------------
 static void testAttackerPath() {
     HexGrid g = rectGrid(5, 3);
@@ -845,6 +898,8 @@ int main() {
     testReactionBurstAndArmor();
     testArchetypes();
     testAttackerPath();
+    testObjectives();
+    testBossPhases();
     testCasting();
     testEnemySkills();
     testTargeting();

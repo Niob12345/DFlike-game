@@ -30,6 +30,7 @@ jobs:
           ./build/hextactics_sandbox skill lance 3 100
           ./build/hextactics_sandbox skill firestorm 0 100
           ./build/hextactics_sandbox map data/maps/verge_pass.json
+          ./build/hextactics_sandbox sim data/maps/verge_pass.json 10
 
       - name: Smoke-run unified app
         run: |

@@ -16,6 +16,9 @@
 #include <iostream>
 #include <iomanip>
 #include <map>
+#include <vector>
+#include <algorithm>
+#include <cstdint>
 #include <string>
 
 using namespace ht;
@@ -110,6 +113,52 @@ static int cmdSkill(const std::string& dataDir, const std::string& id, int dir, 
     return 0;
 }
 
+// A simple deterministic "standard defence": summon affordable player units on
+// deployable hexes, cycling through the roster. Used by the balance harness.
+static void autoDefend(Battle& b, const std::unordered_map<std::string, UnitTemplate>& templates) {
+    std::vector<std::string> squad;
+    for (const auto& kv : templates)
+        if (kv.second.deployCost > 0) squad.push_back(kv.first);
+    std::sort(squad.begin(), squad.end());
+    if (squad.empty()) return;
+    std::vector<Hex> spots;
+    for (const auto& kv : b.grid().tiles()) if (kv.second.deployable) spots.push_back(kv.first);
+    std::sort(spots.begin(), spots.end(), [](const Hex& a, const Hex& c){
+        return a.q != c.q ? a.q < c.q : a.r < c.r; });
+    size_t si = 0;
+    for (const Hex& h : spots) { if (b.summon(squad[si % squad.size()], h) >= 0) ++si; }
+}
+
+// Monte-Carlo balance harness: run the same scripted defence across many seeds
+// and report the outcome spread (TЗ — tunable, measurable difficulty).
+static int cmdSim(const std::string& dataDir, const std::string& file, int trials) {
+    Content content = loadContent(dataDir);
+    auto templates  = loadUnits(dataDir);
+    Mission mission;
+    HexGrid gridTmpl = loadMapFile(file, mission);
+
+    int wins = 0; double sumLives = 0, sumTime = 0; int minLives = 1<<30, maxLives = -1;
+    for (int seed = 0; seed < trials; ++seed) {
+        HexGrid g = gridTmpl;
+        Battle b(std::move(g), mission, content, templates, (uint32_t)(seed + 1));
+        autoDefend(b, templates);
+        int guard = 0;
+        while (b.outcome() == BattleOutcome::Ongoing && guard++ < 200000) b.update(1.0 / 30.0);
+        if (b.outcome() == BattleOutcome::Victory) ++wins;
+        sumLives += b.lives(); sumTime += b.clock();
+        minLives = std::min(minLives, b.lives()); maxLives = std::max(maxLives, b.lives());
+    }
+    std::cout << "=== balance sim: " << mission.name << "  (" << trials << " trials) ===\n";
+    std::cout << "win rate : " << (100.0 * wins / trials) << "%  (" << wins << "/" << trials << ")\n";
+    std::cout << "avg lives left: " << (sumLives / trials) << "  [min " << minLives << ", max " << maxLives << "]\n";
+    std::cout << "avg battle time: " << (sumTime / trials) << "s\n";
+    double wr = 100.0 * wins / trials;
+    std::cout << "verdict : " << (wr > 95 ? "TRIVIAL — enemies too weak"
+                               : wr < 5 ? "IMPOSSIBLE — defence can't cope"
+                               : "playable spread") << "\n";
+    return 0;
+}
+
 static int cmdMap(const std::string& dataDir, const std::string& file) {
     (void)dataDir;
     Mission mission;
@@ -159,7 +208,8 @@ int main(int argc, char** argv) {
         std::cerr << "usage:\n"
                   << "  sandbox skills\n"
                   << "  sandbox skill <id> [dir 0..5] [casterAttack]\n"
-                  << "  sandbox map <file.json>\n";
+                  << "  sandbox map <file.json>\n"
+                  << "  sandbox sim <file.json> [trials]   Monte-Carlo balance harness\n";
         return 1;
     }
     try {
@@ -174,6 +224,11 @@ int main(int argc, char** argv) {
         if (cmd == "map") {
             if (argc < 3) { std::cerr << "map file required\n"; return 1; }
             return cmdMap(dataDir, argv[2]);
+        }
+        if (cmd == "sim") {
+            if (argc < 3) { std::cerr << "sim <map> [trials]\n"; return 1; }
+            int trials = (argc > 3) ? std::max(1, std::stoi(argv[3])) : 50;
+            return cmdSim(dataDir, argv[2], trials);
         }
         std::cerr << "unknown command: " << cmd << "\n";
         return 1;

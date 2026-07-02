@@ -71,6 +71,11 @@ struct UnitTemplate {
     // Targeting behaviour.
     TargetPolicy targetPolicy = TargetPolicy::Nearest;
     Role preferRole = Role::Support; // used when targetPolicy == PreferRole
+
+    // Boss phases (TЗ §2.5): when HP falls to a fraction, apply a status to self
+    // (enrage, reflect, …). Stored descending by threshold; triggered in order.
+    struct Phase { double atHpFraction = 0.5; std::string applyStatus; };
+    std::vector<Phase> phases;
 };
 
 // A queued skill activation. The player either casts immediately from the unit's
@@ -125,6 +130,7 @@ struct Unit {
     AIState ai = AIState::Advance;
     int aggroTarget = -1;       // id of the player unit being chased, or -1
     size_t wpCursor = 0;        // attacker: index into a fixed TD route
+    size_t phaseIndex = 0;      // next boss phase to trigger
 
     // Active buffs / debuffs / DoTs imposed by skills, tiles or weather.
     std::vector<ActiveStatus> statuses;
