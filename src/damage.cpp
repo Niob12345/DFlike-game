@@ -33,8 +33,12 @@ HitResult resolveAttack(const DamageCatalog& cat, const Attack& atk,
                         const Defense& def, std::mt19937& rng) {
     HitResult res;
 
+    // Facing scales the defender's ability to react: a frontal attack meets full
+    // dodge/block, a flank meets less, a strike from directly behind meets none.
+    double face = std::min(1.0, std::max(0.0, def.defenseFactor));
+
     // Dodge negates the hit entirely.
-    if (def.dodgeChance > 0.0 && rollUnit(rng) < def.dodgeChance) {
+    if (def.dodgeChance > 0.0 && rollUnit(rng) < def.dodgeChance * face) {
         res.dodged = true;
         return res;
     }
@@ -62,15 +66,18 @@ HitResult resolveAttack(const DamageCatalog& cat, const Attack& atk,
         dmg *= (1.0 - r);
     }
 
-    // Block lands after mitigation, as a flat reduction.
-    if (def.blockChance > 0.0 && rollUnit(rng) < def.blockChance) {
+    // Block lands after mitigation, as a flat reduction (also scaled by facing).
+    if (def.blockChance > 0.0 && rollUnit(rng) < def.blockChance * face) {
         res.blocked = true;
         dmg = std::max(0.0, dmg - def.blockAmount);
     }
 
-    // Terrain cover applies last, as a multiplicative reduction.
+    // Terrain cover applies as a multiplicative reduction.
     double cover = std::min(0.95, std::max(0.0, def.coverReduction));
     dmg *= (1.0 - cover);
+
+    // Flank/rear strikes hit harder.
+    dmg *= std::max(1.0, atk.flankMultiplier);
 
     res.damage = std::max(0.0, dmg);
     return res;

@@ -138,6 +138,32 @@ static void testCombat() {
     CHECK(resolveAttack(cat, a, dodge, rng).dodged);
 }
 
+// --- facing: front/flank/rear/back defence and flank damage -----------------
+static void testFacing() {
+    // Angle buckets: 0 ahead, 1 near flank, 2 rear flank, 3 directly behind.
+    CHECK(hexFacingDiff(0, 0) == 0);
+    CHECK(hexFacingDiff(0, 1) == 1);
+    CHECK(hexFacingDiff(0, 2) == 2);
+    CHECK(hexFacingDiff(0, 3) == 3);
+    CHECK(hexFacingDiff(0, 5) == 1); // symmetric the other way
+    CHECK(hexFacingDiff(2, 5) == 3);
+
+    DamageCatalog cat = DamageCatalog::defaults();
+    std::mt19937 rng(1);
+    Attack a; a.amount = 100; a.type = "slashing";
+
+    // A guaranteed dodge holds only from the front; it fails from behind.
+    Defense front; front.dodgeChance = 1.0; front.defenseFactor = 1.0;
+    CHECK(resolveAttack(cat, a, front, rng).dodged);
+    Defense back; back.dodgeChance = 1.0; back.defenseFactor = 0.0;
+    CHECK(!resolveAttack(cat, a, back, rng).dodged);
+
+    // Flank/rear strikes deal bonus damage (no dodge/block to interfere).
+    Attack rear = a; rear.flankMultiplier = 1.30;
+    Defense none;
+    CHECK(approx(resolveAttack(cat, rear, none, rng).damage, 130.0));
+}
+
 // --- status effects ---------------------------------------------------------
 static void testEffects() {
     StatusCatalog cat = StatusCatalog::defaults();
@@ -268,6 +294,36 @@ static void testSkillSchedule() {
     for (auto& u : b.units()) if (u.faction == Faction::Attacker) d = &u;
     // The dummy at (4,0) should have taken the 0.8× lance hit as the caster passed (2,0).
     CHECK(d && d->hp < hp0);
+}
+
+// --- per-cell skill effect (authored in the skill editor) -------------------
+static void testSkillCellEffect() {
+    HexGrid g = rectGrid(4, 1);
+    g.setTile(Hex(0, 0), "plain", /*deployable=*/true);
+
+    // A skill whose single forward cell also stuns whoever it hits.
+    SkillDef bolt; bolt.id = "bolt"; bolt.name = "Bolt"; bolt.spCost = 0; bolt.cooldown = 0;
+    bolt.damageType = "arcane";
+    bolt.shape = { SkillCell{Hex(1, 0), 1.0, "stunned"} };
+    SkillCatalog sc; sc.add(bolt);
+
+    UnitTemplate caster; caster.id = "c"; caster.name = "C"; caster.maxHp = 100;
+    caster.attack = 20; caster.attackRange = 0; caster.attackInterval = 1e9;
+    caster.moveSpeed = 0; caster.deployCost = 0; caster.skills = {"bolt"};
+    caster.spMax = 100; caster.spStart = 100;
+    UnitTemplate dummy = mover("d", 1000, 0.0); dummy.attack = 0;
+
+    Mission m; m.playerBases = {Hex(3, 0)}; m.lives = 99; m.startDP = 0;
+    m.spawns = { SpawnEvent{0.0, "d", Hex(1, 0)} };
+    Battle b(std::move(g), m, DamageCatalog::defaults(), StatusCatalog::defaults(),
+             sc, {{"c", caster}, {"d", dummy}}, 1);
+    int cid = b.summon("c", Hex(0, 0));
+    b.update(1.0 / 30.0);
+    CHECK(b.castSkill(cid, "bolt", 0));
+    b.update(1.0 / 30.0);
+    const Unit* d = nullptr;
+    for (auto& u : b.units()) if (u.faction == Faction::Attacker) d = &u;
+    CHECK(d && d->hp < 1000.0 && d->stunned()); // took damage and the per-cell stun
 }
 
 // --- enemy AI: detection chase + retaliation --------------------------------
@@ -419,11 +475,13 @@ int main() {
     testTerrainCatalog();
     testPathfinding();
     testCombat();
+    testFacing();
     testEffects();
     testSkillShape();
     testSummonRouteOccupancy();
     testSkills();
     testSkillSchedule();
+    testSkillCellEffect();
     testEnemyAI();
     testEnvironment();
     testJson();

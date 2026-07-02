@@ -13,6 +13,21 @@ namespace ht {
 static constexpr double kFixedStep = 1.0 / 30.0;
 static constexpr double kAuraRefresh = 0.25;
 
+// Facing model (TЗ): how well a defender resists depends on where the hit lands
+// relative to where it looks — front full, near flank reduced, rear little,
+// back none — and flank/rear strikes deal bonus damage.
+static const double kDefenseByFacing[4] = {1.00, 0.70, 0.30, 0.00};
+static const double kFlankDamageByFacing[4] = {1.00, 1.00, 1.15, 1.30};
+
+// Fill the facing-derived fields of an attack/defence pair for `atk` striking
+// `tgt`, from the direction the attacker actually stands in.
+static void applyFacing(const Unit& atk, const Unit& tgt, Attack& a, Defense& d) {
+    int fromDir = hexDirectionIndexTo(tgt.pos, atk.pos);
+    int diff = hexFacingDiff(tgt.facing, fromDir); // 0 front .. 3 back
+    d.defenseFactor = kDefenseByFacing[diff];
+    a.flankMultiplier = kFlankDamageByFacing[diff];
+}
+
 // ---- Mission helpers -------------------------------------------------------
 bool Mission::isBase(const Hex& h) const {
     for (const Hex& b : playerBases) if (b == h) return true;
@@ -178,6 +193,7 @@ bool Battle::castSkill(int unitId, const std::string& skillId, int dir) {
 void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
     caster.sp -= def.spCost;
     caster.skillCooldown[def.id] = def.cooldown;
+    caster.facing = ((dir % 6) + 6) % 6; // the unit turns to aim the skill
     std::string dtype = def.damageType.empty() ? caster.tmpl->damageType : def.damageType;
 
     std::ostringstream os;
@@ -198,11 +214,15 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
         a.penetration = caster.tmpl->penetration;
         a.critChance = caster.tmpl->critChance;
         a.critMultiplier = caster.tmpl->critMultiplier;
-        HitResult hit = resolveAttack(catalog_, a, target->makeDefense(grid_.cover(target->pos)), rng_);
+        Defense d = target->makeDefense(grid_.cover(target->pos));
+        applyFacing(caster, *target, a, d);
+        HitResult hit = resolveAttack(catalog_, a, d, rng_);
         target->hp -= hit.damage;
         if (!def.applyEffect.empty())
             applyStatus(target->statuses, statuses_.find(def.applyEffect),
                         def.effectDuration > 0.0 ? def.effectDuration : kUseDefDuration);
+        if (!cell.effect.empty()) // per-cell buff/debuff authored in the editor
+            applyStatus(target->statuses, statuses_.find(cell.effect), kUseDefDuration);
         if (target->faction == Faction::Attacker) damageEnemyFromPlayer(*target, caster.id);
 
         std::ostringstream os2;
@@ -508,15 +528,21 @@ void Battle::updateCombat(double dt) {
     for (auto& u : units_) {
         if (!u.alive || u.stunned()) continue;
         if (u.attackCooldown > 0.0) u.attackCooldown -= dt;
-        if (u.attackCooldown > 0.0) continue;
 
         int targetId = nearestEnemyInRange(u);
         if (targetId < 0) continue;
         Unit* target = findUnit(targetId);
         if (!target) continue;
 
-        HitResult hit = resolveAttack(catalog_, u.makeAttack(),
-                                      target->makeDefense(grid_.cover(target->pos)), rng_);
+        // Turn to face what we fight (so incoming hits read from our front).
+        int fd = hexDirectionIndexTo(u.pos, target->pos);
+        u.facing = fd;
+        if (u.attackCooldown > 0.0) continue;
+
+        Attack a = u.makeAttack();
+        Defense d = target->makeDefense(grid_.cover(target->pos));
+        applyFacing(u, *target, a, d);
+        HitResult hit = resolveAttack(catalog_, a, d, rng_);
         target->hp -= hit.damage;
         u.attackCooldown = u.tmpl->attackInterval;
         if (u.faction == Faction::Defender && target->faction == Faction::Attacker)

@@ -23,3 +23,9 @@ jobs:
 
       - name: Smoke-run demo
         run: ./build/hextactics_demo data
+
+      - name: Smoke-run sandbox (skill + map validation)
+        run: |
+          ./build/hextactics_sandbox skills
+          ./build/hextactics_sandbox skill lance 3 100
+          ./build/hextactics_sandbox map data/maps/verge_pass.json

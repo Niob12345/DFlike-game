@@ -40,6 +40,7 @@ struct Attack {
     double penetration = 0.0;     // flat armour/resist ignored
     double critChance = 0.0;      // 0..1
     double critMultiplier = 1.5;
+    double flankMultiplier = 1.0; // >1 when striking a target's flank/rear
 };
 
 // The defending side of a single hit.
@@ -50,6 +51,7 @@ struct Defense {
     double blockChance = 0.0;                              // 0..1
     double blockAmount = 0.0;                              // flat reduction when a block lands
     double coverReduction = 0.0;                           // 0..1 from terrain cover
+    double defenseFactor = 1.0;                            // scales dodge/block by facing (0 = struck from behind)
 };
 
 // Outcome of resolving one attack against one defender.

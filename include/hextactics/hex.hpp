@@ -90,6 +90,14 @@ inline int hexDirectionIndexTo(const Hex& from, const Hex& to) {
     return best;
 }
 
+// How far (0..3 sixty-degree steps) an incoming direction `dir` is from where a
+// unit is `facing`: 0 = dead ahead, 1 = near flank, 2 = rear flank, 3 = directly
+// behind. Drives the facing-based hit/dodge/block model.
+inline int hexFacingDiff(int facing, int dir) {
+    int d = (((facing - dir) % 6) + 6) % 6;
+    return std::min(d, 6 - d);
+}
+
 // Pixel centre of a hex for a FLAT-TOP layout (flat side down), the orientation
 // the game uses. Provided for the future renderer; `size` is the hex radius.
 inline void hexToPixelFlat(const Hex& h, double size, double& x, double& y) {

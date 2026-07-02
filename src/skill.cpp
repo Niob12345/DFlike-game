@@ -6,7 +6,7 @@ std::vector<SkillTargetCell> resolveSkillArea(const SkillDef& def, const Hex& or
     std::vector<SkillTargetCell> out;
     out.reserve(def.shape.size());
     for (const auto& cell : def.shape)
-        out.push_back({origin + hexRotate(cell.offset, dir), cell.multiplier});
+        out.push_back({origin + hexRotate(cell.offset, dir), cell.multiplier, cell.effect});
     return out;
 }
 
@@ -19,7 +19,7 @@ SkillCatalog SkillCatalog::defaults() {
         SkillDef s;
         s.id = "lance"; s.name = "Piercing Lance"; s.display = "Piercing Lance";
         s.spCost = 12; s.cooldown = 2.0; s.damageType = "piercing";
-        s.shape = { {Hex(1,0), 1.2}, {Hex(2,0), 0.8}, {Hex(3,0), 0.8} };
+        s.shape = { {Hex(1,0), 1.2, ""}, {Hex(2,0), 0.8, ""}, {Hex(3,0), 0.8, ""} };
         c.add(s);
     }
     // Firestorm: the forward hex plus its flanks, leaves burning ground.
@@ -28,7 +28,7 @@ SkillCatalog SkillCatalog::defaults() {
         s.id = "firestorm"; s.name = "Firestorm"; s.display = "Firestorm";
         s.spCost = 18; s.cooldown = 3.0; s.damageType = "fire";
         s.applyEffect = "burning"; s.groundEffect = "burning"; s.groundDuration = 4.0;
-        s.shape = { {Hex(1,0), 1.0}, {Hex(1,-1), 0.7}, {Hex(2,-1), 0.7} };
+        s.shape = { {Hex(1,0), 1.0, ""}, {Hex(1,-1), 0.7, ""}, {Hex(2,-1), 0.7, ""} };
         c.add(s);
     }
     // Smite: a single heavy strike on the hex ahead.
@@ -37,7 +37,7 @@ SkillCatalog SkillCatalog::defaults() {
         s.id = "smite"; s.name = "Smite"; s.display = "Smite";
         s.spCost = 10; s.cooldown = 1.0; s.damageType = "";
         s.applyEffect = "stunned"; s.effectDuration = 1.0;
-        s.shape = { {Hex(1,0), 1.6} };
+        s.shape = { {Hex(1,0), 1.6, ""} };
         c.add(s);
     }
     return c;

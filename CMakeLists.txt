@@ -32,6 +32,10 @@ target_include_directories(hextactics_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/in
 add_executable(hextactics_demo apps/demo/main.cpp)
 target_link_libraries(hextactics_demo PRIVATE hextactics_core)
 
+# --- sandbox / test zone for authored skills and maps -----------------------
+add_executable(hextactics_sandbox apps/sandbox/main.cpp)
+target_link_libraries(hextactics_sandbox PRIVATE hextactics_core)
+
 # --- tests ------------------------------------------------------------------
 enable_testing()
 add_executable(hextactics_tests tests/test_main.cpp)

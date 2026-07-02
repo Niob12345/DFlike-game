@@ -20,8 +20,9 @@ namespace ht {
 
 // One cell of a skill's area, relative to the caster, in canonical facing 0.
 struct SkillCell {
-    Hex offset;            // (1,0) = one hex "forward"
+    Hex offset;              // (1,0) = one hex "forward"
     double multiplier = 1.0; // fraction of the caster's attack dealt here
+    std::string effect;      // optional status applied to whoever stands here
 };
 
 // Immutable, data-driven definition of a skill.
@@ -59,6 +60,7 @@ private:
 struct SkillTargetCell {
     Hex hex;
     double multiplier;
+    std::string effect;
 };
 
 // Resolve a skill's footprint from `origin` aimed along direction index `dir`.

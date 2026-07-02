@@ -66,7 +66,8 @@ SkillCatalog loadSkillCatalog(const JsonValue& root) {
         s.groundDuration = e["groundDuration"].asDouble(0.0);
         for (const auto& c : e["shape"].items())
             s.shape.push_back(SkillCell{Hex(c["q"].asInt(), c["r"].asInt()),
-                                        c["mult"].asDouble(1.0)});
+                                        c["mult"].asDouble(1.0),
+                                        c["effect"].asString("")});
         cat.add(s);
     }
     return cat;

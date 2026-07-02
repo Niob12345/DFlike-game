@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hex Tactics — Map Generator</title>
+<style>
+  :root { --bg:#12151c; --panel:#1b202b; --ink:#e7ecf3; --muted:#8a94a6;
+          --line:#2a3140; --accent:#f0a44b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 system-ui,sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:12px 18px; border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:16px; } header p { margin:4px 0 0; color:var(--muted); font-size:12px; }
+  .wrap { display:flex; flex-wrap:wrap; gap:18px; padding:18px; align-items:flex-start; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .grid-panel { flex:2 1 520px; min-width:340px; } .side { flex:1 1 300px; min-width:280px; }
+  svg { width:100%; height:auto; display:block; touch-action:none; }
+  polygon { stroke:#0c0f15; stroke-width:1; cursor:crosshair; }
+  .lbl { fill:#fff; font-size:9px; pointer-events:none; text-anchor:middle; font-weight:700; }
+  label { display:block; margin:8px 0 2px; color:var(--muted); font-size:12px; }
+  input, select, textarea { width:100%; background:#0f131b; color:var(--ink);
+    border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; }
+  .row { display:flex; gap:8px; } .row>div { flex:1; }
+  button { background:var(--accent); color:#1a1206; border:0; border-radius:6px; padding:8px 12px;
+    font-weight:600; cursor:pointer; margin-top:8px; } button.ghost { background:#28303e; color:var(--ink); }
+  .swatch { display:inline-flex; align-items:center; gap:6px; padding:5px 8px; margin:3px;
+    border:2px solid transparent; border-radius:6px; cursor:pointer; background:#0f131b; font-size:12px; }
+  .swatch.sel { border-color:var(--accent); }
+  .chip { width:14px; height:14px; border-radius:3px; display:inline-block; }
+  .tabs button { margin:0 4px 0 0; }
+  table { width:100%; border-collapse:collapse; margin-top:6px; font-size:12px; }
+  th,td { border-bottom:1px solid var(--line); padding:3px 5px; } td input,td select { padding:3px; }
+  textarea { height:160px; font-family:ui-monospace,monospace; font-size:12px; }
+  .hint { color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Hex Tactics — Map Generator</h1>
+  <p>Paint terrain, sites and deploy zones; add spawns and mission settings.
+     Export produces the map JSON the engine loads. Click-drag to paint.</p>
+</header>
+
+<div class="wrap">
+  <div class="panel grid-panel">
+    <div class="row">
+      <div><label>width</label><input id="W" type="number" min="4" max="24" value="11"></div>
+      <div><label>height</label><input id="H" type="number" min="4" max="24" value="11"></div>
+      <div style="flex:2"><label>&nbsp;</label><button class="ghost" id="resize" style="width:100%">Resize (clears)</button></div>
+    </div>
+    <div class="tabs" style="margin-top:6px">
+      <button class="ghost" data-mode="terrain">Terrain</button>
+      <button class="ghost" data-mode="site">Site</button>
+      <button class="ghost" data-mode="deploy">Deployable</button>
+    </div>
+    <div id="palette" style="margin-top:6px"></div>
+    <div id="board"></div>
+    <p class="hint">Legend on tiles: E enemy base, ★ player base, ? objective, · deployable.</p>
+  </div>
+
+  <div class="panel side">
+    <label>map name</label><input id="mapName" value="New Map">
+    <div class="row">
+      <div><label>lives</label><input id="lives" type="number" value="3"></div>
+      <div><label>maxWaypoints</label><input id="maxWp" type="number" value="3"></div>
+    </div>
+    <div class="row">
+      <div><label>startDP</label><input id="startDP" type="number" value="20"></div>
+      <div><label>dpRegen</label><input id="dpRegen" type="number" step="0.5" value="1.5"></div>
+      <div><label>dpMax</label><input id="dpMax" type="number" value="60"></div>
+    </div>
+
+    <label>Global effects (weather)</label>
+    <table id="globals"><thead><tr><th>effect</th><th>target</th><th></th></tr></thead><tbody></tbody></table>
+    <button class="ghost" id="addGlobal">+ weather</button>
+
+    <label>Spawns</label>
+    <table id="spawns"><thead><tr><th>t</th><th>unit</th><th>q</th><th>r</th><th></th></tr></thead><tbody></tbody></table>
+    <button class="ghost" id="addSpawn">+ spawn</button>
+
+    <div class="row">
+      <button id="btnExport">Export JSON</button>
+      <button class="ghost" id="btnCopy">Copy</button>
+      <button class="ghost" id="btnDownload">Download</button>
+      <button class="ghost" id="btnImport">Import ↴</button>
+    </div>
+    <textarea id="json" spellcheck="false"></textarea>
+  </div>
+</div>
+
+<script>
+const TERR = {
+  plain:"#2f3a4d", forest:"#2f6b3a", mountain:"#6b6f7a", highground:"#8a7f4a",
+  water:"#2f5f8a", ice:"#6aa6c8", lava:"#b1462f", sanctum:"#9a6fd0",
+  hole:"#0b0d12", obstacle:"#454b57"
+};
+const SITES = ["none","playerBase","enemyBase","neutralObjective"];
+const EFFECTS = ["burning","poisoned","regen","chilled","mired","rallied","weakened","stunned"];
+const SIZE=22, SQRT3=Math.sqrt(3);
+const $ = id=>document.getElementById(id);
+let W=11,H=11;
+const tiles=new Map(); // "q,r" -> {terrain,deployable,site}
+let brush={mode:"terrain", terrain:"plain", site:"playerBase"};
+let painting=false;
+
+function key(q,r){return q+","+r;}
+function initTiles(){ tiles.clear();
+  for(let q=0;q<W;q++)for(let r=0;r<H;r++) tiles.set(key(q,r),{terrain:"plain",deployable:false,site:"none"}); }
+function px(q,r){ return [SIZE*1.5*q, SIZE*SQRT3*(r+q/2)]; }
+function corners(cx,cy){ let p=[]; for(let i=0;i<6;i++){ const a=Math.PI/180*(60*i);
+  p.push((cx+SIZE*Math.cos(a)).toFixed(1)+","+(cy+SIZE*Math.sin(a)).toFixed(1)); } return p.join(" "); }
+
+function palette(){
+  const box=$("palette"); box.innerHTML="";
+  if(brush.mode==="terrain"){
+    for(const t in TERR){ const s=document.createElement("span");
+      s.className="swatch"+(brush.terrain===t?" sel":"");
+      s.innerHTML=`<span class="chip" style="background:${TERR[t]}"></span>${t}`;
+      s.onclick=()=>{brush.terrain=t; palette();}; box.appendChild(s); }
+  } else if(brush.mode==="site"){
+    for(const s0 of SITES){ const s=document.createElement("span");
+      s.className="swatch"+(brush.site===s0?" sel":""); s.textContent=s0;
+      s.onclick=()=>{brush.site=s0; palette();}; box.appendChild(s); }
+  } else { box.innerHTML=`<span class="hint">Click tiles to toggle "can summon here".</span>`; }
+}
+
+function paint(q,r){ const t=tiles.get(key(q,r)); if(!t) return;
+  if(brush.mode==="terrain") t.terrain=brush.terrain;
+  else if(brush.mode==="site") t.site=brush.site;
+  else t.deployable=!t.deployable;
+  draw();
+}
+
+function draw(){
+  let minx=1e9,miny=1e9,maxx=-1e9,maxy=-1e9; const cs=[];
+  for(let q=0;q<W;q++)for(let r=0;r<H;r++){ const [x,y]=px(q,r); cs.push([q,r,x,y]);
+    minx=Math.min(minx,x-SIZE);maxx=Math.max(maxx,x+SIZE);miny=Math.min(miny,y-SIZE);maxy=Math.max(maxy,y+SIZE);}
+  let svg=`<svg viewBox="${minx} ${miny} ${maxx-minx} ${maxy-miny}">`;
+  for(const [q,r,x,y] of cs){ const t=tiles.get(key(q,r));
+    svg+=`<polygon points="${corners(x,y)}" fill="${TERR[t.terrain]}" data-q="${q}" data-r="${r}"/>`;
+    let m = t.site==="enemyBase"?"E": t.site==="playerBase"?"★": t.site==="neutralObjective"?"?": (t.deployable?"·":"");
+    if(m) svg+=`<text class="lbl" x="${x}" y="${y+3}">${m}</text>`;
+    else if(t.deployable) svg+=`<text class="lbl" x="${x}" y="${y+3}">·</text>`;
+  }
+  svg+="</svg>"; $("board").innerHTML=svg;
+  const b=$("board").querySelector("svg");
+  const hit=e=>{ const el=document.elementFromPoint(e.clientX,e.clientY);
+    if(el&&el.tagName==="polygon") paint(+el.dataset.q,+el.dataset.r); };
+  b.addEventListener("pointerdown",e=>{painting=true; hit(e);});
+  b.addEventListener("pointermove",e=>{ if(painting) hit(e); });
+  window.addEventListener("pointerup",()=>painting=false);
+}
+
+// mission side tables
+function addGlobalRow(effect="chilled",target="attackers"){
+  const tb=$("globals").querySelector("tbody"); const tr=document.createElement("tr");
+  const eo=EFFECTS.map(e=>`<option ${e===effect?"selected":""}>${e}</option>`).join("");
+  const to=["all","attackers","defenders"].map(t=>`<option ${t===target?"selected":""}>${t}</option>`).join("");
+  tr.innerHTML=`<td><select>${eo}</select></td><td><select>${to}</select></td>
+    <td><button class="ghost" style="margin:0;padding:2px 8px">✕</button></td>`;
+  tr.querySelector("button").onclick=()=>tr.remove(); tb.appendChild(tr);
+}
+function addSpawnRow(t=1,unit="raider",q=0,r=5){
+  const tb=$("spawns").querySelector("tbody"); const tr=document.createElement("tr");
+  tr.innerHTML=`<td><input type="number" step="0.5" value="${t}" style="width:52px"></td>
+    <td><input value="${unit}" style="width:80px"></td>
+    <td><input type="number" value="${q}" style="width:48px"></td>
+    <td><input type="number" value="${r}" style="width:48px"></td>
+    <td><button class="ghost" style="margin:0;padding:2px 8px">✕</button></td>`;
+  tr.querySelector("button").onclick=()=>tr.remove(); tb.appendChild(tr);
+}
+
+function toJSON(){
+  const tileArr=[]; const bases=[];
+  for(let q=0;q<W;q++)for(let r=0;r<H;r++){ const t=tiles.get(key(q,r));
+    const o={q,r,terrain:t.terrain};
+    if(t.deployable) o.deployable=true;
+    if(t.site!=="none") o.site=t.site;
+    if(t.site==="playerBase") bases.push({q,r});
+    tileArr.push(o); }
+  const globals=[...$("globals").querySelectorAll("tbody tr")].map(tr=>{
+    const s=tr.querySelectorAll("select"); return {effect:s[0].value,target:s[1].value}; });
+  const spawns=[...$("spawns").querySelectorAll("tbody tr")].map(tr=>{
+    const i=tr.querySelectorAll("input");
+    return {time:+i[0].value, unit:i[1].value, at:{q:+i[2].value, r:+i[3].value}}; });
+  const doc={ name:$("mapName").value, tiles:tileArr,
+    mission:{ name:$("mapName").value, lives:+$("lives").value,
+      startDP:+$("startDP").value, dpRegen:+$("dpRegen").value, dpMax:+$("dpMax").value,
+      maxWaypoints:+$("maxWp").value, playerBases:bases,
+      globalEffects:globals, spawns:spawns } };
+  return JSON.stringify(doc,null,2);
+}
+function fromJSON(text){
+  const d=JSON.parse(text); const tl=d.tiles||[];
+  let mw=0,mh=0; for(const t of tl){ mw=Math.max(mw,t.q+1); mh=Math.max(mh,t.r+1); }
+  W=mw||W; H=mh||H; $("W").value=W; $("H").value=H; initTiles();
+  for(const t of tl){ const c=tiles.get(key(t.q,t.r)); if(!c) continue;
+    c.terrain=t.terrain||"plain"; c.deployable=!!t.deployable; c.site=t.site||"none"; }
+  const m=d.mission||{}; $("mapName").value=d.name||m.name||"Map";
+  $("lives").value=m.lives??3; $("startDP").value=m.startDP??(m.deployPoints??20);
+  $("dpRegen").value=m.dpRegen??1.5; $("dpMax").value=m.dpMax??60; $("maxWp").value=m.maxWaypoints??3;
+  $("globals").querySelector("tbody").innerHTML=""; (m.globalEffects||[]).forEach(g=>addGlobalRow(g.effect,g.target));
+  $("spawns").querySelector("tbody").innerHTML=""; (m.spawns||[]).forEach(s=>addSpawnRow(s.time,s.unit,s.at.q,s.at.r));
+  draw();
+}
+
+document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>{brush.mode=b.dataset.mode; palette();});
+$("resize").onclick=()=>{ W=Math.max(4,+$("W").value||11); H=Math.max(4,+$("H").value||11); initTiles(); draw(); };
+$("addGlobal").onclick=()=>addGlobalRow(); $("addSpawn").onclick=()=>addSpawnRow();
+$("btnExport").onclick=()=>$("json").value=toJSON();
+$("btnCopy").onclick=()=>{ $("json").value=toJSON(); navigator.clipboard&&navigator.clipboard.writeText($("json").value); };
+$("btnDownload").onclick=()=>{ const b=new Blob([toJSON()],{type:"application/json"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(b); a.download="map.json"; a.click(); };
+$("btnImport").onclick=()=>{ try{ fromJSON($("json").value); }catch(e){ alert("Bad JSON: "+e.message); } };
+
+initTiles(); palette(); draw(); addSpawnRow(1,"raider",0,5); addGlobalRow();
+</script>
+</body>
+</html>
