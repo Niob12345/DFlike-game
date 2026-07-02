@@ -1,6 +1,15 @@
 {
-  "id": "wisp", "name": "Wisp", "role": "special",
-  "maxHp": 120, "attack": 18, "damageType": "arcane",
-  "attackRange": 1, "attackInterval": 1.0, "moveSpeed": 1.8,
-  "deployCost": 0, "detectionRadius": 0, "flying": true
+  "id": "wisp",
+  "name": "Wisp",
+  "role": "special",
+  "maxHp": 120,
+  "attack": 18,
+  "damageType": "arcane",
+  "attackRange": 1,
+  "attackInterval": 1.0,
+  "moveSpeed": 1.8,
+  "deployCost": 0,
+  "detectionRadius": 0,
+  "flying": true,
+  "armorClass": "ethereal"
 }

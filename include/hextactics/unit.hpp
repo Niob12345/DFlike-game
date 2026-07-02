@@ -43,6 +43,7 @@ struct UnitTemplate {
     double critMultiplier = 1.5;
 
     double armor = 0.0;
+    std::string armorClass;   // matchup class merged into `resist` at load (e.g. "heavy")
     std::unordered_map<std::string, double> resist;
     double dodgeChance = 0.0;
     double blockChance = 0.0;

@@ -47,6 +47,8 @@ struct HexReactionDef {
     double produceIntensity = 0.0;
     std::string applyStatus;     // status applied to the hex's occupant ("" = none)
     double statusDuration = 0.0;
+    double burstDamage = 0.0;    // one-off damage to the occupant on reaction
+    std::string burstType = "fire";
 };
 
 class HexFXCatalog {

@@ -108,7 +108,8 @@ HexFXCatalog loadHexFXCatalog(const JsonValue& root) {
         cat.addReaction(HexReactionDef{r["existing"].asString(), r["incoming"].asString(),
             r["consumeExisting"].asBool(true), r["consumeIncoming"].asBool(true),
             r["produce"].asString(""), r["produceIntensity"].asDouble(0.0),
-            r["applyStatus"].asString(""), r["statusDuration"].asDouble(0.0)});
+            r["applyStatus"].asString(""), r["statusDuration"].asDouble(0.0),
+            r["burstDamage"].asDouble(0.0), r["burstType"].asString("fire")});
     return cat;
 }
 
@@ -156,6 +157,7 @@ UnitTemplate loadUnitTemplate(const JsonValue& o) {
     t.critMultiplier = o["critMultiplier"].asDouble(1.5);
 
     t.armor = o["armor"].asDouble(0.0);
+    t.armorClass = o["armorClass"].asString("");
     t.resist = loadResist(o["resist"]);
     t.dodgeChance = o["dodgeChance"].asDouble(0.0);
     t.blockChance = o["blockChance"].asDouble(0.0);
@@ -194,6 +196,33 @@ std::unordered_map<std::string, UnitTemplate> loadUnitDir(const std::string& dir
         if (!t.id.empty()) out[t.id] = t;
     }
     return out;
+}
+
+// Armour-class matchups: class id → per-damage-type resist (TЗ §2.4 rock-paper-
+// scissors). Merged into each unit's own resist, which the unit may override.
+ArmorClassTable loadArmorClasses(const JsonValue& root) {
+    ArmorClassTable table;
+    for (const auto& c : root["classes"].items()) {
+        std::string id = c["id"].asString();
+        if (id.empty()) continue;
+        std::unordered_map<std::string, double> r;
+        for (const auto& kv : c["resist"].fields()) r[kv.first] = kv.second.asDouble();
+        table[id] = std::move(r);
+    }
+    return table;
+}
+
+std::unordered_map<std::string, UnitTemplate> loadUnits(const std::string& dataDir) {
+    auto units = loadUnitDir(dataDir + "/units");
+    ArmorClassTable classes = loadArmorClasses(tryParse(dataDir + "/armor_classes.json"));
+    for (auto& kv : units) {
+        UnitTemplate& t = kv.second;
+        auto it = classes.find(t.armorClass);
+        if (it == classes.end()) continue;
+        for (const auto& r : it->second)          // merge class resists,
+            if (!t.resist.count(r.first)) t.resist[r.first] = r.second; // unit overrides win
+    }
+    return units;
 }
 
 static Hex loadHex(const JsonValue& o) {

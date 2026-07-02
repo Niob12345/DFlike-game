@@ -1,0 +1,9 @@
+{
+  "// note": "Damage-type vs armour-class matchups; merged into unit resist (unit overrides win).",
+  "classes": [
+    { "id": "heavy",    "resist": { "piercing": 0.30, "slashing": 0.20, "bludgeoning": -0.25, "lightning": 0.10 } },
+    { "id": "light",    "resist": { "slashing": 0.20, "piercing": -0.15, "fire": -0.10 } },
+    { "id": "ethereal", "resist": { "piercing": 0.60, "slashing": 0.60, "bludgeoning": 0.60, "fire": -0.30, "arcane": -0.30 } },
+    { "id": "unarmored","resist": { "bludgeoning": -0.15 } }
+  ]
+}

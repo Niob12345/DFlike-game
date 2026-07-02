@@ -13,7 +13,7 @@ using namespace ht;
 
 static int play(const std::string& dataDir, const std::string& mapFile) {
     Content content = loadContent(dataDir);
-    auto templates  = loadUnitDir(dataDir + "/units");
+    auto templates  = loadUnits(dataDir);
     Mission mission;
     HexGrid grid = loadMapFile(mapFile, mission);
     Battle b(std::move(grid), mission, content, templates, 2026);
@@ -40,7 +40,7 @@ static int play(const std::string& dataDir, const std::string& mapFile) {
 
 static int list(const std::string& dataDir) {
     Content content = loadContent(dataDir);
-    auto templates  = loadUnitDir(dataDir + "/units");
+    auto templates  = loadUnits(dataDir);
     std::cout << "Units:\n";
     for (auto& kv : templates)
         std::cout << "  " << kv.first << "  (" << roleToString(kv.second.role)

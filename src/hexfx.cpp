@@ -56,8 +56,8 @@ HexFXCatalog HexFXCatalog::defaults() {
     c.addReaction({"cold", "wet", true, true, "", 0.0, "stunned", 0.0});
     // Fire + water → extinguished: both spent, nothing left behind.
     c.addReaction({"fire", "wet", true, true, "", 0.0, "", 0.0});
-    // Oil + fire → flare-up: oil consumed, a strong fire remains.
-    c.addReaction({"oil", "fire", true, true, "fire", 3.0, "", 0.0});
+    // Oil + fire → flare-up: oil consumed, a strong fire remains + a burst of damage.
+    c.addReaction({"oil", "fire", true, true, "fire", 3.0, "", 0.0, 40.0, "fire"});
     return c;
 }
 

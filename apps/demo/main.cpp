@@ -53,7 +53,7 @@ int main(int argc, char** argv) {
     std::string dataDir = (argc > 1) ? argv[1] : "data";
     try {
         Content content = loadContent(dataDir);
-        auto templates  = loadUnitDir(dataDir + "/units");
+        auto templates  = loadUnits(dataDir);
 
         Mission mission;
         HexGrid grid = loadMapFile(dataDir + "/maps/verge_pass.json", mission);

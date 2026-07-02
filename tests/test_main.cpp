@@ -8,6 +8,7 @@
 #include "hextactics/skill.hpp"
 #include "hextactics/unit.hpp"
 #include "hextactics/battle.hpp"
+#include "hextactics/data.hpp"
 #include "hextactics/json.hpp"
 
 #include <iostream>
@@ -434,6 +435,35 @@ static void testHexElements() {
     }
 }
 
+// --- reaction burst + armour-class matchups ---------------------------------
+static void testReactionBurstAndArmor() {
+    // oil + fire reaction deals a one-off burst to the occupant.
+    {
+        HexGrid g = rectGrid(3, 1);
+        UnitTemplate d = mover("d", 500, 0.0); d.attack = 0;
+        Mission m; m.playerBases = {Hex(2, 0)}; m.lives = 999; m.startDP = 0;
+        m.spawns = { SpawnEvent{0.0, "d", Hex(1, 0), {}} };
+        Battle b = makeBattle(g, m, {{"d", d}}, 1);
+        b.update(1.0 / 30.0);
+        b.applyHexElement(Hex(1, 0), "oil", 1.0);
+        double hp0 = b.units()[0].hp;
+        b.applyHexElement(Hex(1, 0), "fire", 1.0); // oil + fire → flare-up burst
+        b.update(1.0 / 30.0);
+        CHECK(b.units()[0].hp < hp0 - 30.0);
+    }
+    // Armour-class matchups parse and merge (unit's own resist wins).
+    {
+        JsonValue v = JsonValue::parse(R"({ "classes": [
+            { "id": "heavy", "resist": { "piercing": 0.3, "slashing": 0.2 } } ] })");
+        ArmorClassTable t = loadArmorClasses(v);
+        CHECK(t.count("heavy") && approx(t["heavy"]["piercing"], 0.3));
+        UnitTemplate ut; ut.armorClass = "heavy"; ut.resist = {{"piercing", -0.5}};
+        for (const auto& r : t["heavy"]) if (!ut.resist.count(r.first)) ut.resist[r.first] = r.second;
+        CHECK(approx(ut.resist["piercing"], -0.5)); // unit override preserved
+        CHECK(approx(ut.resist["slashing"], 0.2));  // class matchup added
+    }
+}
+
 // --- archetypes: flying and regeneration ------------------------------------
 static void testArchetypes() {
     // Flying paths over terrain a ground unit cannot cross.
@@ -812,6 +842,7 @@ int main() {
     testSkillCellEffect();
     testEnemyAI();
     testHexElements();
+    testReactionBurstAndArmor();
     testArchetypes();
     testAttackerPath();
     testCasting();

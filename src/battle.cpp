@@ -356,10 +356,20 @@ void Battle::reactHexElement(std::vector<ActiveElement>& list, const Hex& at,
         const HexReactionDef* rx = content_.hexfx.reaction(e.id, elementId);
         if (!rx) continue;
         std::string existing = e.id;
-        if (!rx->applyStatus.empty())
-            if (Unit* occ = occupantAt(at, -1))
+        if (Unit* occ = occupantAt(at, -1)) {
+            if (!rx->applyStatus.empty())
                 applyStatus(occ->statuses, content_.statuses.find(rx->applyStatus),
                             rx->statusDuration > 0.0 ? rx->statusDuration : kUseDefDuration);
+            if (rx->burstDamage > 0.0) { // one-off reaction burst (respects resist)
+                double dmg = rx->burstDamage;
+                if (content_.damage.has(rx->burstType) && !content_.damage.get(rx->burstType).physical) {
+                    double r = 0.0; auto rit = occ->tmpl->resist.find(rx->burstType);
+                    if (rit != occ->tmpl->resist.end()) r = rit->second;
+                    dmg *= (1.0 - std::min(0.95, std::max(-1.0, r)));
+                }
+                occ->hp -= dmg * occ->damageTakenMult();
+            }
+        }
         // Consume reagents as the reaction dictates.
         bool dropExisting = (rx->existing == existing) ? rx->consumeExisting : rx->consumeIncoming;
         bool dropIncoming = (rx->existing == existing) ? rx->consumeIncoming : rx->consumeExisting;

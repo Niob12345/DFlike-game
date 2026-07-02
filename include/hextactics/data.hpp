@@ -45,6 +45,14 @@ UnitTemplate loadUnitTemplate(const JsonValue& obj);
 // Load every *.json unit file in a directory into a template table.
 std::unordered_map<std::string, UnitTemplate> loadUnitDir(const std::string& dir);
 
+// Armour-class matchup table: class id → per-damage-type resist.
+using ArmorClassTable = std::unordered_map<std::string, std::unordered_map<std::string, double>>;
+ArmorClassTable loadArmorClasses(const JsonValue& root);
+
+// Load units from <dataDir>/units and merge <dataDir>/armor_classes.json matchups
+// into each template's resist (the unit's own resist entries take precedence).
+std::unordered_map<std::string, UnitTemplate> loadUnits(const std::string& dataDir);
+
 // Load a map + mission from a single JSON file (see data/maps/*.json).
 // Returns the grid and fills `mission` from the same document.
 HexGrid loadMap(const JsonValue& root, Mission& missionOut);

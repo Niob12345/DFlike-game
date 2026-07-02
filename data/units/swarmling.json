@@ -10,5 +10,6 @@
   "moveSpeed": 3.2,
   "deployCost": 0,
   "detectionRadius": 2,
-  "targetPolicy": "lowestHp"
+  "targetPolicy": "lowestHp",
+  "armorClass": "light"
 }

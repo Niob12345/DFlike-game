@@ -14,5 +14,6 @@
   "moveSpeed": 0.8,
   "deployCost": 0,
   "detectionRadius": 1,
-  "targetPolicy": "highestHp"
+  "targetPolicy": "highestHp",
+  "armorClass": "heavy"
 }
