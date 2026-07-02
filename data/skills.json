@@ -23,6 +23,12 @@
       "spCost": 10, "cooldown": 1.0,
       "applyEffect": "stunned", "effectDuration": 1.0,
       "shape": [ { "q": 1, "r": 0, "mult": 1.6 } ]
+    },
+    {
+      "id": "shove", "name": "Shove",
+      "spCost": 8, "cooldown": 1.5, "damageType": "bludgeoning",
+      "push": "away", "pushDistance": 2,
+      "shape": [ { "q": 1, "r": 0, "mult": 0.5 } ]
     }
   ]
 }

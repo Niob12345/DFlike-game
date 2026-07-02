@@ -91,6 +91,7 @@ public:
     bool blocksLos(const Hex& h) const;
     bool highGround(const Hex& h) const;
     bool instantDeath(const Hex& h) const;
+    int  elevation(const Hex& h) const { return at(h).elevation; }
 
     // Routable neighbours of a hex (the movement graph used by pathfinding).
     std::vector<Hex> routableNeighbors(const Hex& h) const;

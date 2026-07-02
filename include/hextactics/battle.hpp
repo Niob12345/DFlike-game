@@ -103,6 +103,12 @@ public:
     // The footprint a skill would hit from a unit's current hex (for previews).
     std::vector<SkillTargetCell> previewSkill(int unitId, const std::string& skillId, int dir) const;
 
+    // --- Displacement (TЗ §2.4) --------------------------------------------
+    // Shove a unit up to `dist` hexes in direction `dir` (0..5). Stops at the
+    // map edge, a wall or another unit; landing on a hole is lethal. Returns
+    // the number of hexes actually moved.
+    int pushUnit(int unitId, int dir, int dist);
+
     // --- Events on tiles ----------------------------------------------------
     // Simple status hazard: apply a named status to occupants for a duration.
     void applyHexEffect(const Hex& at, const std::string& effectId, double duration);
@@ -148,6 +154,9 @@ private:
     int attackRangeOf(const Unit& u) const;
     bool canSee(const Unit& shooter, const Unit& target) const;
     int nearestEnemyInRange(const Unit& u) const;
+    void resolveHit(Unit& attacker, Unit& target, double amountMult, const std::string& typeOverride);
+    void provokeZoC(Unit& mover, const Hex& from, const Hex& to);
+    double elevationMult(const Hex& from, const Hex& to) const;
 
     Unit* findUnit(int id);
     const Unit* findUnit(int id) const;

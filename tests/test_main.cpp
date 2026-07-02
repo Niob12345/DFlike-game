@@ -490,6 +490,81 @@ static void testAttackerPath() {
     CHECK(b.outcome() == BattleOutcome::Defeat); // still reaches the base after
 }
 
+// --- displacement (push into hazards / walls / units) -----------------------
+static void testDisplacement() {
+    UnitTemplate w = mover("w", 100, 0.0); w.deployCost = 5;
+    Mission mis; mis.playerBases = {Hex(9, 0)}; mis.lives = 9; mis.startDP = 50;
+
+    // Shoved east into a hole → lethal; reports the two hexes travelled.
+    {
+        HexGrid g = rectGrid(6, 1);
+        g.setTile(Hex(2, 0), "plain", true);
+        g.setTile(Hex(4, 0), "hole");
+        Battle b = makeBattle(g, mis, {{"w", w}}, 1);
+        int id = b.summon("w", Hex(2, 0));
+        CHECK(b.pushUnit(id, /*east*/0, 3) == 2); // (2)->(3)->(4=hole) then stops
+        const Unit* u = nullptr; for (auto& x : b.units()) if (x.id == id) u = &x;
+        CHECK(u && u->hp <= 0.0);
+    }
+    // A wall stops the shove short.
+    {
+        HexGrid g = rectGrid(6, 1);
+        g.setTile(Hex(2, 0), "plain", true);
+        g.setTile(Hex(4, 0), "obstacle");
+        Battle b = makeBattle(g, mis, {{"w", w}}, 1);
+        int id = b.summon("w", Hex(2, 0));
+        CHECK(b.pushUnit(id, 0, 5) == 1); // stops at (3,0), blocked by the wall
+    }
+    // Another unit blocks the shove entirely.
+    {
+        HexGrid g = rectGrid(6, 1);
+        g.setTile(Hex(2, 0), "plain", true); g.setTile(Hex(3, 0), "plain", true);
+        Battle b = makeBattle(g, mis, {{"w", w}}, 1);
+        int a = b.summon("w", Hex(2, 0));
+        b.summon("w", Hex(3, 0));
+        CHECK(b.pushUnit(a, 0, 2) == 0); // (3,0) occupied
+    }
+}
+
+// --- zones of control (leaving melee draws a free hit) ----------------------
+static void testZoC() {
+    HexGrid g = rectGrid(4, 2);
+    g.setTile(Hex(1, 0), "plain", /*deployable=*/true);
+    UnitTemplate runner = mover("runner", 100, 3.0); runner.deployCost = 5; runner.attack = 0;
+    // A stationary melee guard that never auto-attacks (interval huge) — so any
+    // damage the runner takes must come from the zone-of-control opportunity hit.
+    UnitTemplate guard; guard.id = "guard"; guard.name = "Guard"; guard.maxHp = 100;
+    guard.attack = 20; guard.attackRange = 1; guard.attackInterval = 999; guard.moveSpeed = 0;
+    Mission m; m.playerBases = {Hex(3, 1)}; m.lives = 9; m.startDP = 50;
+    m.spawns = { SpawnEvent{0.0, "guard", Hex(1, 1), {}} }; // enemy sits at (1,1)
+    Battle b = makeBattle(g, m, {{"runner", runner}, {"guard", guard}}, 1);
+    int rid = b.summon("runner", Hex(1, 0)); // adjacent to the guard
+    b.setWaypoints(rid, { Hex(3, 0) });      // runs away out of the guard's reach
+    for (int i = 0; i < 120 && b.outcome() == BattleOutcome::Ongoing; ++i) b.update(1.0 / 30.0);
+    const Unit* r = nullptr; for (auto& u : b.units()) if (u.id == rid) r = &u;
+    CHECK(r && r->hp < 100.0); // took an opportunity attack on the way out
+}
+
+// --- elevation: high ground hits harder -------------------------------------
+static void testElevation() {
+    auto dummyHpAfter = [](int atkElev) {
+        HexGrid g = rectGrid(4, 1);
+        g.setTile(Hex(1, 0), "plain", /*deployable=*/true, /*elev=*/atkElev);
+        UnitTemplate sh; sh.id = "sh"; sh.name = "Sh"; sh.maxHp = 100; sh.attack = 20;
+        sh.damageType = "slashing"; sh.attackRange = 1; sh.attackInterval = 0.5; sh.moveSpeed = 0;
+        sh.deployCost = 0;
+        UnitTemplate dm = mover("dm", 100000, 0.0); dm.attack = 0;
+        Mission m; m.playerBases = {Hex(3, 0)}; m.lives = 9; m.startDP = 5;
+        m.spawns = { SpawnEvent{0.0, "dm", Hex(2, 0), {}} }; // stands at (2,0), elev 0
+        Battle b = makeBattle(g, m, {{"sh", sh}, {"dm", dm}}, 7);
+        b.summon("sh", Hex(1, 0));
+        for (int i = 0; i < 60; ++i) b.update(1.0 / 30.0);
+        for (auto& u : b.units()) if (u.faction == Faction::Attacker) return u.hp;
+        return 0.0;
+    };
+    CHECK(dummyHpAfter(3) < dummyHpAfter(0)); // attacking downhill deals more
+}
+
 // --- tile hazards, weather, high ground (regression) ------------------------
 static void testEnvironment() {
     auto hasKind = [](const Unit& u, EffectKind k) {
@@ -604,6 +679,9 @@ int main() {
     testHexElements();
     testArchetypes();
     testAttackerPath();
+    testDisplacement();
+    testZoC();
+    testElevation();
     testEnvironment();
     testJson();
     testBattle();

@@ -213,7 +213,7 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
         if (!target || target->faction == caster.faction) continue;
 
         Attack a;
-        a.amount = caster.effAttack() * cell.multiplier;
+        a.amount = caster.effAttack() * cell.multiplier * elevationMult(caster.pos, target->pos);
         a.type = dtype;
         a.penetration = caster.tmpl->penetration;
         a.critChance = caster.tmpl->critChance;
@@ -222,6 +222,13 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
         applyFacing(caster, *target, a, d);
         HitResult hit = resolveAttack(content_.damage, a, d, rng_);
         target->hp -= hit.damage;
+        // Displacement: shove away from / pull toward the caster.
+        if (def.push != SkillDef::Push::None && def.pushDistance > 0) {
+            int pdir = def.push == SkillDef::Push::Away
+                     ? hexDirectionIndexTo(caster.pos, target->pos)
+                     : hexDirectionIndexTo(target->pos, caster.pos);
+            pushUnit(target->id, pdir, def.pushDistance);
+        }
         if (!def.applyEffect.empty())
             applyStatus(target->statuses, content_.statuses.find(def.applyEffect),
                         def.effectDuration > 0.0 ? def.effectDuration : kUseDefDuration);
@@ -347,6 +354,45 @@ void Battle::updateHexElements(double dt) {
         list.erase(std::remove_if(list.begin(), list.end(),
                    [](const ActiveElement& e){ return e.intensity <= 0.01; }), list.end());
         if (list.empty()) it = hexElements_.erase(it); else ++it;
+    }
+}
+
+// ---- Displacement ----------------------------------------------------------
+int Battle::pushUnit(int unitId, int dir, int dist) {
+    Unit* u = findUnit(unitId);
+    if (!u || !u->alive || dist <= 0) return 0;
+    int moved = 0;
+    for (int i = 0; i < dist; ++i) {
+        Hex nxt = hexNeighbor(u->pos, dir);
+        if (!grid_.contains(nxt)) break;                       // off the map edge
+        if (!u->tmpl->flying && !grid_.passable(nxt)) break;    // into a wall
+        if (occupantAt(nxt, u->id)) break;                      // into another unit
+        u->pos = nxt;
+        ++moved;
+        if (grid_.instantDeath(nxt) && !u->tmpl->flying) {      // shoved into a hole
+            u->hp = 0.0;
+            std::ostringstream os;
+            os << u->tmpl->name << " is shoved into the void at (" << nxt.q << "," << nxt.r << ")";
+            log(os.str());
+            break;
+        }
+    }
+    if (moved) { u->path.clear(); u->pathIndex = 0; u->moveProgress = 0.0; }
+    return moved;
+}
+
+// Opportunity attacks: leaving a hex adjacent to a melee enemy (without staying
+// in its reach) provokes one free basic hit — a zone of control (TЗ §2.1).
+void Battle::provokeZoC(Unit& mover, const Hex& from, const Hex& to) {
+    if (mover.tmpl->flying) return; // flyers slip past
+    for (auto& e : units_) {
+        if (!e.alive || e.faction == mover.faction || e.stunned()) continue;
+        if (e.tmpl->attackRange > 1) continue;               // only melee threats
+        if (hexDistance(e.pos, from) != 1) continue;         // wasn't guarding `from`
+        if (hexDistance(e.pos, to) <= 1) continue;           // still in reach → no provoke
+        e.facing = hexDirectionIndexTo(e.pos, mover.pos);
+        resolveHit(e, mover, 1.0, "");
+        if (mover.hp <= 0.0) return;
     }
 }
 
@@ -566,13 +612,19 @@ bool Battle::tryStep(Unit& u, double dt) {
         }
     }
 
-    u.moveProgress += u.effMoveSpeed() * dt;
+    // Climbing costs extra for ground units (elevation, TЗ §2.1).
     double cost = u.tmpl->flying ? 1.0 : grid_.moveCost(next);
+    if (!u.tmpl->flying) cost += 0.5 * std::max(0, grid_.elevation(next) - grid_.elevation(u.pos));
+    u.moveProgress += u.effMoveSpeed() * dt;
     if (u.moveProgress < cost) return false;
     if (occupantAt(next, u.id)) { u.moveProgress = cost; return false; } // taken this step
 
+    Hex from = u.pos;
+    provokeZoC(u, from, next);          // leaving melee reach may draw a free hit
+    if (!u.alive || u.hp <= 0.0) return false;
+
     u.moveProgress -= cost;
-    int dir = hexNeighborDir(u.pos, next);
+    int dir = hexNeighborDir(from, next);
     if (dir >= 0) u.facing = dir;
     u.pos = next;
     u.pathIndex += 1;
@@ -637,24 +689,38 @@ void Battle::updateCombat(double dt) {
         if (!target) continue;
 
         // Turn to face what we fight (so incoming hits read from our front).
-        int fd = hexDirectionIndexTo(u.pos, target->pos);
-        u.facing = fd;
+        u.facing = hexDirectionIndexTo(u.pos, target->pos);
         if (u.attackCooldown > 0.0) continue;
 
-        Attack a = u.makeAttack();
-        Defense d = target->makeDefense(grid_.cover(target->pos));
-        applyFacing(u, *target, a, d);
-        HitResult hit = resolveAttack(content_.damage, a, d, rng_);
-        target->hp -= hit.damage;
+        resolveHit(u, *target, 1.0, "");
         u.attackCooldown = u.tmpl->attackInterval;
-        if (u.faction == Faction::Defender && target->faction == Faction::Attacker)
-            damageEnemyFromPlayer(*target, u.id);
-
-        std::ostringstream os;
-        os << u.tmpl->name << " hits " << target->tmpl->name << " for "
-           << (int)std::lround(hit.damage) << (hit.crit ? " (crit)" : "");
-        log(os.str());
     }
+}
+
+// High ground hits harder; low ground hits softer. Multiplier from the
+// attacker-vs-target elevation delta, clamped to a sane range.
+double Battle::elevationMult(const Hex& from, const Hex& to) const {
+    int delta = grid_.elevation(from) - grid_.elevation(to);
+    return std::min(1.30, std::max(0.70, 1.0 + 0.10 * delta));
+}
+
+// One basic hit from `attacker` on `target` (used by auto-attacks and by
+// opportunity attacks). Honours facing and elevation, and feeds aggro/threat.
+void Battle::resolveHit(Unit& attacker, Unit& target, double amountMult,
+                        const std::string& typeOverride) {
+    Attack a = attacker.makeAttack();
+    a.amount *= amountMult * elevationMult(attacker.pos, target.pos);
+    if (!typeOverride.empty()) a.type = typeOverride;
+    Defense d = target.makeDefense(grid_.cover(target.pos));
+    applyFacing(attacker, target, a, d);
+    HitResult hit = resolveAttack(content_.damage, a, d, rng_);
+    target.hp -= hit.damage;
+    if (attacker.faction == Faction::Defender && target.faction == Faction::Attacker)
+        damageEnemyFromPlayer(target, attacker.id);
+    std::ostringstream os;
+    os << attacker.tmpl->name << " hits " << target.tmpl->name << " for "
+       << (int)std::lround(hit.damage) << (hit.crit ? " (crit)" : "");
+    log(os.str());
 }
 
 void Battle::reapDead() {

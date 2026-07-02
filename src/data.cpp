@@ -67,6 +67,10 @@ SkillCatalog loadSkillCatalog(const JsonValue& root) {
         s.groundElement = e["groundElement"].asString("");
         s.groundAmount = e["groundAmount"].asDouble(1.0);
         s.groundRadius = e["groundRadius"].asInt(0);
+        std::string push = e["push"].asString("none");
+        s.push = push == "away" ? SkillDef::Push::Away
+               : push == "toward" ? SkillDef::Push::Toward : SkillDef::Push::None;
+        s.pushDistance = e["pushDistance"].asInt(0);
         for (const auto& c : e["shape"].items())
             s.shape.push_back(SkillCell{Hex(c["q"].asInt(), c["r"].asInt()),
                                         c["mult"].asDouble(1.0),

@@ -40,6 +40,15 @@ SkillCatalog SkillCatalog::defaults() {
         s.shape = { {Hex(1,0), 1.6, ""} };
         c.add(s);
     }
+    // Shove: light hit that knocks the target two hexes away (into a hole, ideally).
+    {
+        SkillDef s;
+        s.id = "shove"; s.name = "Shove"; s.display = "Shove";
+        s.spCost = 8; s.cooldown = 1.5; s.damageType = "bludgeoning";
+        s.push = SkillDef::Push::Away; s.pushDistance = 2;
+        s.shape = { {Hex(1,0), 0.5, ""} };
+        c.add(s);
+    }
     return c;
 }
 

@@ -39,6 +39,9 @@ struct SkillDef {
     std::string groundElement = "";// optional hex element deposited on struck cells
     double groundAmount = 1.0;     // intensity added per struck cell
     int groundRadius = 0;          // splash radius of the element
+    // Displacement (TЗ §2.4): shove targets away from / pull toward the caster.
+    enum class Push { None, Away, Toward } push = Push::None;
+    int pushDistance = 0;
     std::vector<SkillCell> shape;  // cells, authored along direction 0
     std::string display;
 };
