@@ -163,11 +163,16 @@ UnitTemplate loadUnitTemplate(const JsonValue& o) {
     t.blockChance = o["blockChance"].asDouble(0.0);
     t.blockAmount = o["blockAmount"].asDouble(0.0);
 
+    t.weight = o["weight"].asDouble(1.0);
     t.attackRange = o["attackRange"].asInt(1);
     t.attackInterval = o["attackInterval"].asDouble(1.0);
+    t.attackSplashRadius = o["attackSplashRadius"].asDouble(0.0);
+    t.attackSplashMult = o["attackSplashMult"].asDouble(0.5);
     t.moveSpeed = o["moveSpeed"].asDouble(1.0);
     t.blockCount = o["blockCount"].asInt(0);
     t.deployCost = o["deployCost"].asInt(5);
+    for (const auto& p : o["passives"].items())
+        if (p.isString()) t.passives.push_back(p.asString());
 
     for (const auto& s : o["skills"].items())
         if (s.isString()) t.skills.push_back(s.asString());

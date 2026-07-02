@@ -11,5 +11,6 @@
   "deployCost": 0,
   "detectionRadius": 0,
   "flying": true,
-  "armorClass": "ethereal"
+  "armorClass": "ethereal",
+  "weight": 0.6
 }

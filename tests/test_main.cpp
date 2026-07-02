@@ -744,6 +744,39 @@ static void testDisplacement() {
     }
 }
 
+// --- weight scales displacement; ranged splash bursts on the target ---------
+static void testWeightAndSplash() {
+    Mission mis; mis.playerBases = {Hex(9, 0)}; mis.lives = 9; mis.startDP = 50;
+    // Heavy unit is shoved fewer hexes than a light one for the same push.
+    {
+        HexGrid g = rectGrid(8, 3);
+        g.setTile(Hex(1, 0), "plain", true); g.setTile(Hex(1, 2), "plain", true);
+        UnitTemplate light = mover("light", 100, 0.0); light.deployCost = 5; light.weight = 1.0;
+        UnitTemplate heavy = mover("heavy", 100, 0.0); heavy.deployCost = 5; heavy.weight = 3.0;
+        Battle b = makeBattle(g, mis, {{"light", light}, {"heavy", heavy}}, 1);
+        int li = b.summon("light", Hex(1, 0)); // row 0
+        int hi = b.summon("heavy", Hex(1, 2)); // row 2 — separate lane
+        CHECK(b.pushUnit(li, 0, 3) == 3);          // weight 1 → full 3
+        CHECK(b.pushUnit(hi, 0, 3) == 1);          // weight 3 → 3/3 = 1
+    }
+    // A ranged splash attack damages the target AND its neighbour.
+    {
+        HexGrid g = rectGrid(8, 3);
+        g.setTile(Hex(1, 1), "plain", true);
+        UnitTemplate mage; mage.id="mage"; mage.name="Mage"; mage.maxHp=100; mage.attack=40;
+        mage.damageType="fire"; mage.attackRange=5; mage.attackInterval=0.5; mage.moveSpeed=0;
+        mage.deployCost=0; mage.attackSplashRadius=1; mage.attackSplashMult=0.5;
+        UnitTemplate mob = mover("mob", 100000, 0.0); mob.attack=0;
+        Mission m; m.playerBases={Hex(7,1)}; m.lives=99; m.startDP=0;
+        m.spawns = { SpawnEvent{0.0,"mob",Hex(3,1),{}}, SpawnEvent{0.0,"mob",Hex(3,0),{}} }; // adjacent pair
+        Battle b = makeBattle(g, m, {{"mage",mage},{"mob",mob}}, 1);
+        b.summon("mage", Hex(1,1));
+        for (int i=0;i<20;i++) b.update(1.0/30.0);
+        int hurt=0; for (auto& u : b.units()) if (u.faction==Faction::Attacker && u.hp < 100000.0) ++hurt;
+        CHECK(hurt == 2); // both the target and its neighbour took damage
+    }
+}
+
 // --- zones of control (leaving melee draws a free hit) ----------------------
 static void testZoC() {
     HexGrid g = rectGrid(4, 2);
@@ -905,6 +938,7 @@ int main() {
     testTargeting();
     testTauntStealthBreakReflect();
     testDisplacement();
+    testWeightAndSplash();
     testZoC();
     testElevation();
     testEnvironment();

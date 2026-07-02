@@ -38,22 +38,29 @@ struct UnitTemplate {
     double maxHp = 100.0;
     double attack = 20.0;
     std::string damageType = "slashing";
-    double penetration = 0.0;
+    double penetration = 0.0;    // flat armour/resist ignored
     double critChance = 0.0;
     double critMultiplier = 1.5;
 
-    double armor = 0.0;
-    std::string armorClass;   // matchup class merged into `resist` at load (e.g. "heavy")
+    double armor = 0.0;          // flat physical mitigation
+    std::string armorClass;      // matchup class merged into `resist` at load (e.g. "heavy")
+    // Per-type resistance: positive cuts incoming damage, negative amplifies it.
     std::unordered_map<std::string, double> resist;
     double dodgeChance = 0.0;
     double blockChance = 0.0;
     double blockAmount = 0.0;
+    double weight = 1.0;         // heavier units are pushed/pulled less (TЗ §1)
 
-    int attackRange = 1;        // in hexes (1 = melee)
-    double attackInterval = 1.0;// seconds between auto-attacks
-    double moveSpeed = 1.0;     // move-cost units cleared per second
-    int blockCount = 0;         // legacy field, retained for data compatibility
-    int deployCost = 5;         // DP cost to summon this unit
+    int attackRange = 1;         // in hexes (1 = melee)
+    double attackInterval = 1.0; // seconds between auto-attacks (attack speed)
+    double attackSplashRadius = 0; // >0 → basic attack bursts around the target (fireball)
+    double attackSplashMult = 0.5; // fraction of damage dealt to splashed neighbours
+    double moveSpeed = 1.0;      // move-cost units cleared per second
+    int blockCount = 0;          // legacy field, retained for data compatibility
+    int deployCost = 5;          // DP cost to summon this unit
+
+    // Groundwork for passives (executed later; loaded and carried now).
+    std::vector<std::string> passives;
 
     // Skills (player units) and SP economy.
     std::vector<std::string> skills;

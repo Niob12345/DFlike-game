@@ -11,5 +11,6 @@
   "deployCost": 0,
   "detectionRadius": 2,
   "targetPolicy": "lowestHp",
-  "armorClass": "light"
+  "armorClass": "light",
+  "weight": 0.5
 }

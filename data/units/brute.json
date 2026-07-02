@@ -15,5 +15,6 @@
   "moveSpeed": 1.3,
   "deployCost": 0,
   "detectionRadius": 1,
-  "armorClass": "heavy"
+  "armorClass": "heavy",
+  "weight": 2.2
 }

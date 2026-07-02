@@ -448,6 +448,9 @@ void Battle::updateHexElements(double dt) {
 int Battle::pushUnit(int unitId, int dir, int dist) {
     Unit* u = findUnit(unitId);
     if (!u || !u->alive || dist <= 0) return 0;
+    // Weight resists displacement: heavier units travel fewer hexes (TЗ §1).
+    dist = (int)std::llround(dist / std::max(0.1, u->tmpl->weight));
+    if (dist <= 0) return 0;
     int moved = 0;
     for (int i = 0; i < dist; ++i) {
         Hex nxt = hexNeighbor(u->pos, dir);
@@ -857,6 +860,15 @@ void Battle::updateCombat(double dt) {
         if (u.attackCooldown > 0.0) continue;
 
         resolveHit(u, *target, 1.0, "");
+        // Ranged splash: the shot bursts around the target (fireball, TЗ §2).
+        if (u.tmpl->attackSplashRadius > 0.0) {
+            Hex center = target->pos;
+            for (const Hex& h : hexRange(center, (int)u.tmpl->attackSplashRadius)) {
+                if (h == center) continue;
+                Unit* o = occupantAt(h, u.id);
+                if (o && o->faction != u.faction) resolveHit(u, *o, u.tmpl->attackSplashMult, "");
+            }
+        }
         u.attackCooldown = u.tmpl->attackInterval;
         // Acting breaks stealth.
         if (u.stealthed())
