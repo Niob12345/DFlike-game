@@ -37,10 +37,8 @@ static int cmdSkills(const std::string& dataDir) {
 }
 
 static int cmdSkill(const std::string& dataDir, const std::string& id, int dir, double attack) {
-    DamageCatalog dmg = loadDamageCatalogFile(dataDir + "/damage_types.json");
-    StatusCatalog fx  = loadStatusCatalogFile(dataDir + "/effects.json");
-    SkillCatalog  sk  = loadSkillCatalogFile(dataDir + "/skills.json");
-    const SkillDef* def = sk.find(id);
+    Content content = loadContent(dataDir);
+    const SkillDef* def = content.skills.find(id);
     if (!def) { std::cerr << "no such skill: " << id << "\n"; return 1; }
 
     const Hex C(10, 10);
@@ -65,7 +63,7 @@ static int cmdSkill(const std::string& dataDir, const std::string& id, int dir, 
     for (const auto& c : area)
         if (!(c.hex == C)) m.spawns.push_back(SpawnEvent{0.0, "dummy", c.hex});
 
-    Battle b(std::move(grid), m, dmg, fx, sk, {{"caster", caster}, {"dummy", dummy}}, 42);
+    Battle b(std::move(grid), m, content, {{"caster", caster}, {"dummy", dummy}}, 42);
     int cid = b.summon("caster", C);
     b.update(1.0 / 30.0); // spawn the dummies
 
@@ -107,7 +105,7 @@ static int cmdSkill(const std::string& dataDir, const std::string& id, int dir, 
     Attack ba = fa; ba.flankMultiplier = 1.30;
     std::cout << "\nfacing: a 50%-dodge target takes 0 when the hit is dodged from the\n"
               << "front, but from directly behind dodge is nullified and the strike\n"
-              << "also deals +30% (e.g. " << (int)resolveAttack(dmg, ba, bk, rng).damage
+              << "also deals +30% (e.g. " << (int)resolveAttack(content.damage, ba, bk, rng).damage
               << " vs base " << (int)attack << ").\n";
     return 0;
 }

@@ -44,12 +44,10 @@ Hex Mission::nearestBase(const Hex& from) const {
     return best;
 }
 
-Battle::Battle(HexGrid grid, Mission mission, DamageCatalog catalog,
-               StatusCatalog statuses, SkillCatalog skills,
+Battle::Battle(HexGrid grid, Mission mission, Content content,
                std::unordered_map<std::string, UnitTemplate> templates,
                uint32_t seed)
-    : grid_(std::move(grid)), mission_(std::move(mission)), catalog_(std::move(catalog)),
-      statuses_(std::move(statuses)), skills_(std::move(skills)),
+    : grid_(std::move(grid)), mission_(std::move(mission)), content_(std::move(content)),
       templates_(std::move(templates)),
       lives_(mission_.lives), dp_(mission_.startDP), rng_(seed) {}
 
@@ -112,7 +110,8 @@ void Battle::recomputePath(Unit& u, const Hex& goal) {
     // The base route ignores other units: occupancy (one unit per hex) is
     // enforced at move time instead, so a unit walks right up to a blocker and
     // waits/fights rather than refusing to move when a corridor is occupied.
-    u.path = findPath(grid_, u.pos, goal);
+    // Flyers route over any terrain.
+    u.path = findPath(grid_, u.pos, goal, nullptr, u.tmpl->flying);
     u.pathIndex = 0;
 }
 
@@ -125,13 +124,16 @@ Hex Battle::routeGoal(const Unit& u) {
                 int best = std::numeric_limits<int>::max();
                 Hex goal = u.pos;
                 for (const Hex& n : hexNeighbors(tgt->pos)) {
-                    if (!grid_.routable(n)) continue;
+                    if (!grid_.routable(n) && !u.tmpl->flying) continue;
                     int d = hexDistance(u.pos, n);
                     if (d < best) { best = d; goal = n; }
                 }
                 return goal;
             }
         }
+        // Fixed TD route: head for the next waypoint, then on to the base.
+        if (!u.waypoints.empty() && u.wpCursor < u.waypoints.size())
+            return u.waypoints[u.wpCursor];
         return mission_.nearestBase(u.pos);
     }
     // Player unit: follow its waypoints; the goal is the final one.
@@ -168,21 +170,21 @@ bool Battle::setWaypoints(int unitId, const std::vector<Hex>& points) {
 // ---- Skills ----------------------------------------------------------------
 std::vector<SkillTargetCell> Battle::previewSkill(int unitId, const std::string& skillId, int dir) const {
     const Unit* u = findUnit(unitId);
-    const SkillDef* def = skills_.find(skillId);
+    const SkillDef* def = content_.skills.find(skillId);
     if (!u || !def) return {};
     return resolveSkillArea(*def, u->pos, dir);
 }
 
 bool Battle::queueSkill(int unitId, const std::string& skillId, const Hex& at, int dir) {
     Unit* u = findUnit(unitId);
-    if (!u || u->faction != Faction::Defender || !skills_.has(skillId)) return false;
+    if (!u || u->faction != Faction::Defender || !content_.skills.has(skillId)) return false;
     u->skillOrders.push_back(SkillOrder{skillId, at, ((dir % 6) + 6) % 6, false, false});
     return true;
 }
 
 bool Battle::castSkill(int unitId, const std::string& skillId, int dir) {
     Unit* u = findUnit(unitId);
-    const SkillDef* def = skills_.find(skillId);
+    const SkillDef* def = content_.skills.find(skillId);
     if (!u || u->faction != Faction::Defender || !def) return false;
     if (u->sp < def->spCost) return false;
     if (u->skillCooldown[skillId] > 0.0) return false;
@@ -201,9 +203,11 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
     log(os.str());
 
     for (const auto& cell : resolveSkillArea(def, caster.pos, dir)) {
-        // Optional lingering ground hazard on every struck cell.
+        // Optional lingering ground hazard / element on every struck cell.
         if (!def.groundEffect.empty() && def.groundDuration > 0.0)
             applyHexEffect(cell.hex, def.groundEffect, def.groundDuration);
+        if (!def.groundElement.empty())
+            applyHexElement(cell.hex, def.groundElement, def.groundAmount, def.groundRadius);
 
         Unit* target = occupantAt(cell.hex, caster.id);
         if (!target || target->faction == caster.faction) continue;
@@ -216,13 +220,13 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
         a.critMultiplier = caster.tmpl->critMultiplier;
         Defense d = target->makeDefense(grid_.cover(target->pos));
         applyFacing(caster, *target, a, d);
-        HitResult hit = resolveAttack(catalog_, a, d, rng_);
+        HitResult hit = resolveAttack(content_.damage, a, d, rng_);
         target->hp -= hit.damage;
         if (!def.applyEffect.empty())
-            applyStatus(target->statuses, statuses_.find(def.applyEffect),
+            applyStatus(target->statuses, content_.statuses.find(def.applyEffect),
                         def.effectDuration > 0.0 ? def.effectDuration : kUseDefDuration);
         if (!cell.effect.empty()) // per-cell buff/debuff authored in the editor
-            applyStatus(target->statuses, statuses_.find(cell.effect), kUseDefDuration);
+            applyStatus(target->statuses, content_.statuses.find(cell.effect), kUseDefDuration);
         if (target->faction == Faction::Attacker) damageEnemyFromPlayer(*target, caster.id);
 
         std::ostringstream os2;
@@ -238,7 +242,7 @@ void Battle::updateSkills(double dt) {
         if (!u.alive || u.faction != Faction::Defender || u.stunned()) continue;
         for (auto& ord : u.skillOrders) {
             if (ord.fired) continue;
-            const SkillDef* def = skills_.find(ord.skillId);
+            const SkillDef* def = content_.skills.find(ord.skillId);
             if (!def) { ord.fired = true; continue; }
             bool here = ord.immediate || u.pos == ord.at;
             if (!here) continue;
@@ -251,11 +255,99 @@ void Battle::updateSkills(double dt) {
 
 // ---- Hex effects -----------------------------------------------------------
 void Battle::applyHexEffect(const Hex& at, const std::string& effectId, double duration) {
-    if (!statuses_.has(effectId)) return;
+    if (!content_.statuses.has(effectId)) return;
     auto& list = hexEffects_[at];
     for (auto& e : list)
         if (e.effectId == effectId) { e.remaining = std::max(e.remaining, duration); return; }
     list.push_back(TempHexEffect{effectId, duration});
+}
+
+const std::vector<ActiveElement>* Battle::hexElementsAt(const Hex& h) const {
+    auto it = hexElements_.find(h);
+    return it == hexElements_.end() ? nullptr : &it->second;
+}
+
+// Apply an element to one hex's list, resolving a reaction if it meets another.
+void Battle::reactHexElement(std::vector<ActiveElement>& list, const Hex& at,
+                             const std::string& elementId, double amount) {
+    const HexElementDef* def = content_.hexfx.element(elementId);
+    if (!def) return;
+
+    // A reaction fires if any element already present pairs with the incoming one.
+    for (auto& e : list) {
+        const HexReactionDef* rx = content_.hexfx.reaction(e.id, elementId);
+        if (!rx) continue;
+        std::string existing = e.id;
+        if (!rx->applyStatus.empty())
+            if (Unit* occ = occupantAt(at, -1))
+                applyStatus(occ->statuses, content_.statuses.find(rx->applyStatus),
+                            rx->statusDuration > 0.0 ? rx->statusDuration : kUseDefDuration);
+        // Consume reagents as the reaction dictates.
+        bool dropExisting = (rx->existing == existing) ? rx->consumeExisting : rx->consumeIncoming;
+        bool dropIncoming = (rx->existing == existing) ? rx->consumeIncoming : rx->consumeExisting;
+        if (dropExisting)
+            list.erase(std::remove_if(list.begin(), list.end(),
+                       [&](const ActiveElement& x){ return x.id == existing; }), list.end());
+        std::ostringstream os;
+        os << existing << " + " << elementId << " react at (" << at.q << "," << at.r << ")";
+        log(os.str());
+        if (!rx->produce.empty()) reactHexElement(list, at, rx->produce, rx->produceIntensity);
+        else if (!dropIncoming) reactHexElement(list, at, elementId, amount);
+        return;
+    }
+
+    // No reaction: build up the element's intensity, capped.
+    for (auto& e : list)
+        if (e.id == elementId) { e.intensity = std::min(def->maxIntensity, e.intensity + amount); return; }
+    list.push_back(ActiveElement{elementId, std::min(def->maxIntensity, amount)});
+}
+
+void Battle::applyHexElement(const Hex& center, const std::string& elementId,
+                             double amount, int radius) {
+    const HexElementDef* def = content_.hexfx.element(elementId);
+    if (!def) return;
+    for (const Hex& h : hexRange(center, std::max(0, radius))) {
+        if (!grid_.contains(h)) continue;
+        // Falloff: full at the centre, halved per ring out.
+        double a = amount;
+        int d = hexDistance(center, h);
+        for (int i = 0; i < d; ++i) a *= 0.5;
+        if (a <= 0.01) continue;
+        reactHexElement(hexElements_[h], h, elementId, a * def->buildPerHit);
+    }
+}
+
+void Battle::updateHexElements(double dt) {
+    for (auto it = hexElements_.begin(); it != hexElements_.end(); ) {
+        const Hex& h = it->first;
+        auto& list = it->second;
+        Unit* occ = occupantAt(h, -1);
+        for (auto& e : list) {
+            const HexElementDef* def = content_.hexfx.element(e.id);
+            if (!def) continue;
+            if (const ElementTier* t = activeTier(*def, e.intensity)) {
+                if (occ) {
+                    if (t->tickDamage > 0.0) {
+                        double dmg = t->tickDamage * dt;
+                        if (content_.damage.has(t->damageType) && !content_.damage.get(t->damageType).physical) {
+                            double r = 0.0;
+                            auto rit = occ->tmpl->resist.find(t->damageType);
+                            if (rit != occ->tmpl->resist.end()) r = rit->second;
+                            dmg *= (1.0 - std::min(0.95, std::max(-1.0, r)));
+                        }
+                        occ->hp -= dmg;
+                    }
+                    if (!t->status.empty())
+                        applyStatus(occ->statuses, content_.statuses.find(t->status),
+                                    t->statusDuration > 0.0 ? t->statusDuration : kAuraRefresh);
+                }
+            }
+            if (def->decayPerSec > 0.0) e.intensity -= def->decayPerSec * dt;
+        }
+        list.erase(std::remove_if(list.begin(), list.end(),
+                   [](const ActiveElement& e){ return e.intensity <= 0.01; }), list.end());
+        if (list.empty()) it = hexElements_.erase(it); else ++it;
+    }
 }
 
 // ---- Main loop -------------------------------------------------------------
@@ -279,6 +371,7 @@ void Battle::step(double dt) {
     updateSkills(dt);
     updateMovement(dt);
     updateCombat(dt);
+    updateHexElements(dt);
     decayHexEffects(dt);
     reapDead();
     checkOutcome();
@@ -290,6 +383,8 @@ void Battle::regenResources(double dt) {
         if (!u.alive) continue;
         if (u.tmpl->spMax > 0.0)
             u.sp = std::min(u.tmpl->spMax, u.sp + u.tmpl->spRegen * dt);
+        if (u.tmpl->hpRegen > 0.0) // regenerating archetype
+            u.hp = std::min(u.tmpl->maxHp, u.hp + u.tmpl->hpRegen * dt);
         for (auto& kv : u.skillCooldown)
             if (kv.second > 0.0) kv.second = std::max(0.0, kv.second - dt);
     }
@@ -310,7 +405,9 @@ void Battle::spawnDue() {
             u.pos = ev.spawn;
             u.hp = t.maxHp;
             u.alive = true;
-            recomputePath(u, mission_.nearestBase(ev.spawn));
+            u.waypoints = ev.path; // optional fixed TD route (empty = A* to base)
+            u.wpCursor = 0;
+            recomputePath(u, routeGoal(u));
             units_.push_back(u);
             ++spawnedTotal_;
             std::ostringstream os;
@@ -325,7 +422,7 @@ void Battle::spawnDue() {
 
 // ---- Environment / statuses (unchanged behaviour) --------------------------
 void Battle::applyEffectList(Unit& u, const std::vector<std::string>& ids, double durationOverride) {
-    for (const auto& id : ids) applyStatus(u.statuses, statuses_.find(id), durationOverride);
+    for (const auto& id : ids) applyStatus(u.statuses, content_.statuses.find(id), durationOverride);
 }
 void Battle::onEnterTile(Unit& u) {
     applyEffectList(u, grid_.terrainAt(u.pos).enterEffects, kUseDefDuration);
@@ -335,7 +432,7 @@ void Battle::applyEnvironment(double dt) {
     (void)dt;
     for (auto& u : units_) {
         if (!u.alive) continue;
-        if (grid_.instantDeath(u.pos)) {
+        if (grid_.instantDeath(u.pos) && !u.tmpl->flying) { // flyers pass over holes
             u.hp = 0.0;
             std::ostringstream os;
             os << u.tmpl->name << " plunges into the void at (" << u.pos.q << "," << u.pos.r << ")";
@@ -345,12 +442,12 @@ void Battle::applyEnvironment(double dt) {
         applyEffectList(u, grid_.terrainAt(u.pos).auraEffects, kAuraRefresh);
         if (auto it = hexEffects_.find(u.pos); it != hexEffects_.end())
             for (const auto& e : it->second)
-                applyStatus(u.statuses, statuses_.find(e.effectId), kAuraRefresh);
+                applyStatus(u.statuses, content_.statuses.find(e.effectId), kAuraRefresh);
         for (const auto& ge : mission_.globalEffects) {
             bool match = ge.target == GlobalEffect::All
                       || (ge.target == GlobalEffect::Attackers && u.faction == Faction::Attacker)
                       || (ge.target == GlobalEffect::Defenders && u.faction == Faction::Defender);
-            if (match) applyStatus(u.statuses, statuses_.find(ge.effectId), kAuraRefresh);
+            if (match) applyStatus(u.statuses, content_.statuses.find(ge.effectId), kAuraRefresh);
         }
     }
 }
@@ -364,7 +461,7 @@ void Battle::tickStatuses(double dt) {
             if (!s.def) continue;
             if (s.def->kind == EffectKind::DamageOverTime) {
                 double dmg = s.def->magnitude * s.stacks * dt;
-                if (catalog_.has(s.def->damageType) && !catalog_.get(s.def->damageType).physical) {
+                if (content_.damage.has(s.def->damageType) && !content_.damage.get(s.def->damageType).physical) {
                     double r = 0.0;
                     auto rit = u.tmpl->resist.find(s.def->damageType);
                     if (rit != u.tmpl->resist.end()) r = rit->second;
@@ -461,7 +558,7 @@ bool Battle::tryStep(Unit& u, double dt) {
             if (h == goal) return false;
             return occupantAt(h, self) != nullptr;
         };
-        std::vector<Hex> detour = findPath(grid_, u.pos, goal, blocked);
+        std::vector<Hex> detour = findPath(grid_, u.pos, goal, blocked, u.tmpl->flying);
         if (detour.size() >= 2 && !occupantAt(detour[1], u.id)) {
             u.path = detour; u.pathIndex = 0; next = u.path[1];
         } else {
@@ -470,7 +567,7 @@ bool Battle::tryStep(Unit& u, double dt) {
     }
 
     u.moveProgress += u.effMoveSpeed() * dt;
-    double cost = grid_.moveCost(next);
+    double cost = u.tmpl->flying ? 1.0 : grid_.moveCost(next);
     if (u.moveProgress < cost) return false;
     if (occupantAt(next, u.id)) { u.moveProgress = cost; return false; } // taken this step
 
@@ -488,6 +585,11 @@ void Battle::updateMovement(double dt) {
         if (!u.alive || u.stunned()) continue;
         if (u.faction == Faction::Defender && u.waypoints.empty()) continue; // holding
         tryStep(u, dt);
+
+        // Advance along a fixed TD route as each waypoint is reached.
+        if (u.faction == Faction::Attacker && u.ai == AIState::Advance &&
+            u.wpCursor < u.waypoints.size() && u.pos == u.waypoints[u.wpCursor])
+            u.wpCursor++;
 
         // An attacker that reaches a player base breaches it.
         if (u.faction == Faction::Attacker && mission_.isBase(u.pos)) {
@@ -542,7 +644,7 @@ void Battle::updateCombat(double dt) {
         Attack a = u.makeAttack();
         Defense d = target->makeDefense(grid_.cover(target->pos));
         applyFacing(u, *target, a, d);
-        HitResult hit = resolveAttack(catalog_, a, d, rng_);
+        HitResult hit = resolveAttack(content_.damage, a, d, rng_);
         target->hp -= hit.damage;
         u.attackCooldown = u.tmpl->attackInterval;
         if (u.faction == Faction::Defender && target->faction == Faction::Attacker)

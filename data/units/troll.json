@@ -1,0 +1,6 @@
+{
+  "id": "troll", "name": "Regen Troll", "role": "tank",
+  "maxHp": 380, "attack": 34, "damageType": "bludgeoning",
+  "armor": 8, "attackRange": 1, "attackInterval": 1.4, "moveSpeed": 1.1,
+  "deployCost": 0, "detectionRadius": 1, "hpRegen": 18
+}

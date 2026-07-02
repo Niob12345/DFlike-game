@@ -34,13 +34,15 @@ static HexGrid rectGrid(int w, int h, const std::string& terr = "plain") {
     return g;
 }
 
-// Full catalogue bundle for constructing a Battle.
+// Full content bundle for constructing a Battle.
+static Content defaultContent() {
+    return Content{ DamageCatalog::defaults(), StatusCatalog::defaults(),
+                    SkillCatalog::defaults(), HexFXCatalog::defaults() };
+}
 static Battle makeBattle(HexGrid g, Mission m,
                          std::unordered_map<std::string, UnitTemplate> t,
                          uint32_t seed = 1) {
-    return Battle(std::move(g), std::move(m), DamageCatalog::defaults(),
-                  StatusCatalog::defaults(), SkillCatalog::defaults(),
-                  std::move(t), seed);
+    return Battle(std::move(g), std::move(m), defaultContent(), std::move(t), seed);
 }
 
 static void runToEnd(Battle& b, int cap = 300000) {
@@ -314,9 +316,9 @@ static void testSkillCellEffect() {
     UnitTemplate dummy = mover("d", 1000, 0.0); dummy.attack = 0;
 
     Mission m; m.playerBases = {Hex(3, 0)}; m.lives = 99; m.startDP = 0;
-    m.spawns = { SpawnEvent{0.0, "d", Hex(1, 0)} };
-    Battle b(std::move(g), m, DamageCatalog::defaults(), StatusCatalog::defaults(),
-             sc, {{"c", caster}, {"d", dummy}}, 1);
+    m.spawns = { SpawnEvent{0.0, "d", Hex(1, 0), {}} };
+    Content ct{ DamageCatalog::defaults(), StatusCatalog::defaults(), sc, HexFXCatalog::defaults() };
+    Battle b(std::move(g), m, ct, {{"c", caster}, {"d", dummy}}, 1);
     int cid = b.summon("c", Hex(0, 0));
     b.update(1.0 / 30.0);
     CHECK(b.castSkill(cid, "bolt", 0));
@@ -370,6 +372,122 @@ static void testEnemyAI() {
         }
         CHECK(aggroed);
     }
+}
+
+// --- hex-element engine: build-up, tiers, decay, reactions ------------------
+static void testHexElements() {
+    auto hasKind = [](const Unit& u, EffectKind k) {
+        for (auto& s : u.statuses) if (s.def && s.def->kind == k) return true;
+        return false;
+    };
+    auto dummyOn = [](const Hex& h, const Hex& base) {
+        UnitTemplate d = mover("d", 100000, 0.0); d.attack = 0;
+        Mission m; m.playerBases = {base}; m.lives = 999; m.startDP = 0;
+        m.spawns = { SpawnEvent{0.0, "d", h, {}} };
+        return std::make_pair(d, m);
+    };
+
+    // Poison never decays and scales with intensity; fire decays away.
+    {
+        HexGrid g = rectGrid(3, 1);
+        auto [d, m] = dummyOn(Hex(1, 0), Hex(2, 0));
+        Battle b = makeBattle(g, m, {{"d", d}}, 1);
+        b.update(1.0 / 30.0);
+        b.applyHexElement(Hex(1, 0), "poison", 2.0); // tier 2 ~12 dmg/s
+        double hp0 = b.units()[0].hp;
+        for (int i = 0; i < 60; ++i) b.update(1.0 / 30.0); // ~2s
+        CHECK(b.units()[0].hp < hp0);                 // took poison damage
+        CHECK(b.hexElementsAt(Hex(1, 0)) != nullptr); // and it persists (no decay)
+    }
+    // Fire at high intensity ignites the occupant (burning DoT status) then fades.
+    {
+        HexGrid g = rectGrid(3, 1);
+        auto [d, m] = dummyOn(Hex(1, 0), Hex(2, 0));
+        Battle b = makeBattle(g, m, {{"d", d}}, 1);
+        b.update(1.0 / 30.0);
+        b.applyHexElement(Hex(1, 0), "fire", 2.0); // tier 2 → applies burning
+        b.update(1.0 / 30.0);
+        CHECK(hasKind(b.units()[0], EffectKind::DamageOverTime));
+        for (int i = 0; i < 200; ++i) b.update(1.0 / 30.0); // fire burns out
+        CHECK(b.hexElementsAt(Hex(1, 0)) == nullptr);
+    }
+    // Reaction: water onto a cold hex freezes the occupant (stun), spends both.
+    {
+        HexGrid g = rectGrid(3, 1);
+        auto [d, m] = dummyOn(Hex(1, 0), Hex(2, 0));
+        Battle b = makeBattle(g, m, {{"d", d}}, 1);
+        b.update(1.0 / 30.0);
+        b.applyHexElement(Hex(1, 0), "cold", 1.0);
+        b.applyHexElement(Hex(1, 0), "wet", 1.0); // cold + wet → freeze
+        b.update(1.0 / 30.0);
+        CHECK(b.units()[0].stunned());
+        CHECK(b.hexElementsAt(Hex(1, 0)) == nullptr); // both reagents consumed
+    }
+    // Radius: an element splashes onto neighbours too.
+    {
+        HexGrid g = rectGrid(5, 1);
+        Mission m; m.playerBases = {Hex(4, 0)}; m.lives = 999; m.startDP = 0;
+        Battle b = makeBattle(g, m, {}, 1);
+        b.applyHexElement(Hex(2, 0), "poison", 2.0, /*radius=*/1);
+        CHECK(b.hexElementsAt(Hex(2, 0)) != nullptr);
+        CHECK(b.hexElementsAt(Hex(1, 0)) != nullptr); // neighbour got splash
+    }
+}
+
+// --- archetypes: flying and regeneration ------------------------------------
+static void testArchetypes() {
+    // Flying paths over terrain a ground unit cannot cross.
+    {
+        HexGrid g = rectGrid(3, 1);
+        g.setTile(Hex(1, 0), "obstacle");
+        CHECK(findPath(g, Hex(0,0), Hex(2,0)).empty());                 // ground blocked
+        CHECK(!findPath(g, Hex(0,0), Hex(2,0), nullptr, true).empty()); // flyer crosses
+    }
+    // Flyers are immune to holes; ground units die on them.
+    {
+        HexGrid g = rectGrid(3, 1); g.setTile(Hex(0, 0), "hole");
+        UnitTemplate f = mover("flyer", 100, 1.0); f.flying = true; f.attack = 0;
+        Mission m; m.playerBases = {Hex(2, 0)}; m.lives = 1;
+        m.spawns = { SpawnEvent{0.0, "flyer", Hex(0, 0), {}} };
+        Battle b = makeBattle(g, m, {{"flyer", f}}, 1);
+        b.update(1.0 / 30.0);
+        bool alive = false; for (auto& u : b.units()) if (u.faction == Faction::Attacker) alive = true;
+        CHECK(alive); // survived standing on the hole
+    }
+    // Regeneration: enough hp/s outlasts a lava tile that would otherwise kill.
+    {
+        auto build = [](double regen) {
+            HexGrid g = rectGrid(3, 1); g.setTile(Hex(0, 0), "lava");
+            UnitTemplate r = mover("r", 60, 0.0); r.attack = 0; r.hpRegen = regen;
+            Mission m; m.playerBases = {Hex(2, 0)}; m.lives = 1;
+            m.spawns = { SpawnEvent{0.0, "r", Hex(0, 0), {}} };
+            return std::make_pair(g, m);
+        };
+        { auto [g,m] = build(0.0);  Battle b = makeBattle(g, m, {{"r", mover("r",60,0.0)}}, 1);
+          // rebuild template with attack 0 (mover default attack 5 → harmless anyway)
+          runToEnd(b); CHECK(b.outcome() == BattleOutcome::Victory); } // burned to death
+        { auto [g,m] = build(100.0);
+          UnitTemplate r = mover("r",60,0.0); r.attack=0; r.hpRegen=100.0;
+          Battle b = makeBattle(g, m, {{"r", r}}, 1);
+          runToEnd(b, 2000); CHECK(b.outcome() == BattleOutcome::Ongoing); } // out-heals lava
+    }
+}
+
+// --- TD fixed route: an attacker follows its authored path -------------------
+static void testAttackerPath() {
+    HexGrid g = rectGrid(5, 3);
+    UnitTemplate e = mover("e", 100, 3.0); e.attack = 0;
+    Mission m; m.playerBases = {Hex(4, 1)}; m.lives = 1;
+    // Spawn on row 1 but route via (2,0) — off the straight line to the base.
+    m.spawns = { SpawnEvent{0.0, "e", Hex(0, 1), { Hex(2, 0) }} };
+    Battle b = makeBattle(g, m, {{"e", e}}, 1);
+    bool viaWaypoint = false;
+    for (int i = 0; i < 300 && b.outcome() == BattleOutcome::Ongoing; ++i) {
+        b.update(1.0 / 30.0);
+        for (auto& u : b.units()) if (u.pos == Hex(2, 0)) viaWaypoint = true;
+    }
+    CHECK(viaWaypoint);
+    CHECK(b.outcome() == BattleOutcome::Defeat); // still reaches the base after
 }
 
 // --- tile hazards, weather, high ground (regression) ------------------------
@@ -483,6 +601,9 @@ int main() {
     testSkillSchedule();
     testSkillCellEffect();
     testEnemyAI();
+    testHexElements();
+    testArchetypes();
+    testAttackerPath();
     testEnvironment();
     testJson();
     testBattle();

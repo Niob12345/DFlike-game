@@ -9,11 +9,21 @@ std::vector<Hex> findPath(
     const HexGrid& grid,
     const Hex& start,
     const Hex& goal,
-    const std::function<bool(const Hex&)>& blocked) {
+    const std::function<bool(const Hex&)>& blocked,
+    bool flying) {
 
-    // Routability (not mere passability) gates pathing, so routes avoid lethal
-    // tiles like holes — a unit only ends up on one if it is pushed there.
-    if (!grid.routable(start) || !grid.routable(goal)) return {};
+    // Flyers ignore terrain entirely (walls, liquids, holes); ground units may
+    // only route over routable tiles, so their paths avoid lethal holes.
+    auto routable = [&](const Hex& h) { return flying ? grid.contains(h) : grid.routable(h); };
+    auto cost = [&](const Hex& h) { return flying ? 1.0 : grid.moveCost(h); };
+    auto neighbors = [&](const Hex& h) {
+        std::vector<Hex> out;
+        if (flying) { for (const Hex& n : hexNeighbors(h)) if (grid.contains(n)) out.push_back(n); }
+        else out = grid.routableNeighbors(h);
+        return out;
+    };
+
+    if (!routable(start) || !routable(goal)) return {};
     if (start == goal) return {start};
 
     struct Node {
@@ -45,12 +55,12 @@ std::vector<Hex> findPath(
         }
 
         double curG = gScore[cur];
-        for (const Hex& nb : grid.routableNeighbors(cur)) {
+        for (const Hex& nb : neighbors(cur)) {
             // A blocked hex is impassable unless it's the goal itself, so a unit
             // can still path up to an enemy it intends to attack.
             if (blocked && blocked(nb) && !(nb == goal)) continue;
 
-            double tentative = curG + grid.moveCost(nb);
+            double tentative = curG + cost(nb);
             auto it = gScore.find(nb);
             if (it == gScore.end() || tentative < it->second) {
                 gScore[nb] = tentative;

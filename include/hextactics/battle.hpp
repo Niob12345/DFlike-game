@@ -11,6 +11,7 @@
 #include "damage.hpp"
 #include "effects.hpp"
 #include "skill.hpp"
+#include "hexfx.hpp"
 #include <vector>
 #include <string>
 #include <random>
@@ -18,10 +19,20 @@
 
 namespace ht {
 
+// All the data catalogues a battle runs on, bundled so the constructor stays
+// small as systems are added.
+struct Content {
+    DamageCatalog damage;
+    StatusCatalog statuses;
+    SkillCatalog  skills;
+    HexFXCatalog  hexfx;
+};
+
 struct SpawnEvent {
     double time = 0.0;
     std::string unitId;
     Hex spawn;
+    std::vector<Hex> path = {}; // optional fixed TD route to the base (empty = A*)
 };
 
 struct GlobalEffect {
@@ -61,8 +72,7 @@ struct TempHexEffect {
 
 class Battle {
 public:
-    Battle(HexGrid grid, Mission mission, DamageCatalog catalog,
-           StatusCatalog statuses, SkillCatalog skills,
+    Battle(HexGrid grid, Mission mission, Content content,
            std::unordered_map<std::string, UnitTemplate> templates,
            uint32_t seed = 12345);
 
@@ -94,7 +104,14 @@ public:
     std::vector<SkillTargetCell> previewSkill(int unitId, const std::string& skillId, int dir) const;
 
     // --- Events on tiles ----------------------------------------------------
+    // Simple status hazard: apply a named status to occupants for a duration.
     void applyHexEffect(const Hex& at, const std::string& effectId, double duration);
+    // Element engine: add `amount` intensity of an element to a hex and the hexes
+    // within `radius`, triggering reactions with whatever is already there.
+    void applyHexElement(const Hex& center, const std::string& elementId,
+                         double amount, int radius = 0);
+    // Read the elements sitting on a hex (for the view/tools).
+    const std::vector<ActiveElement>* hexElementsAt(const Hex& h) const;
 
     // --- State queries (read-only view) ------------------------------------
     const HexGrid& grid() const { return grid_; }
@@ -111,8 +128,11 @@ public:
 private:
     void step(double dt);
     void spawnDue();
-    void regenResources(double dt);     // DP, unit SP, skill cooldowns
+    void regenResources(double dt);     // DP, unit SP, skill cooldowns, hp regen
     void applyEnvironment(double dt);
+    void updateHexElements(double dt);  // element tiers act, then decay
+    void reactHexElement(std::vector<ActiveElement>& list, const Hex& at,
+                         const std::string& elementId, double amount);
     void tickStatuses(double dt);
     void updateAI(double dt);           // enemy detection / aggro
     void updateMovement(double dt);     // all units, occupancy-aware
@@ -142,13 +162,12 @@ private:
 
     HexGrid grid_;
     Mission mission_;
-    DamageCatalog catalog_;
-    StatusCatalog statuses_;
-    SkillCatalog skills_;
+    Content content_;
     std::unordered_map<std::string, UnitTemplate> templates_;
 
     std::vector<Unit> units_;
     std::unordered_map<Hex, std::vector<TempHexEffect>, HexHash> hexEffects_;
+    std::unordered_map<Hex, std::vector<ActiveElement>, HexHash> hexElements_;
     int nextUnitId_ = 0;
     size_t spawnCursor_ = 0;
 

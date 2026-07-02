@@ -64,6 +64,9 @@ SkillCatalog loadSkillCatalog(const JsonValue& root) {
         s.effectDuration = e["effectDuration"].asDouble(0.0);
         s.groundEffect = e["groundEffect"].asString("");
         s.groundDuration = e["groundDuration"].asDouble(0.0);
+        s.groundElement = e["groundElement"].asString("");
+        s.groundAmount = e["groundAmount"].asDouble(1.0);
+        s.groundRadius = e["groundRadius"].asInt(0);
         for (const auto& c : e["shape"].items())
             s.shape.push_back(SkillCell{Hex(c["q"].asInt(), c["r"].asInt()),
                                         c["mult"].asDouble(1.0),
@@ -75,6 +78,52 @@ SkillCatalog loadSkillCatalog(const JsonValue& root) {
 
 SkillCatalog loadSkillCatalogFile(const std::string& path) {
     return loadSkillCatalog(JsonValue::parseFile(path));
+}
+
+HexFXCatalog loadHexFXCatalog(const JsonValue& root) {
+    if (!root["elements"].isArray()) return HexFXCatalog::defaults();
+    HexFXCatalog cat;
+    for (const auto& e : root["elements"].items()) {
+        HexElementDef d;
+        d.id = e["id"].asString();
+        if (d.id.empty()) continue;
+        d.buildPerHit = e["buildPerHit"].asDouble(1.0);
+        d.decayPerSec = e["decayPerSec"].asDouble(0.0);
+        d.maxIntensity = e["maxIntensity"].asDouble(3.0);
+        for (const auto& t : e["tiers"].items())
+            d.tiers.push_back(ElementTier{t["at"].asDouble(1.0), t["tickDamage"].asDouble(0.0),
+                t["damageType"].asString("fire"), t["status"].asString(""),
+                t["statusDuration"].asDouble(0.0)});
+        cat.addElement(d);
+    }
+    for (const auto& r : root["reactions"].items())
+        cat.addReaction(HexReactionDef{r["existing"].asString(), r["incoming"].asString(),
+            r["consumeExisting"].asBool(true), r["consumeIncoming"].asBool(true),
+            r["produce"].asString(""), r["produceIntensity"].asDouble(0.0),
+            r["applyStatus"].asString(""), r["statusDuration"].asDouble(0.0)});
+    return cat;
+}
+
+HexFXCatalog loadHexFXCatalogFile(const std::string& path) {
+    return loadHexFXCatalog(JsonValue::parseFile(path));
+}
+
+// Load a JSON file if it exists, else return a null value (defaults kick in).
+static JsonValue tryParse(const std::string& path) {
+    std::ifstream f(path);
+    if (!f) return JsonValue();
+    return JsonValue::parseFile(path);
+}
+
+Content loadContent(const std::string& dataDir) {
+    Content c;
+    c.damage   = loadDamageCatalog(tryParse(dataDir + "/damage_types.json"));
+    c.statuses = loadStatusCatalog(tryParse(dataDir + "/effects.json"));
+    c.skills   = loadSkillCatalog(tryParse(dataDir + "/skills.json"));
+    c.hexfx    = loadHexFXCatalog(tryParse(dataDir + "/hex_elements.json"));
+    // Empty damage catalogue → fall back to defaults so combat still works.
+    if (c.damage.all().empty()) c.damage = DamageCatalog::defaults();
+    return c;
 }
 
 static std::unordered_map<std::string, double> loadResist(const JsonValue& obj) {
@@ -116,6 +165,8 @@ UnitTemplate loadUnitTemplate(const JsonValue& o) {
     t.spStart = o["spStart"].asDouble(0.0);
     t.spRegen = o["spRegen"].asDouble(1.0);
     t.detectionRadius = o["detectionRadius"].asInt(0);
+    t.flying = o["flying"].asBool(false);
+    t.hpRegen = o["hpRegen"].asDouble(0.0);
     return t;
 }
 
@@ -205,6 +256,8 @@ HexGrid loadMap(const JsonValue& root, Mission& mission) {
         ev.time = s["time"].asDouble(0.0);
         ev.unitId = s["unit"].asString();
         ev.spawn = loadHex(s["at"]);
+        for (const auto& p : s["path"].items()) // optional fixed TD route
+            ev.path.push_back(loadHex(p));
         mission.spawns.push_back(ev);
     }
     std::stable_sort(mission.spawns.begin(), mission.spawns.end(),

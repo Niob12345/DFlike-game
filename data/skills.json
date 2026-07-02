@@ -13,7 +13,7 @@
     {
       "id": "firestorm", "name": "Firestorm",
       "spCost": 18, "cooldown": 3.0, "damageType": "fire",
-      "applyEffect": "burning", "groundEffect": "burning", "groundDuration": 4.0,
+      "applyEffect": "burning", "groundElement": "fire", "groundAmount": 1.0,
       "shape": [ { "q": 1, "r": 0,  "mult": 1.0 },
                  { "q": 1, "r": -1, "mult": 0.7 },
                  { "q": 2, "r": -1, "mult": 0.7 } ]

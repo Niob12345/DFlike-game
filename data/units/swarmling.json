@@ -1,0 +1,6 @@
+{
+  "id": "swarmling", "name": "Swarmling", "role": "dps",
+  "maxHp": 55, "attack": 12, "damageType": "slashing",
+  "attackRange": 1, "attackInterval": 0.8, "moveSpeed": 3.2,
+  "deployCost": 0, "detectionRadius": 2
+}

@@ -51,6 +51,10 @@ struct UnitTemplate {
 
     // Enemy AI: hexes within this radius trigger aggro toward player units.
     int detectionRadius = 0;
+
+    // Archetype capabilities (classic TD roles are stat combos + these flags).
+    bool flying = false;   // ignores terrain (walls/holes/liquids), immune to holes
+    double hpRegen = 0.0;  // self-heal per second
 };
 
 // A queued skill activation. The player either casts immediately from the unit's
@@ -96,6 +100,7 @@ struct Unit {
     // Enemy AI.
     AIState ai = AIState::Advance;
     int aggroTarget = -1;       // id of the player unit being chased, or -1
+    size_t wpCursor = 0;        // attacker: index into a fixed TD route
 
     // Active buffs / debuffs / DoTs imposed by skills, tiles or weather.
     std::vector<ActiveStatus> statuses;

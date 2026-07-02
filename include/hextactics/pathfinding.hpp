@@ -14,7 +14,8 @@ std::vector<Hex> findPath(
     const HexGrid& grid,
     const Hex& start,
     const Hex& goal,
-    const std::function<bool(const Hex&)>& blocked = nullptr);
+    const std::function<bool(const Hex&)>& blocked = nullptr,
+    bool flying = false);
 
 // Total move cost of walking a path (sum of entered tiles' costs). The start
 // tile is free; each subsequent tile contributes its move cost.

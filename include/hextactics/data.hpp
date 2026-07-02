@@ -30,6 +30,15 @@ StatusCatalog loadStatusCatalogFile(const std::string& path);
 SkillCatalog loadSkillCatalog(const JsonValue& root);
 SkillCatalog loadSkillCatalogFile(const std::string& path);
 
+// Parse the hex-element engine catalogue (see data/hex_elements.json). Falls
+// back to the built-in defaults when the file is absent or empty.
+HexFXCatalog loadHexFXCatalog(const JsonValue& root);
+HexFXCatalog loadHexFXCatalogFile(const std::string& path);
+
+// Load the full content bundle from a data directory (damage/effects/skills/
+// hexfx). Missing files fall back to built-in defaults.
+Content loadContent(const std::string& dataDir);
+
 // Parse one unit template from a JSON object.
 UnitTemplate loadUnitTemplate(const JsonValue& obj);
 

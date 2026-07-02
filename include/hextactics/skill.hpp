@@ -34,8 +34,11 @@ struct SkillDef {
     std::string damageType = "";   // empty → use the caster's own damage type
     std::string applyEffect = "";  // optional status applied to those hit
     double effectDuration = 0.0;   // override duration for the applied effect
-    std::string groundEffect = ""; // optional temporary hex hazard left behind
+    std::string groundEffect = ""; // optional temporary hex status hazard left behind
     double groundDuration = 0.0;
+    std::string groundElement = "";// optional hex element deposited on struck cells
+    double groundAmount = 1.0;     // intensity added per struck cell
+    int groundRadius = 0;          // splash radius of the element
     std::vector<SkillCell> shape;  // cells, authored along direction 0
     std::string display;
 };

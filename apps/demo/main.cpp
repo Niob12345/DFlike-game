@@ -52,15 +52,13 @@ static void printField(const Battle& b, int W, int H) {
 int main(int argc, char** argv) {
     std::string dataDir = (argc > 1) ? argv[1] : "data";
     try {
-        DamageCatalog dmg = loadDamageCatalogFile(dataDir + "/damage_types.json");
-        StatusCatalog fx  = loadStatusCatalogFile(dataDir + "/effects.json");
-        SkillCatalog  sk  = loadSkillCatalogFile(dataDir + "/skills.json");
-        auto templates    = loadUnitDir(dataDir + "/units");
+        Content content = loadContent(dataDir);
+        auto templates  = loadUnitDir(dataDir + "/units");
 
         Mission mission;
         HexGrid grid = loadMapFile(dataDir + "/maps/verge_pass.json", mission);
 
-        Battle battle(std::move(grid), mission, dmg, fx, sk, templates, /*seed=*/2026);
+        Battle battle(std::move(grid), mission, content, templates, /*seed=*/2026);
         battle.onEvent = [](const std::string& s) { std::cout << "  [log] " << s << "\n"; };
 
         std::cout << "=== " << mission.name << " ===\n";
