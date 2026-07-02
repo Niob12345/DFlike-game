@@ -37,6 +37,10 @@ target_link_libraries(hextactics_demo PRIVATE hextactics_core)
 add_executable(hextactics_sandbox apps/sandbox/main.cpp)
 target_link_libraries(hextactics_sandbox PRIVATE hextactics_core)
 
+# --- unified desktop app (seed: terminal shell over the engine) --------------
+add_executable(hextactics apps/hextactics/main.cpp)
+target_link_libraries(hextactics PRIVATE hextactics_core)
+
 # --- tests ------------------------------------------------------------------
 enable_testing()
 add_executable(hextactics_tests tests/test_main.cpp)

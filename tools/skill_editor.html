@@ -96,6 +96,30 @@
     <button class="ghost" id="btnImport" style="width:100%">Import from JSON below</button>
     <textarea id="json" spellcheck="false"></textarea>
   </div>
+
+  <div class="panel" style="flex:1 1 100%">
+    <h1 style="font-size:15px;margin:0 0 4px">Test zone</h1>
+    <p class="hint">Enemies (red) advance toward the caster (U) with the usual AI but deal no damage.
+       Aim and <b>Cast</b> the current skill to see hits; the skill's damage type stamps a hex element
+       (fire/ice→cold/arcane→poison) that builds up, tiers, decays and <b>reacts</b>
+       (cold+water = freeze, fire+water = out). Or stamp elements by hand to test reactions.</p>
+    <div class="row" style="align-items:flex-end; flex-wrap:wrap">
+      <div style="max-width:120px"><label>caster attack</label><input id="aAtk" type="number" value="100"></div>
+      <div style="max-width:150px"><label>aim facing</label>
+        <select id="aFacing"><option value="0">0 E</option><option value="1">1 NE</option>
+          <option value="2">2 NW</option><option value="3">3 W</option>
+          <option value="4">4 SW</option><option value="5">5 SE</option></select></div>
+      <div style="max-width:170px"><label>click places</label>
+        <select id="aStamp"><option value="">enemy</option><option>fire</option>
+          <option>poison</option><option>cold</option><option>wet</option><option>oil</option></select></div>
+      <div><button id="aCast">Cast</button></div>
+      <div><button id="aPlay" class="ghost">▶ Play</button></div>
+      <div><button id="aStep" class="ghost">Step</button></div>
+      <div><button id="aReset" class="ghost">Reset</button></div>
+    </div>
+    <div id="arena"></div>
+    <div id="aLog" class="hint" style="min-height:18px"></div>
+  </div>
 </div>
 
 <script>
@@ -201,6 +225,121 @@ $("btnCopy").onclick=()=>{ $("json").value=toJSON(); navigator.clipboard&&naviga
 $("btnDownload").onclick=()=>{ const b=new Blob([toJSON()],{type:"application/json"});
   const a=document.createElement("a"); a.href=URL.createObjectURL(b); a.download="skills.json"; a.click(); };
 $("btnImport").onclick=()=>{ try{ fromJSON($("json").value); }catch(e){ alert("Bad JSON: "+e.message); } };
+
+// ---- Test zone: no-damage enemies with basic AI + live element engine ------
+const ARAD = 4, ADT = 0.1;
+const ELEM_COLOR = { fire:"#e05a2b", poison:"#4caf50", cold:"#5bb6d6", wet:"#3f7fd6", oil:"#8a6d3b" };
+const ELEM_DECAY = { fire:0.5, poison:0.0, cold:0.4, wet:0.3, oil:0.05 };
+let enemies = [];                 // {q,r,hp,burn,freeze}
+let elems = new Map();            // "q,r" -> { fire, poison, cold, wet, oil }
+let aTimer = null, lastHits = new Map();
+
+function aList(){ let a=[]; for(let q=-ARAD;q<=ARAD;q++)for(let r=-ARAD;r<=ARAD;r++) if(hexDist(q,r)<=ARAD) a.push([q,r]); return a; }
+function enemyAt(q,r){ return enemies.find(e=>e.q===q&&e.r===r); }
+function alog(s){ $("aLog").textContent = s; }
+
+function stampElement(key,id,amt){
+  const cur = elems.get(key) || {};
+  // Reactions (mirror the engine defaults).
+  const react=(a,b)=>(cur[a]>0 && b===id) || (cur[b]>0 && a===id);
+  const [q,r]=key.split(",").map(Number); const en=enemyAt(q,r);
+  if(react("cold","wet")){ delete cur.cold; delete cur.wet; if(en) en.freeze=1.5; elems.set(key,cur); alog("cold + water → frozen!"); return; }
+  if(react("fire","wet")){ delete cur.fire; delete cur.wet; elems.set(key,cur); alog("fire + water → extinguished"); return; }
+  if(cur.oil>0 && id==="fire"){ delete cur.oil; cur.fire=3; elems.set(key,cur); alog("oil + fire → flare-up!"); return; }
+  cur[id]=Math.min(id==="poison"?4:3,(cur[id]||0)+amt); elems.set(key,cur);
+}
+
+function tierDamage(id,intensity){ // per second, mirrors defaults
+  if(id==="fire") return intensity>=1?(intensity>=2?16:12):0;
+  if(id==="poison") return intensity>=3?20:intensity>=2?12:intensity>=1?6:0;
+  return 0;
+}
+
+function stepArena(){
+  // Move each enemy one hex toward the caster (centre); they can't share a hex.
+  enemies.sort((a,b)=>hexDist(a.q,a.r)-hexDist(b.q,b.r));
+  for(const e of enemies){
+    if(e.freeze>0){ e.freeze-=ADT; continue; }
+    if(hexDist(e.q,e.r)<=1) continue; // stop adjacent to the caster
+    let best=null,bd=1e9;
+    for(let d=0;d<6;d++){ const [nq,nr]=[[1,0],[1,-1],[0,-1],[-1,0],[-1,1],[0,1]][d];
+      const q=e.q+nq,r=e.r+nr; if(hexDist(q,r)>ARAD) continue; if(q===0&&r===0) continue;
+      if(enemyAt(q,r)) continue; const dd=hexDist(q,r); if(dd<bd){bd=dd;best=[q,r];} }
+    if(best){ e.q=best[0]; e.r=best[1]; }
+  }
+  // Elements act, then decay; poison persists.
+  for(const [key,cur] of [...elems]){ const [q,r]=key.split(",").map(Number); const en=enemyAt(q,r);
+    for(const id of Object.keys(cur)){
+      const inten=cur[id]; if(inten<=0){ delete cur[id]; continue; }
+      if(en){ const dmg=tierDamage(id,inten)*ADT; if(dmg>0) en.hp-=dmg;
+        if(id==="fire"&&inten>=2) en.burn=Math.max(en.burn||0,3); if(id==="cold") en.freeze=Math.max(en.freeze||0,0.2); }
+      const dec=ELEM_DECAY[id]||0; if(dec>0){ cur[id]-=dec*ADT; if(cur[id]<=0.01) delete cur[id]; }
+    }
+    if(Object.keys(cur).length===0) elems.delete(key); else elems.set(key,cur);
+  }
+  // Burning status ticks; clear the dead.
+  for(const e of enemies){ if(e.burn>0){ e.hp-=18*ADT; e.burn-=ADT; } }
+  enemies=enemies.filter(e=>e.hp>0);
+  drawArena();
+}
+
+function castArena(){
+  const facing=+$("aFacing").value, atk=+$("aAtk").value||0;
+  const dtype=$("damageType").value;
+  const elemFor = dtype==="fire"?"fire": dtype==="ice"?"cold": dtype==="arcane"?"poison": "";
+  lastHits=new Map();
+  for(const [k,v] of cells){ const [cq,cr]=k.split(",").map(Number); const [rq,rr]=rotate(cq,cr,facing);
+    const key=rq+","+rr; const en=enemyAt(rq,rr);
+    if(en){ const dmg=Math.round(atk*v.mult); en.hp-=dmg; lastHits.set(key,dmg);
+      if(v.effect==="stunned") en.freeze=1.5; if(v.effect==="burning") en.burn=3; }
+    if(elemFor) stampElement(key,elemFor,1);
+  }
+  if($("applyEffect").value==="burning") for(const [k] of lastHits){ const [q,r]=k.split(",").map(Number); const e=enemyAt(q,r); if(e) e.burn=3; }
+  enemies=enemies.filter(e=>e.hp>0);
+  alog(`cast: ${lastHits.size} hit(s)`+(elemFor?`, stamped ${elemFor}`:""));
+  drawArena();
+}
+
+function drawArena(){
+  let minx=1e9,miny=1e9,maxx=-1e9,maxy=-1e9; const coords=aList();
+  for(const [q,r] of coords){ const [x,y]=px(q,r); minx=Math.min(minx,x-SIZE);maxx=Math.max(maxx,x+SIZE);miny=Math.min(miny,y-SIZE);maxy=Math.max(maxy,y+SIZE); }
+  let svg=`<svg viewBox="${minx} ${miny} ${maxx-minx} ${maxy-miny}">`;
+  const facing=+($("aFacing")?$("aFacing").value:0);
+  const litCast=new Set(); for(const [k] of cells){ const [q,r]=k.split(",").map(Number); const [rq,rr]=rotate(q,r,facing); litCast.add(rq+","+rr); }
+  for(const [q,r] of coords){ const [x,y]=px(q,r); const key=q+","+r; const center=(q===0&&r===0);
+    let fill = center?"#3a4a63":"#222a38";
+    const cur=elems.get(key);
+    if(cur){ let top=null,ti=0; for(const id in cur) if(cur[id]>ti){ti=cur[id];top=id;} if(top){ fill=ELEM_COLOR[top]; } }
+    svg+=`<polygon points="${corners(x,y)}" fill="${fill}" ${litCast.has(key)?'stroke="#f0a44b" stroke-width="2.5"':''} data-q="${q}" data-r="${r}"/>`;
+    if(center) svg+=`<text class="lbl" x="${x}" y="${y+3}">U</text>`;
+    const en=enemyAt(q,r);
+    if(en){ svg+=`<circle cx="${x}" cy="${y}" r="${SIZE*0.5}" fill="#c0392b" stroke="#0c0f15"/>`;
+      const w=SIZE, hpw=Math.max(0,Math.min(1,en.hp/100))*w;
+      svg+=`<rect x="${x-w/2}" y="${y-SIZE*0.75}" width="${w}" height="4" fill="#333"/>`+
+           `<rect x="${x-w/2}" y="${y-SIZE*0.75}" width="${hpw}" height="4" fill="#5cd65c"/>`;
+      if(en.freeze>0) svg+=`<text class="lbl" x="${x}" y="${y+3}" style="fill:#bff">❄</text>`;
+      else if(en.burn>0) svg+=`<text class="lbl" x="${x}" y="${y+3}" style="fill:#ffd">🔥</text>`;
+    }
+    if(lastHits.has(key)) svg+=`<text class="lbl" x="${x}" y="${y-SIZE*0.9}" style="fill:#ff6">-${lastHits.get(key)}</text>`;
+  }
+  svg+="</svg>"; $("arena").innerHTML=svg;
+  $("arena").querySelectorAll("polygon").forEach(p=>p.onclick=()=>{
+    const q=+p.dataset.q, r=+p.dataset.r; if(q===0&&r===0) return; const stamp=$("aStamp").value;
+    if(stamp) stampElement(q+","+r, stamp, 1);
+    else { const e=enemyAt(q,r); if(e) enemies=enemies.filter(x=>x!==e); else enemies.push({q,r,hp:100,burn:0,freeze:0}); }
+    drawArena();
+  });
+}
+
+$("aStep").onclick=stepArena;
+$("aCast").onclick=castArena;
+$("aFacing").onchange=drawArena;
+$("aReset").onclick=()=>{ enemies=[]; elems=new Map(); lastHits=new Map(); alog(""); drawArena(); };
+$("aPlay").onclick=()=>{ if(aTimer){ clearInterval(aTimer); aTimer=null; $("aPlay").textContent="▶ Play"; }
+  else { aTimer=setInterval(stepArena,100); $("aPlay").textContent="⏸ Pause"; } };
+// Seed a couple of enemies.
+enemies=[{q:3,r:-1,hp:100,burn:0,freeze:0},{q:2,r:1,hp:100,burn:0,freeze:0},{q:-3,r:1,hp:100,burn:0,freeze:0}];
+drawArena();
 
 // Seed with the example lance (120 / 80 / 80).
 cells.set("1,0",{mult:1.2,effect:""}); cells.set("2,0",{mult:0.8,effect:""}); cells.set("3,0",{mult:0.8,effect:""});

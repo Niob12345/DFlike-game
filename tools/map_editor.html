@@ -52,6 +52,7 @@
       <button class="ghost" data-mode="terrain">Terrain</button>
       <button class="ghost" data-mode="site">Site</button>
       <button class="ghost" data-mode="deploy">Deployable</button>
+      <button class="ghost" data-mode="path">Enemy path</button>
     </div>
     <div id="palette" style="margin-top:6px"></div>
     <div id="board"></div>
@@ -75,7 +76,7 @@
     <button class="ghost" id="addGlobal">+ weather</button>
 
     <label>Spawns</label>
-    <table id="spawns"><thead><tr><th>t</th><th>unit</th><th>q</th><th>r</th><th></th></tr></thead><tbody></tbody></table>
+    <table id="spawns"><thead><tr><th>t</th><th>unit</th><th>q</th><th>r</th><th>route</th><th></th></tr></thead><tbody></tbody></table>
     <button class="ghost" id="addSpawn">+ spawn</button>
 
     <div class="row">
@@ -102,6 +103,7 @@ let W=11,H=11;
 const tiles=new Map(); // "q,r" -> {terrain,deployable,site}
 let brush={mode:"terrain", terrain:"plain", site:"playerBase"};
 let painting=false;
+let enemyPath=[]; // ordered [q,r] hexes — a classic TD route to the base
 
 function key(q,r){return q+","+r;}
 function initTiles(){ tiles.clear();
@@ -121,13 +123,20 @@ function palette(){
     for(const s0 of SITES){ const s=document.createElement("span");
       s.className="swatch"+(brush.site===s0?" sel":""); s.textContent=s0;
       s.onclick=()=>{brush.site=s0; palette();}; box.appendChild(s); }
-  } else { box.innerHTML=`<span class="hint">Click tiles to toggle "can summon here".</span>`; }
+  } else if(brush.mode==="deploy"){ box.innerHTML=`<span class="hint">Click tiles to toggle "can summon here".</span>`;
+  } else { box.innerHTML=`<span class="hint">Click hexes in order to draw the enemy route (click the last one again to undo). Spawns with "path" ticked follow it.</span> <button class="ghost" id="clrPath" style="margin:0">Clear route</button>`;
+    const c=document.getElementById("clrPath"); if(c) c.onclick=()=>{ enemyPath=[]; draw(); }; }
 }
 
 function paint(q,r){ const t=tiles.get(key(q,r)); if(!t) return;
   if(brush.mode==="terrain") t.terrain=brush.terrain;
   else if(brush.mode==="site") t.site=brush.site;
-  else t.deployable=!t.deployable;
+  else if(brush.mode==="deploy") t.deployable=!t.deployable;
+  else { // path mode: extend, or undo if the last hex is clicked again
+    const last=enemyPath[enemyPath.length-1];
+    if(last && last[0]===q && last[1]===r) enemyPath.pop();
+    else enemyPath.push([q,r]);
+  }
   draw();
 }
 
@@ -142,12 +151,18 @@ function draw(){
     if(m) svg+=`<text class="lbl" x="${x}" y="${y+3}">${m}</text>`;
     else if(t.deployable) svg+=`<text class="lbl" x="${x}" y="${y+3}">·</text>`;
   }
+  // Enemy route overlay: connecting line + step numbers.
+  for(let i=0;i<enemyPath.length;i++){ const [pq,pr]=enemyPath[i]; const [x,y]=px(pq,pr);
+    if(i>0){ const [aq,ar]=enemyPath[i-1]; const [ax,ay]=px(aq,ar);
+      svg+=`<line x1="${ax}" y1="${ay}" x2="${x}" y2="${y}" stroke="#f0a44b" stroke-width="3" opacity="0.85"/>`; }
+    svg+=`<circle cx="${x}" cy="${y}" r="8" fill="#f0a44b"/><text class="lbl" x="${x}" y="${y+3}" style="fill:#1a1206">${i+1}</text>`;
+  }
   svg+="</svg>"; $("board").innerHTML=svg;
   const b=$("board").querySelector("svg");
   const hit=e=>{ const el=document.elementFromPoint(e.clientX,e.clientY);
     if(el&&el.tagName==="polygon") paint(+el.dataset.q,+el.dataset.r); };
   b.addEventListener("pointerdown",e=>{painting=true; hit(e);});
-  b.addEventListener("pointermove",e=>{ if(painting) hit(e); });
+  b.addEventListener("pointermove",e=>{ if(painting && brush.mode!=="path") hit(e); }); // no drag-paint for routes
   window.addEventListener("pointerup",()=>painting=false);
 }
 
@@ -160,12 +175,13 @@ function addGlobalRow(effect="chilled",target="attackers"){
     <td><button class="ghost" style="margin:0;padding:2px 8px">✕</button></td>`;
   tr.querySelector("button").onclick=()=>tr.remove(); tb.appendChild(tr);
 }
-function addSpawnRow(t=1,unit="raider",q=0,r=5){
+function addSpawnRow(t=1,unit="raider",q=0,r=5,usePath=false){
   const tb=$("spawns").querySelector("tbody"); const tr=document.createElement("tr");
-  tr.innerHTML=`<td><input type="number" step="0.5" value="${t}" style="width:52px"></td>
-    <td><input value="${unit}" style="width:80px"></td>
-    <td><input type="number" value="${q}" style="width:48px"></td>
-    <td><input type="number" value="${r}" style="width:48px"></td>
+  tr.innerHTML=`<td><input type="number" step="0.5" value="${t}" style="width:48px"></td>
+    <td><input value="${unit}" style="width:74px"></td>
+    <td><input type="number" value="${q}" style="width:42px"></td>
+    <td><input type="number" value="${r}" style="width:42px"></td>
+    <td style="text-align:center"><input type="checkbox" ${usePath?"checked":""} style="width:auto"></td>
     <td><button class="ghost" style="margin:0;padding:2px 8px">✕</button></td>`;
   tr.querySelector("button").onclick=()=>tr.remove(); tb.appendChild(tr);
 }
@@ -181,8 +197,10 @@ function toJSON(){
   const globals=[...$("globals").querySelectorAll("tbody tr")].map(tr=>{
     const s=tr.querySelectorAll("select"); return {effect:s[0].value,target:s[1].value}; });
   const spawns=[...$("spawns").querySelectorAll("tbody tr")].map(tr=>{
-    const i=tr.querySelectorAll("input");
-    return {time:+i[0].value, unit:i[1].value, at:{q:+i[2].value, r:+i[3].value}}; });
+    const i=tr.querySelectorAll("input"); // [time, unit, q, r, usePath(checkbox)]
+    const s={time:+i[0].value, unit:i[1].value, at:{q:+i[2].value, r:+i[3].value}};
+    if(i[4].checked && enemyPath.length) s.path=enemyPath.map(([q,r])=>({q,r}));
+    return s; });
   const doc={ name:$("mapName").value, tiles:tileArr,
     mission:{ name:$("mapName").value, lives:+$("lives").value,
       startDP:+$("startDP").value, dpRegen:+$("dpRegen").value, dpMax:+$("dpMax").value,
@@ -200,7 +218,10 @@ function fromJSON(text){
   $("lives").value=m.lives??3; $("startDP").value=m.startDP??(m.deployPoints??20);
   $("dpRegen").value=m.dpRegen??1.5; $("dpMax").value=m.dpMax??60; $("maxWp").value=m.maxWaypoints??3;
   $("globals").querySelector("tbody").innerHTML=""; (m.globalEffects||[]).forEach(g=>addGlobalRow(g.effect,g.target));
-  $("spawns").querySelector("tbody").innerHTML=""; (m.spawns||[]).forEach(s=>addSpawnRow(s.time,s.unit,s.at.q,s.at.r));
+  $("spawns").querySelector("tbody").innerHTML="";
+  enemyPath=[];
+  (m.spawns||[]).forEach(s=>{ if(s.path&&s.path.length) enemyPath=s.path.map(p=>[p.q,p.r]);
+    addSpawnRow(s.time,s.unit,s.at.q,s.at.r, !!(s.path&&s.path.length)); });
   draw();
 }
 
