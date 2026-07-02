@@ -573,6 +573,27 @@ static void testAttackerPath() {
     CHECK(b.outcome() == BattleOutcome::Defeat); // still reaches the base after
 }
 
+// --- infinite-duration aura projects a buff onto nearby allies --------------
+static void testAura() {
+    SkillDef warcry; warcry.id="warcry"; warcry.name="Warcry"; warcry.spCost=0; warcry.cooldown=0;
+    warcry.auraEffect="rallied"; warcry.auraRadius=2; warcry.auraFaction=SkillDef::AuraFaction::Allies;
+    SkillCatalog sc; sc.add(warcry);
+    Content ct{ DamageCatalog::defaults(), StatusCatalog::defaults(), sc, HexFXCatalog::defaults() };
+
+    HexGrid g = rectGrid(5,1); g.setTile(Hex(1,0),"plain",true); g.setTile(Hex(2,0),"plain",true);
+    UnitTemplate leader; leader.id="leader"; leader.name="Leader"; leader.maxHp=100; leader.attack=20;
+    leader.attackRange=0; leader.attackInterval=1e9; leader.moveSpeed=0; leader.deployCost=0;
+    leader.skills={"warcry"}; leader.spMax=100; leader.spStart=100;
+    UnitTemplate ally = mover("ally", 100, 0.0); ally.deployCost=0;
+    Mission m; m.playerBases={Hex(4,0)}; m.lives=99; m.startDP=0;
+    Battle b(std::move(g), m, ct, {{"leader",leader},{"ally",ally}}, 1);
+    int lid=b.summon("leader",Hex(1,0)); b.summon("ally",Hex(2,0)); // ally within radius 2
+    CHECK(b.castSkill(lid,"warcry",0)); // toggle the aura on
+    for(int i=0;i<5;i++) b.update(1.0/30.0);
+    double allyBuff=0; for(auto&u:b.units()) if(std::string(u.tmpl->name)=="ally") allyBuff=u.attackDelta();
+    CHECK(allyBuff > 0.0); // the ally is continuously rallied by the aura
+}
+
 // --- cast time / telegraph / interrupt / enemy skills / multi-element -------
 static void testCasting() {
     // A skill with cast time resolves late and can be interrupted by a stun.
@@ -933,6 +954,7 @@ int main() {
     testAttackerPath();
     testObjectives();
     testBossPhases();
+    testAura();
     testCasting();
     testEnemySkills();
     testTargeting();

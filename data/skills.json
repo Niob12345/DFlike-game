@@ -185,6 +185,26 @@
           "mult": 1.0
         }
       ]
+    },
+    {
+      "id": "warcry",
+      "name": "Warcry",
+      "spCost": 10,
+      "cooldown": 1.0,
+      "auraEffect": "rallied",
+      "auraRadius": 2,
+      "auraFaction": "allies",
+      "shape": []
+    },
+    {
+      "id": "curse",
+      "name": "Curse",
+      "spCost": 12,
+      "cooldown": 1.0,
+      "auraEffect": "weakened",
+      "auraRadius": 3,
+      "auraFaction": "enemies",
+      "shape": []
     }
   ]
 }

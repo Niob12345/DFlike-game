@@ -62,6 +62,20 @@ SkillCatalog SkillCatalog::defaults() {
         s.spCost = 10; s.cooldown = 8.0; s.selfEffect = "hidden";
         c.add(s);
     }
+    // Warcry: a toggled aura that rallies nearby allies (infinite duration).
+    {
+        SkillDef s; s.id = "warcry"; s.name = "Warcry"; s.display = "Warcry";
+        s.spCost = 10; s.cooldown = 1.0;
+        s.auraEffect = "rallied"; s.auraRadius = 2; s.auraFaction = SkillDef::AuraFaction::Allies;
+        c.add(s);
+    }
+    // Curse: a toggled aura that weakens nearby enemies.
+    {
+        SkillDef s; s.id = "curse"; s.name = "Curse"; s.display = "Curse";
+        s.spCost = 12; s.cooldown = 1.0;
+        s.auraEffect = "weakened"; s.auraRadius = 3; s.auraFaction = SkillDef::AuraFaction::Enemies;
+        c.add(s);
+    }
     return c;
 }
 

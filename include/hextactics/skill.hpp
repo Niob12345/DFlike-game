@@ -46,6 +46,11 @@ struct SkillDef {
     // Displacement (TЗ §2.4): shove targets away from / pull toward the caster.
     enum class Push { None, Away, Toward } push = Push::None;
     int pushDistance = 0;
+    // Toggled aura (TЗ §3 — infinite duration): while active, continuously applies
+    // `auraEffect` to units within `auraRadius` of the caster.
+    std::string auraEffect;
+    int auraRadius = 0;
+    enum class AuraFaction { Allies, Enemies, All } auraFaction = AuraFaction::Allies;
     std::vector<SkillCell> shape;  // cells, authored along direction 0
     std::string display;
 };

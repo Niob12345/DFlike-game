@@ -228,6 +228,14 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
     if (!def.selfEffect.empty())
         applyStatus(caster.statuses, content_.statuses.find(def.selfEffect),
                     def.selfEffectDuration > 0.0 ? def.selfEffectDuration : kUseDefDuration);
+    // Toggled aura: switch on, or off if the same aura is already running.
+    if (!def.auraEffect.empty()) {
+        if (caster.auraEffect == def.auraEffect) { caster.auraEffect.clear();
+            std::ostringstream o; o << caster.tmpl->name << "'s aura fades"; log(o.str()); }
+        else { caster.auraEffect = def.auraEffect; caster.auraRadius = def.auraRadius;
+            caster.auraFaction = (int)def.auraFaction;
+            std::ostringstream o; o << caster.tmpl->name << "'s " << def.name << " aura is active"; log(o.str()); }
+    }
     std::string dtype = def.damageType.empty() ? caster.tmpl->damageType : def.damageType;
 
     std::ostringstream os;
@@ -502,6 +510,7 @@ void Battle::step(double dt) {
     spawnDue();
     regenResources(dt);
     applyEnvironment(dt);
+    updateAuras(dt);
     tickStatuses(dt);
     updateAI(dt);
     updateSkills(dt);
@@ -513,6 +522,25 @@ void Battle::step(double dt) {
     updateObjective(dt);
     reapDead();
     checkOutcome();
+}
+
+// Toggled auras: a unit with an active aura continuously refreshes its effect on
+// units within radius (allies/enemies/all) — an infinite-duration buff field.
+void Battle::updateAuras(double /*dt*/) {
+    for (auto& src : units_) {
+        if (!src.alive || src.auraEffect.empty()) continue;
+        const StatusEffectDef* def = content_.statuses.find(src.auraEffect);
+        if (!def) continue;
+        for (auto& o : units_) {
+            if (!o.alive) continue;
+            bool same = o.faction == src.faction;
+            bool match = src.auraFaction == 2 || (src.auraFaction == 0 && same) ||
+                         (src.auraFaction == 1 && !same);
+            if (!match) continue;
+            if (hexDistance(src.pos, o.pos) <= src.auraRadius)
+                applyStatus(o.statuses, def, kAuraRefresh);
+        }
+    }
 }
 
 // Boss phases: as HP crosses each threshold (descending), apply the phase's

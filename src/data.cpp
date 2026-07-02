@@ -74,6 +74,11 @@ SkillCatalog loadSkillCatalog(const JsonValue& root) {
         s.push = push == "away" ? SkillDef::Push::Away
                : push == "toward" ? SkillDef::Push::Toward : SkillDef::Push::None;
         s.pushDistance = e["pushDistance"].asInt(0);
+        s.auraEffect = e["auraEffect"].asString("");
+        s.auraRadius = e["auraRadius"].asInt(0);
+        std::string af = e["auraFaction"].asString("allies");
+        s.auraFaction = af == "enemies" ? SkillDef::AuraFaction::Enemies
+                      : af == "all" ? SkillDef::AuraFaction::All : SkillDef::AuraFaction::Allies;
         for (const auto& c : e["shape"].items())
             s.shape.push_back(SkillCell{Hex(c["q"].asInt(), c["r"].asInt()),
                                         c["mult"].asDouble(1.0),

@@ -133,6 +133,11 @@ struct Unit {
     std::vector<Hex> castCells;  // telegraph footprint (for the view)
     bool casting() const { return !castingSkill.empty(); }
 
+    // Active toggled aura (infinite duration until re-toggled or the unit dies).
+    std::string auraEffect;
+    int auraRadius = 0;
+    int auraFaction = 0;         // 0 allies, 1 enemies, 2 all
+
     // Enemy AI.
     AIState ai = AIState::Advance;
     int aggroTarget = -1;       // id of the player unit being chased, or -1

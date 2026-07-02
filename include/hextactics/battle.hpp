@@ -162,6 +162,7 @@ private:
     void beginCast(Unit& u, const SkillDef& def, int dir);
     void decayHexEffects(double dt);
     void updatePhases();
+    void updateAuras(double dt);
     void updateObjective(double dt);
     void reapDead();
     void checkOutcome();
