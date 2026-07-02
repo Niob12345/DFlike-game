@@ -390,7 +390,12 @@ class PlaywrightGameClient(GameClient):
         self._page.goto(url_f, wait_until="domcontentloaded")
         self._dismiss_popups()
         self._read_levels_into(planet, category="facility")
-        self._read_ships_into(planet)
+        # Флот читаем только при наличии верфи — иначе кораблей быть не может,
+        # а лишний заход на fleetdispatch тормозит и «залипает» на ранней игре.
+        if planet.level("shipyard") >= 1:
+            self._read_ships_into(planet)
+        else:
+            planet.ships = {}
         planet.is_busy = self._detect_busy()
         return planet
 

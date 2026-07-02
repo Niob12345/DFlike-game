@@ -26,6 +26,18 @@ def test_build_is_delayed_by_jitter_not_instant():
     assert 0 <= eta - c.now() <= 300
 
 
+def test_early_game_uses_short_jitter():
+    cfg = BotConfig()
+    cfg.early_game = True
+    cfg.early_game_jitter_seconds = 20
+    cfg.build_jitter_seconds = 180
+    bot, c, state = _bot(cfg)
+    p = state.planets[0]
+    bot.tick()  # ресурсы есть -> назначается eta в пределах короткого кулдауна
+    assert p.id in bot._build_eta
+    assert 0 <= bot._build_eta[p.id] - c.now() <= 20
+
+
 def test_build_happens_after_jitter_delay():
     cfg = BotConfig()
     cfg.build_jitter_seconds = 300

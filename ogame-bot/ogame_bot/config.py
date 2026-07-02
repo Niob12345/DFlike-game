@@ -90,7 +90,9 @@ class BotConfig:
     poll_interval_seconds: float = 300.0
     min_action_delay: float = 2.0    # антибот: пауза между действиями
     max_action_delay: float = 7.0
-    build_jitter_seconds: float = 300.0  # случайная задержка стройки (до 5 мин)
+    build_jitter_seconds: float = 180.0  # случайная задержка стройки (до 3 мин)
+    early_game: bool = False             # раннее развитие: очень короткий кулдаун
+    early_game_jitter_seconds: float = 20.0
     adaptive_wait: bool = True           # спать до момента, когда постройка по карману
     max_wait_seconds: float = 14400.0    # потолок ожидания (4 ч) в адаптивном режиме
     universe_speed: int = 1
@@ -126,6 +128,8 @@ def load_config(path: str) -> BotConfig:
     cfg.min_action_delay = raw.get("min_action_delay", cfg.min_action_delay)
     cfg.max_action_delay = raw.get("max_action_delay", cfg.max_action_delay)
     cfg.build_jitter_seconds = raw.get("build_jitter_seconds", cfg.build_jitter_seconds)
+    cfg.early_game = raw.get("early_game", cfg.early_game)
+    cfg.early_game_jitter_seconds = raw.get("early_game_jitter_seconds", cfg.early_game_jitter_seconds)
     cfg.adaptive_wait = raw.get("adaptive_wait", cfg.adaptive_wait)
     cfg.max_wait_seconds = raw.get("max_wait_seconds", cfg.max_wait_seconds)
     cfg.universe_speed = raw.get("universe_speed", cfg.universe_speed)

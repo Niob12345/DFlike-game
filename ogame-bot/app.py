@@ -145,6 +145,9 @@ class App:
         ttk.Label(opt, text="Целевых колоний").grid(row=2, column=0, sticky="w", **pad)
         self.sp_col = tk.Spinbox(opt, from_=0, to=15, width=5); self.sp_col.delete(0, "end"); self.sp_col.insert(0, "8")
         self.sp_col.grid(row=2, column=1, sticky="w", **pad)
+        self.var_early = tk.BooleanVar(value=False)
+        ttk.Checkbutton(opt, text="Раннее развитие (короткий кулдаун ~20 сек)",
+                        variable=self.var_early).grid(row=2, column=2, sticky="w", **pad)
 
         btns = ttk.Frame(self.root); btns.pack(fill="x", **pad)
         self.btn_start = ttk.Button(btns, text="▶ Старт", command=self._start)
@@ -223,6 +226,7 @@ class App:
             "start": int(self.sp_start.get()),
             "end": int(self.sp_end.get()),
             "colonies": int(self.sp_col.get()),
+            "early": self.var_early.get(),
         }
 
     def _save_profile(self):
@@ -259,6 +263,7 @@ class App:
         self._set_spin(self.sp_start, p.get("start", 8))
         self._set_spin(self.sp_end, p.get("end", 24))
         self._set_spin(self.sp_col, p.get("colonies", 8))
+        self.var_early.set(p.get("early", False))
 
     @staticmethod
     def _set(entry, value):
@@ -283,6 +288,7 @@ class App:
         cfg.schedule.active_start_hour = f["start"]
         cfg.schedule.active_end_hour = f["end"]
         cfg.colonization.target_colonies = f["colonies"]
+        cfg.early_game = f["early"]
         return cfg
 
     # --- Управление ботом --------------------------------------------------

@@ -237,10 +237,12 @@ class Bot:
             wait = economy.time_to_afford(planet, order.cost, prod)
             return _clamp(wait, self._cap())
 
-        # Ресурсы есть. Не строим мгновенно: назначаем случайный момент <= 5 мин.
+        # Ресурсы есть. Не строим мгновенно: назначаем случайный момент.
         eta = self._build_eta.get(planet.id)
         if eta is None or self._build_key.get(planet.id) != order.key:
-            delay = random.uniform(0, self.cfg.build_jitter_seconds)
+            jitter = (self.cfg.early_game_jitter_seconds if self.cfg.early_game
+                      else self.cfg.build_jitter_seconds)
+            delay = random.uniform(0, jitter)
             self._build_eta[planet.id] = self._now() + delay
             self._build_key[planet.id] = order.key
             return max(1.0, delay)
