@@ -63,6 +63,20 @@ Headless C++17 ядро, отделённое от рендеринга: hex gri
 | Волны врагов, blocking/aggro, хай-тайл (бонус дальности) | `battle.cpp` |
 | Загрузка контента из JSON (units/maps/damage/effects) | `data.hpp` / `.cpp`, `json.hpp` |
 
+## Графика (SDL2)
+
+Базовый графический фронтенд — `apps/game` (`hextactics_game`): flat-top гексы с
+цветом по террейну, тинты элементов на тайлах, юниты кружками с полосками HP,
+телеграфы скилов, контуры баз и HUD (жизни/DP). Авто-играет миссию; управление:
+**Space** пауза, **+/-** скорость, **R** рестарт, **ЛКМ** по deploy-гексу — призыв,
+**Esc/Q** выход. Режим `--shot out.png [--secs t]` рендерит один кадр без окна
+(для CI/скриншотов, проверяется под Xvfb).
+
+Собирается только если найден SDL2 (`find_package`/`pkg-config`); без него ядро и
+CLI собираются как обычно. Linux: `sudo apt install libsdl2-dev` →
+`cmake --build build --target hextactics_game`. Windows-сборку с графикой делает
+воркфлоу (SDL2 через vcpkg, SDL2.dll кладётся рядом с exe).
+
 ## Windows-сборка
 
 Готовый пакет для Windows собирается воркфлоу `.github/workflows/build-windows.yml`

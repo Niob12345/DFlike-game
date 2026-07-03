@@ -12,6 +12,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install SDL2 (for the graphical frontend)
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb
+
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
@@ -37,3 +40,6 @@ jobs:
         run: |
           ./build/hextactics list
           ./build/hextactics play
+
+      - name: Smoke-run graphical frontend (headless render)
+        run: xvfb-run -a ./build/hextactics_game data --shot /tmp/frame.png --secs 5

@@ -18,8 +18,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install SDL2 (vcpkg) for the graphical frontend
+        shell: pwsh
+        run: vcpkg install sdl2:x64-windows
+
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
+          -DVCPKG_TARGET_TRIPLET=x64-windows
 
       - name: Build
         run: cmake --build build --config Release --parallel
@@ -32,15 +39,24 @@ jobs:
         run: |
           $pkg = "HexTactics-windows-x64"
           New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          # console tools + the graphical game (if SDL2 was found)
           Copy-Item build/Release/hextactics.exe, build/Release/hextactics_sandbox.exe, build/Release/hextactics_demo.exe $pkg
+          if (Test-Path build/Release/hextactics_game.exe) {
+            Copy-Item build/Release/hextactics_game.exe $pkg
+            # bundle the SDL2 runtime next to the exe
+            $dll = Get-ChildItem -Recurse -Filter SDL2.dll C:/vcpkg/installed/x64-windows/bin | Select-Object -First 1
+            if ($dll) { Copy-Item $dll.FullName $pkg }
+          }
           Copy-Item -Recurse data, tools $pkg
           Copy-Item README.md, DESKTOP_APP.md $pkg
           @"
-          Hex Tactics - Windows x64. Run in this folder:
-            hextactics.exe list
-            hextactics.exe play
+          Hex Tactics - Windows x64.
+          GRAPHICS: double-click hextactics_game.exe (needs SDL2.dll in this folder).
+            Space pause, +/- speed, R restart, left-click a deploy hex to summon, Esc quit.
+          CONSOLE:
+            hextactics.exe list / play
             hextactics_sandbox.exe sim data\maps\verge_pass.json 100
-          Open tools\skill_editor.html / tools\map_editor.html in a browser.
+          Editors: open tools\skill_editor.html / tools\map_editor.html in a browser.
           "@ | Out-File -Encoding utf8 "$pkg/README-WINDOWS.txt"
           Compress-Archive -Path $pkg -DestinationPath "$pkg.zip" -Force
 
