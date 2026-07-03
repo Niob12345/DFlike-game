@@ -23,6 +23,7 @@ add_library(hextactics_core
   src/effects.cpp
   src/skill.cpp
   src/hexfx.cpp
+  src/passive.cpp
   src/unit.cpp
   src/battle.cpp
   src/data.cpp

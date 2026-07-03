@@ -16,5 +16,8 @@
   "detectionRadius": 1,
   "targetPolicy": "highestHp",
   "armorClass": "heavy",
-  "weight": 3.0
+  "weight": 3.0,
+  "passives": [
+    "tough"
+  ]
 }

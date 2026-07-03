@@ -12,6 +12,7 @@
 #include "effects.hpp"
 #include "skill.hpp"
 #include "hexfx.hpp"
+#include "passive.hpp"
 #include <vector>
 #include <string>
 #include <random>
@@ -26,6 +27,7 @@ struct Content {
     StatusCatalog statuses;
     SkillCatalog  skills;
     HexFXCatalog  hexfx;
+    PassiveCatalog passives = {};
 };
 
 struct SpawnEvent {
@@ -181,6 +183,7 @@ private:
     int nearestEnemyInRange(const Unit& u) const;
     int selectTarget(const Unit& u) const;  // honours stealth, taunt, and policy
     void resolveHit(Unit& attacker, Unit& target, double amountMult, const std::string& typeOverride);
+    void firePassives(Unit& src, Unit& recipient, PassiveTrigger trigger);
     void provokeZoC(Unit& mover, const Hex& from, const Hex& to);
     double elevationMult(const Hex& from, const Hex& to) const;
 

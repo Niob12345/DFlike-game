@@ -130,12 +130,30 @@ static JsonValue tryParse(const std::string& path) {
     return JsonValue::parseFile(path);
 }
 
+PassiveCatalog loadPassiveCatalog(const JsonValue& root) {
+    if (!root["passives"].isArray()) return PassiveCatalog::defaults();
+    PassiveCatalog cat;
+    for (const auto& e : root["passives"].items()) {
+        PassiveDef d;
+        d.id = e["id"].asString();
+        if (d.id.empty()) continue;
+        d.trigger = passiveTriggerFromString(e["trigger"].asString("onCreate"));
+        d.applyStatus = e["applyStatus"].asString("");
+        d.chance = e["chance"].asDouble(1.0);
+        d.duration = e["duration"].asDouble(0.0);
+        d.display = e["display"].asString(d.id);
+        cat.add(d);
+    }
+    return cat;
+}
+
 Content loadContent(const std::string& dataDir) {
     Content c;
     c.damage   = loadDamageCatalog(tryParse(dataDir + "/damage_types.json"));
     c.statuses = loadStatusCatalog(tryParse(dataDir + "/effects.json"));
     c.skills   = loadSkillCatalog(tryParse(dataDir + "/skills.json"));
     c.hexfx    = loadHexFXCatalog(tryParse(dataDir + "/hex_elements.json"));
+    c.passives = loadPassiveCatalog(tryParse(dataDir + "/passives.json"));
     // Empty damage catalogue → fall back to defaults so combat still works.
     if (c.damage.all().empty()) c.damage = DamageCatalog::defaults();
     return c;

@@ -38,7 +38,8 @@ static HexGrid rectGrid(int w, int h, const std::string& terr = "plain") {
 // Full content bundle for constructing a Battle.
 static Content defaultContent() {
     return Content{ DamageCatalog::defaults(), StatusCatalog::defaults(),
-                    SkillCatalog::defaults(), HexFXCatalog::defaults() };
+                    SkillCatalog::defaults(), HexFXCatalog::defaults(),
+                    PassiveCatalog::defaults() };
 }
 static Battle makeBattle(HexGrid g, Mission m,
                          std::unordered_map<std::string, UnitTemplate> t,
@@ -432,6 +433,41 @@ static void testHexElements() {
         b.applyHexElement(Hex(2, 0), "poison", 2.0, /*radius=*/1);
         CHECK(b.hexElementsAt(Hex(2, 0)) != nullptr);
         CHECK(b.hexElementsAt(Hex(1, 0)) != nullptr); // neighbour got splash
+    }
+}
+
+// --- passives: onCreate self-buff and onHit rider ---------------------------
+static void testPassives() {
+    auto hasKind = [](const Unit& u, EffectKind k) {
+        for (auto& s : u.statuses) if (s.def && s.def->kind == k) return true;
+        return false;
+    };
+    // onCreate "tough" gives the unit a permanent damage-taken reduction.
+    {
+        HexGrid g = rectGrid(3, 1); g.setTile(Hex(1, 0), "plain", true);
+        UnitTemplate t = mover("t", 100, 0.0); t.deployCost = 0; t.passives = {"tough"};
+        Mission m; m.playerBases = {Hex(2, 0)}; m.lives = 1;
+        Battle b = makeBattle(g, m, {{"t", t}}, 1);
+        int id = b.summon("t", Hex(1, 0));
+        CHECK(id >= 0);
+        const Unit* u = &b.units()[0];
+        CHECK(hasKind(*u, EffectKind::DamageTakenMod)); // hardened applied at birth
+        CHECK(u->damageTakenMult() < 1.0);
+    }
+    // onHit "ignite_on_hit" sets the victim alight on a basic attack.
+    {
+        HexGrid g = rectGrid(4, 1); g.setTile(Hex(1, 0), "plain", true);
+        UnitTemplate hitter; hitter.id="h"; hitter.name="H"; hitter.maxHp=100; hitter.attack=10;
+        hitter.attackRange=1; hitter.attackInterval=0.5; hitter.moveSpeed=0; hitter.deployCost=0;
+        hitter.passives = {"ignite_on_hit"};
+        UnitTemplate mob = mover("mob", 100000, 0.0); mob.attack=0;
+        Mission m; m.playerBases={Hex(3,0)}; m.lives=99; m.startDP=0;
+        m.spawns={ SpawnEvent{0.0,"mob",Hex(2,0),{}} };
+        Battle b = makeBattle(g, m, {{"h",hitter},{"mob",mob}}, 1);
+        b.summon("h", Hex(1,0));
+        for (int i=0;i<20;i++) b.update(1.0/30.0);
+        const Unit* mobU=nullptr; for(auto&u:b.units()) if(u.faction==Faction::Attacker) mobU=&u;
+        CHECK(mobU && hasKind(*mobU, EffectKind::DamageOverTime)); // burning applied on hit
     }
 }
 
@@ -1049,6 +1085,7 @@ int main() {
     testSkillCellEffect();
     testEnemyAI();
     testHexElements();
+    testPassives();
     testLevelling();
     testReactionBurstAndArmor();
     testArchetypes();

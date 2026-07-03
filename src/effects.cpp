@@ -51,6 +51,8 @@ StatusCatalog StatusCatalog::defaults() {
     // Break / stagger: takes extra damage. Reflect: returns damage to attackers.
     c.add({"exposed",   EffectKind::DamageTakenMod,  0.35, "",         4.0, 3, "Exposed"});
     c.add({"spikes",    EffectKind::Reflect,         0.30, "",         5.0, 1, "Spiked"});
+    // Passive "tough": permanent damage reduction (negative damage-taken mod).
+    c.add({"hardened",  EffectKind::DamageTakenMod, -0.25, "",         0.0, 1, "Hardened"});
     return c;
 }
 

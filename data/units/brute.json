@@ -16,5 +16,8 @@
   "deployCost": 0,
   "detectionRadius": 1,
   "armorClass": "heavy",
-  "weight": 2.2
+  "weight": 2.2,
+  "passives": [
+    "tough"
+  ]
 }

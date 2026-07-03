@@ -1,7 +1,18 @@
 {
-  "id": "flamecaster", "name": "Flamecaster", "role": "special",
-  "maxHp": 130, "attack": 40, "damageType": "fire", "weight": 0.8,
-  "attackRange": 4, "attackInterval": 1.8,
-  "attackSplashRadius": 1, "attackSplashMult": 0.5,
-  "moveSpeed": 1.0, "deployCost": 10, "passives": ["ignite_on_hit"]
+  "id": "flamecaster",
+  "name": "Flamecaster",
+  "role": "special",
+  "maxHp": 130,
+  "attack": 40,
+  "damageType": "fire",
+  "weight": 0.8,
+  "attackRange": 4,
+  "attackInterval": 1.8,
+  "attackSplashRadius": 1,
+  "attackSplashMult": 0.5,
+  "moveSpeed": 1.0,
+  "deployCost": 10,
+  "passives": [
+    "ignite_on_hit"
+  ]
 }

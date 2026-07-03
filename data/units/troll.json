@@ -12,5 +12,8 @@
   "deployCost": 0,
   "detectionRadius": 1,
   "hpRegen": 18,
-  "weight": 2.5
+  "weight": 2.5,
+  "passives": [
+    "regeneration"
+  ]
 }

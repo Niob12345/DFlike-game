@@ -1,0 +1,11 @@
+{
+  "// note": "Always-on unit passives. trigger: onCreate | onHit | onHitTaken.",
+  "// note2": "onCreate applies the status to self (permanent); onHit → the victim; onHitTaken → the attacker.",
+  "passives": [
+    { "id": "regeneration", "trigger": "onCreate", "applyStatus": "regen" },
+    { "id": "tough",        "trigger": "onCreate", "applyStatus": "hardened" },
+    { "id": "thorns",       "trigger": "onCreate", "applyStatus": "spikes" },
+    { "id": "ignite_on_hit","trigger": "onHit",    "applyStatus": "burning" },
+    { "id": "sunder",       "trigger": "onHit",    "applyStatus": "exposed", "chance": 0.5 }
+  ]
+}

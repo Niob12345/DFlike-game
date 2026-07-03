@@ -18,5 +18,8 @@
   ],
   "spMax": 20,
   "spStart": 8,
-  "spRegen": 1.0
+  "spRegen": 1.0,
+  "passives": [
+    "thorns"
+  ]
 }

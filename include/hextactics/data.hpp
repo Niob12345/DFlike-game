@@ -35,6 +35,9 @@ SkillCatalog loadSkillCatalogFile(const std::string& path);
 HexFXCatalog loadHexFXCatalog(const JsonValue& root);
 HexFXCatalog loadHexFXCatalogFile(const std::string& path);
 
+// Parse the passive catalogue (see data/passives.json). Falls back to defaults.
+PassiveCatalog loadPassiveCatalog(const JsonValue& root);
+
 // Load the full content bundle from a data directory (damage/effects/skills/
 // hexfx). Missing files fall back to built-in defaults.
 Content loadContent(const std::string& dataDir);

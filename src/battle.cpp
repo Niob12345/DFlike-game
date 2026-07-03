@@ -107,6 +107,7 @@ int Battle::summon(const std::string& templateId, const Hex& at) {
     u.sp = t.spStart;
     u.alive = true;
     units_.push_back(u);
+    firePassives(units_.back(), units_.back(), PassiveTrigger::OnCreate);
     dp_ -= t.deployCost;
     std::ostringstream os;
     os << "summon " << t.name << " at (" << at.q << "," << at.r << ") [DP " << (int)dp_ << "]";
@@ -635,6 +636,7 @@ void Battle::spawnDue() {
             u.wpCursor = 0;
             recomputePath(u, routeGoal(u));
             units_.push_back(u);
+            firePassives(units_.back(), units_.back(), PassiveTrigger::OnCreate);
             ++spawnedTotal_;
             std::ostringstream os;
             os << "spawn " << t.name << " at (" << ev.spawn.q << "," << ev.spawn.r << ")";
@@ -948,6 +950,21 @@ double Battle::elevationMult(const Hex& from, const Hex& to) const {
     return std::min(1.30, std::max(0.70, 1.0 + 0.10 * delta));
 }
 
+// Fire a unit's passives of a given trigger, applying their status to the
+// recipient (self for OnCreate, the other unit for OnHit / OnHitTaken).
+void Battle::firePassives(Unit& src, Unit& recipient, PassiveTrigger trigger) {
+    if (src.tmpl->passives.empty()) return;
+    for (const auto& id : src.tmpl->passives) {
+        const PassiveDef* def = content_.passives.find(id);
+        if (!def || def->trigger != trigger || def->applyStatus.empty()) continue;
+        if (def->chance < 1.0 &&
+            std::uniform_real_distribution<double>(0.0, 1.0)(rng_) >= def->chance) continue;
+        double durOverride = def->duration > 0.0 ? def->duration
+                           : (trigger == PassiveTrigger::OnCreate ? 0.0 : kUseDefDuration);
+        applyStatus(recipient.statuses, content_.statuses.find(def->applyStatus), durOverride);
+    }
+}
+
 // One basic hit from `attacker` on `target` (used by auto-attacks and by
 // opportunity attacks). Honours facing and elevation, and feeds aggro/threat.
 void Battle::resolveHit(Unit& attacker, Unit& target, double amountMult,
@@ -966,6 +983,9 @@ void Battle::resolveHit(Unit& attacker, Unit& target, double amountMult,
     // Reflect: some damage bounces back to the attacker.
     double refl = target.reflectFraction();
     if (refl > 0.0) attacker.hp -= dmg * refl;
+    // On-hit passives (attacker riders) and on-hit-taken passives (defender).
+    firePassives(attacker, target, PassiveTrigger::OnHit);
+    firePassives(target, attacker, PassiveTrigger::OnHitTaken);
     std::ostringstream os;
     os << attacker.tmpl->name << " hits " << target.tmpl->name << " for "
        << (int)std::lround(dmg) << (hit.crit ? " (crit)" : "");
