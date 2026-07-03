@@ -1,0 +1,59 @@
+name: Build Windows
+
+# Builds the Hex Tactics CLI + tools into a standalone Windows x64 package and
+# publishes it as a downloadable artifact (and a Release on tag pushes, giving a
+# stable download link). Dispatch manually from the Actions tab, or push a v* tag.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $pkg = "HexTactics-windows-x64"
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          Copy-Item build/Release/hextactics.exe, build/Release/hextactics_sandbox.exe, build/Release/hextactics_demo.exe $pkg
+          Copy-Item -Recurse data, tools $pkg
+          Copy-Item README.md, DESKTOP_APP.md $pkg
+          @"
+          Hex Tactics - Windows x64. Run in this folder:
+            hextactics.exe list
+            hextactics.exe play
+            hextactics_sandbox.exe sim data\maps\verge_pass.json 100
+          Open tools\skill_editor.html / tools\map_editor.html in a browser.
+          "@ | Out-File -Encoding utf8 "$pkg/README-WINDOWS.txt"
+          Compress-Archive -Path $pkg -DestinationPath "$pkg.zip" -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HexTactics-windows-x64
+          path: HexTactics-windows-x64.zip
+          if-no-files-found: error
+
+      - name: Publish release (on tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: HexTactics-windows-x64.zip
+          generate_release_notes: true

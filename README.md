@@ -50,7 +50,7 @@ Headless C++17 ядро, отделённое от рендеринга: hex gri
 | **Уровни юнитов (XP) и скилов (1..10)** | `level`/`xp`, `skillLevel`, `levelScale` |
 | **Приоритеты**: fastest / highestArmor / boss / … | `TargetPolicy`, `sim --policy` |
 | **Автобой**: цели (defend/survive/hold/reach) + настройки | `Objective`, `sim --skills/--policy/--objective` |
-| **Пассивки** (задел, грузятся и хранятся) | `UnitTemplate.passives` |
+| **Пассивки** (onCreate/onHit/onHitTaken, статусы) | `passive.hpp`, `passives.json` |
 | **Редактор скилов** (гекс-сетка, %/эффект на ячейку, экспорт) | `tools/skill_editor.html` |
 | **Редактор карт** (покраска террейна/сайтов, экспорт) | `tools/map_editor.html` |
 | **Тестовая зона** (обстрел скилом, валидация карты) | `apps/sandbox` |
@@ -62,6 +62,15 @@ Headless C++17 ядро, отделённое от рендеринга: hex gri
 | Deployment с бюджетом очков | `Battle::deploy` |
 | Волны врагов, blocking/aggro, хай-тайл (бонус дальности) | `battle.cpp` |
 | Загрузка контента из JSON (units/maps/damage/effects) | `data.hpp` / `.cpp`, `json.hpp` |
+
+## Windows-сборка
+
+Готовый пакет для Windows собирается воркфлоу `.github/workflows/build-windows.yml`
+(вкладка Actions → Build Windows → Run, либо пуш тега `v*`): статические
+`hextactics.exe` + `hextactics_sandbox.exe` (+ demo), `data/`, редакторы и
+инструкция — в zip-артефакте, а на тег ещё и в Release (постоянная ссылка на
+скачивание). Локально кросс-компиляция: `x86_64-w64-mingw32-g++ -std=c++17 -O2
+-static -Iinclude src/*.cpp apps/hextactics/main.cpp -o hextactics.exe`.
 
 ## Сборка и запуск
 
