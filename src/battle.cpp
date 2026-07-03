@@ -58,21 +58,64 @@ Battle::Battle(HexGrid grid, Mission mission, Content content,
       templates_(std::move(templates)),
       lives_(mission_.lives), dp_(mission_.startDP), rng_(seed) {}
 
-// ---- Lookups ---------------------------------------------------------------
-Unit* Battle::findUnit(int id) { for (auto& u : units_) if (u.id == id) return &u; return nullptr; }
-const Unit* Battle::findUnit(int id) const { for (auto& u : units_) if (u.id == id) return &u; return nullptr; }
+// ---- Spatial index ---------------------------------------------------------
+void Battle::rebuildIndex() {
+    occ_.clear();
+    idIndex_.clear();
+    for (size_t i = 0; i < units_.size(); ++i) {
+        idIndex_[units_[i].id] = i;
+        if (units_[i].alive) occ_[units_[i].pos] = units_[i].id;
+    }
+}
+void Battle::indexAdd(size_t idx) {
+    const Unit& u = units_[idx];
+    idIndex_[u.id] = idx;
+    if (u.alive) occ_[u.pos] = u.id;
+}
+void Battle::moveUnit(Unit& u, const Hex& to) {
+    auto it = occ_.find(u.pos);
+    if (it != occ_.end() && it->second == u.id) occ_.erase(it);
+    u.pos = to;
+    if (u.alive) occ_[to] = u.id;
+}
+void Battle::unindexOcc(const Unit& u) {
+    auto it = occ_.find(u.pos);
+    if (it != occ_.end() && it->second == u.id) occ_.erase(it);
+}
+
+// ---- Lookups (O(1) via the index; a linear fallback covers rare drift) ------
+Unit* Battle::findUnit(int id) {
+    auto it = idIndex_.find(id);
+    if (it != idIndex_.end() && it->second < units_.size() && units_[it->second].id == id)
+        return &units_[it->second];
+    for (auto& u : units_) if (u.id == id) return &u;
+    return nullptr;
+}
+const Unit* Battle::findUnit(int id) const {
+    auto it = idIndex_.find(id);
+    if (it != idIndex_.end() && it->second < units_.size() && units_[it->second].id == id)
+        return &units_[it->second];
+    for (auto& u : units_) if (u.id == id) return &u;
+    return nullptr;
+}
 
 const Unit* Battle::unitAt(const Hex& h) const {
-    for (auto& u : units_) if (u.alive && u.pos == h) return &u;
-    return nullptr;
+    auto it = occ_.find(h);
+    if (it == occ_.end()) return nullptr;
+    const Unit* u = findUnit(it->second);
+    return (u && u->alive) ? u : nullptr;
 }
 Unit* Battle::occupantAt(const Hex& h, int excludeId) {
-    for (auto& u : units_) if (u.alive && u.id != excludeId && u.pos == h) return &u;
-    return nullptr;
+    auto it = occ_.find(h);
+    if (it == occ_.end() || it->second == excludeId) return nullptr;
+    Unit* u = findUnit(it->second);
+    return (u && u->alive) ? u : nullptr;
 }
 const Unit* Battle::occupantAt(const Hex& h, int excludeId) const {
-    for (auto& u : units_) if (u.alive && u.id != excludeId && u.pos == h) return &u;
-    return nullptr;
+    auto it = occ_.find(h);
+    if (it == occ_.end() || it->second == excludeId) return nullptr;
+    const Unit* u = findUnit(it->second);
+    return (u && u->alive) ? u : nullptr;
 }
 
 const std::vector<TempHexEffect>* Battle::hexEffectsAt(const Hex& h) const {
@@ -107,6 +150,7 @@ int Battle::summon(const std::string& templateId, const Hex& at) {
     u.sp = t.spStart;
     u.alive = true;
     units_.push_back(u);
+    indexAdd(units_.size() - 1);
     firePassives(units_.back(), units_.back(), PassiveTrigger::OnCreate);
     dp_ -= t.deployCost;
     std::ostringstream os;
@@ -498,7 +542,7 @@ int Battle::pushUnit(int unitId, int dir, int dist) {
         if (!grid_.contains(nxt)) break;                       // off the map edge
         if (!u->tmpl->flying && !grid_.passable(nxt)) break;    // into a wall
         if (occupantAt(nxt, u->id)) break;                      // into another unit
-        u->pos = nxt;
+        moveUnit(*u, nxt);
         ++moved;
         if (grid_.instantDeath(nxt) && !u->tmpl->flying) {      // shoved into a hole
             u->hp = 0.0;
@@ -540,6 +584,7 @@ void Battle::update(double realDt) {
 
 void Battle::step(double dt) {
     clock_ += dt;
+    rebuildIndex();   // authoritative snapshot; kept in sync incrementally below
     spawnDue();
     regenResources(dt);
     applyEnvironment(dt);
@@ -637,6 +682,7 @@ void Battle::spawnDue() {
             u.wpCursor = 0;
             recomputePath(u, routeGoal(u));
             units_.push_back(u);
+            indexAdd(units_.size() - 1);
             firePassives(units_.back(), units_.back(), PassiveTrigger::OnCreate);
             ++spawnedTotal_;
             std::ostringstream os;
@@ -809,7 +855,7 @@ bool Battle::tryStep(Unit& u, double dt) {
     u.moveProgress -= cost;
     int dir = hexNeighborDir(from, next);
     if (dir >= 0) u.facing = dir;
-    u.pos = next;
+    moveUnit(u, next);
     u.pathIndex += 1;
     onEnterTile(u);
     return true;
@@ -830,6 +876,7 @@ void Battle::updateMovement(double dt) {
         if (u.faction == Faction::Attacker && mission_.isBase(u.pos)) {
             lives_ = std::max(0, lives_ - 1);
             u.alive = false;
+            unindexOcc(u);
             std::ostringstream os;
             os << u.tmpl->name << " breached the base (lives left: " << lives_ << ")";
             log(os.str());
@@ -1013,6 +1060,7 @@ void Battle::reapDead() {
     for (auto& u : units_) {
         if (u.alive && u.hp <= 0.0) {
             u.alive = false;
+            unindexOcc(u);
             // XP: reward the player unit that dealt this enemy the most damage.
             if (u.faction == Faction::Attacker && !u.threatFrom.empty()) {
                 int best = -1; double bestDmg = -1;

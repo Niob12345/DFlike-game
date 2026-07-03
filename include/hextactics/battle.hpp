@@ -197,6 +197,15 @@ private:
     Unit* occupantAt(const Hex& h, int excludeId);
     const Unit* occupantAt(const Hex& h, int excludeId) const;
 
+    // Spatial index (TЗ — scale): occ_ maps a hex to its alive occupant's id and
+    // idIndex_ maps an id to its slot in units_, so occupantAt/unitAt/findUnit are
+    // O(1) instead of scanning every unit. Rebuilt at each step for a clean
+    // snapshot, then maintained incrementally as units move, spawn and die.
+    void rebuildIndex();
+    void indexAdd(size_t idx);              // register the unit at units_[idx]
+    void moveUnit(Unit& u, const Hex& to);  // reposition, keeping occ_ in sync
+    void unindexOcc(const Unit& u);         // drop from occ_ on death / breach
+
     Hex routeGoal(const Unit& u);            // where this unit is currently headed
     void recomputePath(Unit& u, const Hex& goal);
     bool tryStep(Unit& u, double dt);        // advance one unit along its path
@@ -209,6 +218,8 @@ private:
     std::unordered_map<std::string, UnitTemplate> templates_;
 
     std::vector<Unit> units_;
+    std::unordered_map<Hex, int, HexHash> occ_;      // hex → alive occupant id
+    std::unordered_map<int, size_t> idIndex_;        // unit id → index into units_
     std::unordered_map<Hex, std::vector<TempHexEffect>, HexHash> hexEffects_;
     std::unordered_map<Hex, std::vector<ActiveElement>, HexHash> hexElements_;
     int nextUnitId_ = 0;
