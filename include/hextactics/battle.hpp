@@ -122,6 +122,8 @@ public:
     bool castSkill(int unitId, const std::string& skillId, int dir);
     // The footprint a skill would hit from a unit's current hex (for previews).
     std::vector<SkillTargetCell> previewSkill(int unitId, const std::string& skillId, int dir) const;
+    // Definition lookup (renderer uses it for push arrows, skill lists, etc.).
+    const SkillDef* skillDef(const std::string& id) const { return content_.skills.find(id); }
 
     // --- Displacement (TЗ §2.4) --------------------------------------------
     // Shove a unit up to `dist` hexes in direction `dir` (0..5). Stops at the
@@ -151,6 +153,9 @@ public:
     const std::vector<TempHexEffect>* hexEffectsAt(const Hex& h) const;
 
     std::function<void(const std::string&)> onEvent;
+    // Per-hit notification for the view (floating damage numbers, hit flashes):
+    // (hex, damage dealt, was-crit). Fires for auto-attacks and skill hits.
+    std::function<void(const Hex&, double, bool)> onHit;
 
 private:
     void step(double dt);

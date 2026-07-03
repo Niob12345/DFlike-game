@@ -42,6 +42,14 @@ PassiveCatalog loadPassiveCatalog(const JsonValue& root);
 // hexfx). Missing files fall back to built-in defaults.
 Content loadContent(const std::string& dataDir);
 
+// --- Progression save (TЗ §3 base/trust groundwork) -------------------------
+// A profile of persistent unit levels: template id → level. Round-trips through
+// a small JSON file ({ "units": { "guardian": 4, ... } }).
+using Progress = std::unordered_map<std::string, int>;
+Progress loadProgress(const JsonValue& root);
+Progress loadProgressFile(const std::string& path);   // empty if the file is absent
+bool saveProgressFile(const std::string& path, const Progress& p);
+
 // Parse one unit template from a JSON object.
 UnitTemplate loadUnitTemplate(const JsonValue& obj);
 

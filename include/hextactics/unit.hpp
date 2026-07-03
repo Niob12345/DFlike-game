@@ -64,6 +64,10 @@ struct UnitTemplate {
     // Groundwork for passives (executed later; loaded and carried now).
     std::vector<std::string> passives;
 
+    // Graphics hook: optional sprite/asset id (unused until art is added; the
+    // renderer falls back to a primitive when empty).
+    std::string sprite;
+
     // Levelling (TЗ §4): units start at `level`, gain XP in battle and grow up to
     // `levelCap` (100 for player units); enemies use a fixed level (cap 1000).
     // Each level scales hp and attack by `statsPerLevel`.

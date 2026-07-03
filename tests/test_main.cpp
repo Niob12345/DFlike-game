@@ -14,6 +14,7 @@
 #include <iostream>
 #include <cmath>
 #include <string>
+#include <cstdio>
 
 using namespace ht;
 
@@ -1070,8 +1071,27 @@ static void testBattle() {
       CHECK(b.summon("wall", Hex(2, 0)) < 0); } // occupied
 }
 
+static void testProgress() {
+    // Load: units object → level map, non-positive/absent entries dropped.
+    Progress p = loadProgress(JsonValue::parse(
+        R"({"units":{"guardian":4,"ranger":7,"broken":0}})"));
+    CHECK(p["guardian"] == 4);
+    CHECK(p["ranger"] == 7);
+    CHECK(p.count("broken") == 0);
+    CHECK(loadProgress(JsonValue()).empty()); // missing document → empty
+    // Round-trip through a file.
+    std::string path = "test_profile.json";
+    Progress w; w["guardian"] = 12; w["flamecaster"] = 3;
+    CHECK(saveProgressFile(path, w));
+    Progress r = loadProgressFile(path);
+    CHECK(r.size() == 2 && r["guardian"] == 12 && r["flamecaster"] == 3);
+    std::remove(path.c_str());
+    CHECK(loadProgressFile("does_not_exist.json").empty());
+}
+
 int main() {
     testHex();
+    testProgress();
     testDirections();
     testTerrainCatalog();
     testPathfinding();

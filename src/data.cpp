@@ -1,6 +1,8 @@
 #include "hextactics/data.hpp"
 #include <filesystem>
 #include <algorithm>
+#include <fstream>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -159,6 +161,39 @@ Content loadContent(const std::string& dataDir) {
     return c;
 }
 
+// --- Progression save -------------------------------------------------------
+Progress loadProgress(const JsonValue& root) {
+    Progress p;
+    const JsonValue& units = root["units"];
+    if (units.isObject())
+        for (const auto& kv : units.fields()) {
+            int lvl = (int)kv.second.asDouble(1.0);
+            if (lvl > 0) p[kv.first] = lvl;
+        }
+    return p;
+}
+
+Progress loadProgressFile(const std::string& path) {
+    return loadProgress(tryParse(path));
+}
+
+bool saveProgressFile(const std::string& path, const Progress& p) {
+    // JsonValue has no serializer, so emit the small profile document by hand.
+    std::ofstream f(path, std::ios::trunc);
+    if (!f) return false;
+    // Stable key order keeps the file diff-friendly across saves.
+    std::vector<std::string> ids;
+    ids.reserve(p.size());
+    for (const auto& kv : p) ids.push_back(kv.first);
+    std::sort(ids.begin(), ids.end());
+    f << "{\n  \"units\": {";
+    for (size_t i = 0; i < ids.size(); ++i) {
+        f << (i ? "," : "") << "\n    \"" << ids[i] << "\": " << p.at(ids[i]);
+    }
+    f << (ids.empty() ? "" : "\n  ") << "}\n}\n";
+    return (bool)f;
+}
+
 static std::unordered_map<std::string, double> loadResist(const JsonValue& obj) {
     std::unordered_map<std::string, double> out;
     if (obj.isObject())
@@ -197,6 +232,7 @@ UnitTemplate loadUnitTemplate(const JsonValue& o) {
     t.deployCost = o["deployCost"].asInt(5);
     for (const auto& p : o["passives"].items())
         if (p.isString()) t.passives.push_back(p.asString());
+    t.sprite = o["sprite"].asString("");
 
     for (const auto& s : o["skills"].items())
         if (s.isString()) t.skills.push_back(s.asString());
@@ -294,6 +330,7 @@ HexGrid loadMap(const JsonValue& root, Mission& mission) {
         t.instantDeath = e["instantDeath"].asBool(t.instantDeath);
         if (e.has("enterEffects")) t.enterEffects = loadStringList(e["enterEffects"]);
         if (e.has("auraEffects"))  t.auraEffects  = loadStringList(e["auraEffects"]);
+        t.sprite = e["sprite"].asString(t.sprite);
         cat.upsert(t);
     }
 

@@ -274,6 +274,7 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
         double dmg = hit.damage * target->damageTakenMult();
         target->hp -= dmg;
         target->threatFrom[caster.id] += dmg;
+        if (onHit) onHit(target->pos, dmg, hit.crit);
         if (target->reflectFraction() > 0.0) caster.hp -= dmg * target->reflectFraction();
         // Displacement: shove away from / pull toward the caster.
         if (def.push != SkillDef::Push::None && def.pushDistance > 0) {
@@ -978,6 +979,7 @@ void Battle::resolveHit(Unit& attacker, Unit& target, double amountMult,
     double dmg = hit.damage * target.damageTakenMult(); // armor break / stagger
     target.hp -= dmg;
     target.threatFrom[attacker.id] += dmg;              // remember who hurt us
+    if (onHit) onHit(target.pos, dmg, hit.crit);
     if (attacker.faction == Faction::Defender && target.faction == Faction::Attacker)
         damageEnemyFromPlayer(target, attacker.id);
     // Reflect: some damage bounces back to the attacker.

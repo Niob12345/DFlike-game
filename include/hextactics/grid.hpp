@@ -29,6 +29,8 @@ struct TerrainType {
     // unit steps in; `auraEffects` are continuously refreshed while it stays.
     std::vector<std::string> enterEffects;
     std::vector<std::string> auraEffects;
+
+    std::string sprite = "";  // graphics hook: optional tile art id (unused for now)
 };
 
 // Catalogue of terrain kinds. Tiles reference entries by index for cheap access.
