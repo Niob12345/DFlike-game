@@ -12,3 +12,6 @@
 
 # local cross-compile output
 /winbuild/
+
+# runtime save (persistent unit levels between battles)
+/data/profile.json
