@@ -357,6 +357,7 @@
       "q": 6,
       "r": 4,
       "terrain": "highground",
+      "elevation": 1,
       "deployable": true
     },
     {
@@ -368,6 +369,7 @@
       "q": 6,
       "r": 6,
       "terrain": "highground",
+      "elevation": 1,
       "deployable": true
     },
     {
@@ -408,13 +410,13 @@
     {
       "q": 7,
       "r": 3,
-      "terrain": "highground"
+      "terrain": "highground",
+      "elevation": 2
     },
     {
       "q": 7,
       "r": 4,
-      "terrain": "plain",
-      "deployable": true
+      "terrain": "plain"
     },
     {
       "q": 7,
@@ -425,13 +427,13 @@
     {
       "q": 7,
       "r": 6,
-      "terrain": "plain",
-      "deployable": true
+      "terrain": "plain"
     },
     {
       "q": 7,
       "r": 7,
-      "terrain": "highground"
+      "terrain": "highground",
+      "elevation": 2
     },
     {
       "q": 7,
@@ -471,20 +473,17 @@
     {
       "q": 8,
       "r": 4,
-      "terrain": "plain",
-      "deployable": true
+      "terrain": "plain"
     },
     {
       "q": 8,
       "r": 5,
-      "terrain": "plain",
-      "deployable": true
+      "terrain": "plain"
     },
     {
       "q": 8,
       "r": 6,
-      "terrain": "plain",
-      "deployable": true
+      "terrain": "plain"
     },
     {
       "q": 8,
@@ -621,10 +620,10 @@
   ],
   "mission": {
     "name": "Hold the Pass",
-    "lives": 3,
-    "startDP": 20,
-    "dpRegen": 1.5,
-    "dpMax": 60,
+    "lives": 8,
+    "startDP": 8,
+    "dpRegen": 0.8,
+    "dpMax": 18,
     "maxWaypoints": 3,
     "playerBases": [
       {
@@ -640,7 +639,55 @@
     ],
     "spawns": [
       {
-        "time": 1.0,
+        "time": 2.0,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 2.35,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 2.7,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 3.05,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 3.4,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 3.75,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 5.0,
         "unit": "raider",
         "at": {
           "q": 0,
@@ -648,7 +695,7 @@
         }
       },
       {
-        "time": 3.5,
+        "time": 5.7,
         "unit": "raider",
         "at": {
           "q": 0,
@@ -656,7 +703,7 @@
         }
       },
       {
-        "time": 6.0,
+        "time": 6.4,
         "unit": "raider",
         "at": {
           "q": 0,
@@ -664,8 +711,64 @@
         }
       },
       {
-        "time": 9.0,
-        "unit": "brute",
+        "time": 8.0,
+        "unit": "swarmling",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 8.3,
+        "unit": "swarmling",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 8.6,
+        "unit": "swarmling",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 8.9,
+        "unit": "swarmling",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 9.2,
+        "unit": "swarmling",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 9.5,
+        "unit": "swarmling",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 11.0,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 11.5,
+        "unit": "wisp",
         "at": {
           "q": 0,
           "r": 5
@@ -673,15 +776,47 @@
       },
       {
         "time": 12.0,
-        "unit": "raider",
+        "unit": "wisp",
         "at": {
           "q": 0,
           "r": 5
         }
       },
       {
-        "time": 15.0,
-        "unit": "raider",
+        "time": 12.5,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 14.0,
+        "unit": "brute",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 14.9,
+        "unit": "brute",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 17.0,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 17.5,
+        "unit": "wisp",
         "at": {
           "q": 0,
           "r": 5
@@ -689,7 +824,143 @@
       },
       {
         "time": 18.0,
-        "unit": "brute",
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 18.5,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 20.0,
+        "unit": "warlock",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 21.1,
+        "unit": "warlock",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 23.0,
+        "unit": "swarmling",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 23.3,
+        "unit": "swarmling",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 23.6,
+        "unit": "swarmling",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 23.9,
+        "unit": "swarmling",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 24.2,
+        "unit": "swarmling",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 24.5,
+        "unit": "swarmling",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 24.8,
+        "unit": "swarmling",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 26.0,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 26.5,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 27.0,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 27.5,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 29.0,
+        "unit": "juggernaut",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 30.1,
+        "unit": "juggernaut",
+        "at": {
+          "q": 0,
+          "r": 5
+        }
+      },
+      {
+        "time": 32,
+        "unit": "chaos_lord",
         "at": {
           "q": 0,
           "r": 5

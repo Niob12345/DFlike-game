@@ -70,49 +70,34 @@ int main(int argc, char** argv) {
 
         const int WEST = 3; // direction index pointing back toward the enemy base
 
-        // Summon the tank at the base and route it to the choke via 3 waypoints.
-        int guard = battle.summon("guardian", Hex(10, 5));
-        battle.setWaypoints(guard, { Hex(8, 5), Hex(6, 5), Hex(5, 5) });
-        // Mark a skill to fire when it reaches the choke, aimed at the enemy.
-        battle.queueSkill(guard, "smite", Hex(5, 5), WEST);
-
-        // A ranger to a flanking high tile, with a lance queued there.
-        int r1 = battle.summon("ranger", Hex(8, 4));
-        battle.setWaypoints(r1, { Hex(6, 4) });
-        battle.queueSkill(r1, "lance", Hex(6, 4), WEST);
-
-        std::cout << "DP after first summons: " << (int)battle.dp() << "\n";
-        // Preview a skill footprint from the ranger's current hex (what a
-        // renderer would highlight; darker = higher multiplier).
-        std::cout << "Lance preview (ranger's hex, facing west):";
-        for (const auto& c : battle.previewSkill(r1, "lance", WEST))
-            std::cout << " (" << c.hex.q << "," << c.hex.r << ")x" << c.multiplier;
-        std::cout << "\n";
-
+        // Let units use their skills automatically (this mission — flyers + a boss
+        // — needs active play), and hold the choke with a tank.
+        battle.setAutoSkills(true);
+        int guard = battle.summon("guardian", Hex(5, 5)); // holds the gap (healed by sanctum)
+        battle.queueSkill(guard, "provoke", Hex(5, 5), WEST);
         battle.setSpeed(2.0);
-        std::cout << "\n--- simulation (speed x" << battle.time().speed << ") ---\n";
+
+        // Preview a skill footprint (what a renderer would highlight; darker = higher mult).
+        std::cout << "Lance preview from a high tile, facing west:";
+        int previewRanger = battle.summon("ranger", Hex(6, 4)); // anti-air on high ground
+        for (const auto& c : battle.previewSkill(previewRanger, "lance", WEST))
+            std::cout << " (" << c.hex.q << "," << c.hex.r << ")x" << c.multiplier;
+        std::cout << "\n\n--- simulation (speed x" << battle.time().speed << ") ---\n";
 
         const int W = 11, H = 11;
         double nextSnapshot = 0.0;
         const double frame = 1.0 / 30.0;
         int safety = 0;
-        bool summonedRest = false;
+        // Reinforcements filled onto the remaining deploy tiles as DP regenerates.
+        struct Plan { const char* id; Hex at; bool done; };
+        Plan plan[] = { {"ranger", Hex(6, 6), false}, {"flamecaster", Hex(7, 5), false} };
 
         while (battle.outcome() == BattleOutcome::Ongoing && safety++ < 300000) {
             battle.update(frame);
-
-            // Once DP has regenerated, summon the rest and route them in.
-            if (!summonedRest && battle.dp() >= 16.0) {
-                int r2 = battle.summon("ranger", Hex(8, 6));
-                battle.setWaypoints(r2, { Hex(6, 6) });
-                battle.queueSkill(r2, "lance", Hex(6, 6), WEST);
-                int mage = battle.summon("pyromancer", Hex(8, 5));
-                battle.setWaypoints(mage, { Hex(7, 5) });
-                battle.queueSkill(mage, "firestorm", Hex(7, 5), WEST);
-                summonedRest = true;
-                std::cout << "  [log] reinforcements summoned (DP was "
-                          << (int)battle.dp() << ")\n";
-            }
+            for (auto& p : plan)
+                if (!p.done && battle.canSummon(p.id, p.at)) {
+                    battle.summon(p.id, p.at); p.done = true;
+                }
 
             if (battle.clock() >= nextSnapshot) {
                 std::cout << "\nt=" << std::fixed << std::setprecision(1) << battle.clock()

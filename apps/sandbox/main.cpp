@@ -154,7 +154,10 @@ static int cmdSim(const std::string& dataDir, const std::string& file, int trial
         b.setAutoSkills(opt.useSkills);
         autoDefend(b, templates);
         int guard = 0;
-        while (b.outcome() == BattleOutcome::Ongoing && guard++ < 200000) b.update(1.0 / 30.0);
+        while (b.outcome() == BattleOutcome::Ongoing && guard++ < 200000) {
+            b.update(1.0 / 30.0);
+            if (guard % 30 == 0) autoDefend(b, templates); // reinforce as DP regenerates
+        }
         if (b.outcome() == BattleOutcome::Victory) ++wins;
         sumLives += b.lives(); sumTime += b.clock();
         minLives = std::min(minLives, b.lives()); maxLives = std::max(maxLives, b.lives());
@@ -167,9 +170,13 @@ static int cmdSim(const std::string& dataDir, const std::string& file, int trial
     std::cout << "avg lives left: " << (sumLives / trials) << "  [min " << minLives << ", max " << maxLives << "]\n";
     std::cout << "avg battle time: " << (sumTime / trials) << "s\n";
     double wr = 100.0 * wins / trials;
-    std::cout << "verdict : " << (wr > 95 ? "TRIVIAL — enemies too weak"
-                               : wr < 5 ? "IMPOSSIBLE — defence can't cope"
-                               : "playable spread") << "\n";
+    // Difficulty weighs both win rate and how much the defence bled: a flawless
+    // hold is trivial, but winning while losing most of your lives is not.
+    double livesFrac = mission.lives > 0 ? (sumLives / trials) / mission.lives : 1.0;
+    std::string verdict = wr < 20 ? "TOO HARD — defence rarely holds"
+                        : (wr > 90 && livesFrac > 0.85) ? "TRIVIAL — barely pressured"
+                        : "playable — defence is pressured";
+    std::cout << "verdict : " << verdict << "  (lives kept " << (int)(livesFrac * 100) << "%)\n";
     return 0;
 }
 
