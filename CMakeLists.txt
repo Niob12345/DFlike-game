@@ -42,6 +42,32 @@ target_link_libraries(hextactics_sandbox PRIVATE hextactics_core)
 add_executable(hextactics apps/hextactics/main.cpp)
 target_link_libraries(hextactics PRIVATE hextactics_core)
 
+# --- graphical frontend (SDL2, optional) ------------------------------------
+# Built only when SDL2 is available. On Linux: find via CMake config or pkg-config.
+find_package(SDL2 QUIET)
+if(NOT SDL2_FOUND)
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(SDL2 QUIET sdl2)
+  endif()
+endif()
+if(SDL2_FOUND OR SDL2_LIBRARIES)
+  add_executable(hextactics_game apps/game/main.cpp)
+  target_include_directories(hextactics_game PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party ${SDL2_INCLUDE_DIRS})
+  target_link_libraries(hextactics_game PRIVATE hextactics_core
+    ${SDL2_LIBRARIES} $<TARGET_NAME_IF_EXISTS:SDL2::SDL2> $<TARGET_NAME_IF_EXISTS:SDL2::SDL2main>)
+  if(SDL2_LIBRARY_DIRS)
+    target_link_directories(hextactics_game PRIVATE ${SDL2_LIBRARY_DIRS})
+  endif()
+  if(NOT MSVC)
+    target_compile_options(hextactics_game PRIVATE -Wno-missing-field-initializers)
+  endif()
+  message(STATUS "SDL2 found — building hextactics_game")
+else()
+  message(STATUS "SDL2 not found — skipping graphical frontend (hextactics_game)")
+endif()
+
 # --- tests ------------------------------------------------------------------
 enable_testing()
 add_executable(hextactics_tests tests/test_main.cpp)
