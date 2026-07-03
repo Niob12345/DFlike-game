@@ -15,6 +15,7 @@
 #include "hextactics/pathfinding.hpp"
 #include <iostream>
 #include <iomanip>
+#include <filesystem>
 #include <map>
 #include <vector>
 #include <algorithm>
@@ -133,7 +134,49 @@ static void autoDefend(Battle& b, const std::unordered_map<std::string, UnitTemp
 // and report the outcome spread (TЗ — tunable, measurable difficulty). Options
 // let tests/players vary autobattle behaviour: skills on/off, targeting policy,
 // and objective override (clear/TD/survive/hold/reach).
-struct SimOpts { bool useSkills = false; std::string policy; std::string objective; };
+struct SimOpts { bool useSkills = false; bool gate = false; std::string policy; std::string objective; };
+
+// Result of one balance run, so the gate can judge a whole map set.
+struct SimResult { double winRate = 0; double livesFrac = 1; std::string verdict; };
+
+static SimResult runSim(const Content& content,
+                        const std::unordered_map<std::string, UnitTemplate>& templatesIn,
+                        const Mission& missionIn, const HexGrid& gridTmpl,
+                        int trials, const SimOpts& opt) {
+    auto templates = templatesIn;
+    Mission mission = missionIn;
+    if (!opt.policy.empty())
+        for (auto& kv : templates)
+            if (kv.second.deployCost > 0) kv.second.targetPolicy = targetPolicyFromString(opt.policy);
+    if (!opt.objective.empty()) mission.objective = objectiveFromString(opt.objective);
+
+    int wins = 0; double sumLives = 0;
+    for (int seed = 0; seed < trials; ++seed) {
+        HexGrid g = gridTmpl;
+        Battle b(std::move(g), mission, content, templates, (uint32_t)(seed + 1));
+        b.setAutoSkills(opt.useSkills);
+        autoDefend(b, templates);
+        int guard = 0;
+        while (b.outcome() == BattleOutcome::Ongoing && guard++ < 200000) {
+            b.update(1.0 / 30.0);
+            if (guard % 30 == 0) autoDefend(b, templates);
+        }
+        if (b.outcome() == BattleOutcome::Victory) ++wins;
+        sumLives += b.lives();
+    }
+    SimResult res;
+    res.winRate = 100.0 * wins / trials;
+    res.livesFrac = mission.lives > 0 ? (sumLives / trials) / mission.lives : 1.0;
+    res.verdict = res.winRate < 20 ? "TOO HARD — defence rarely holds"
+                : (res.winRate > 90 && res.livesFrac > 0.85) ? "TRIVIAL — barely pressured"
+                : "playable — defence is pressured";
+    return res;
+}
+
+// True when the verdict is one the balance gate rejects (trivial or impossible).
+static bool gateFails(const SimResult& r) {
+    return r.verdict.rfind("TRIVIAL", 0) == 0 || r.verdict.rfind("TOO HARD", 0) == 0;
+}
 
 static int cmdSim(const std::string& dataDir, const std::string& file, int trials, const SimOpts& opt) {
     Content content = loadContent(dataDir);
@@ -177,7 +220,43 @@ static int cmdSim(const std::string& dataDir, const std::string& file, int trial
                         : (wr > 90 && livesFrac > 0.85) ? "TRIVIAL — barely pressured"
                         : "playable — defence is pressured";
     std::cout << "verdict : " << verdict << "  (lives kept " << (int)(livesFrac * 100) << "%)\n";
+    if (opt.gate) {
+        SimResult r; r.winRate = wr; r.livesFrac = livesFrac; r.verdict = verdict;
+        return gateFails(r) ? 3 : 0;
+    }
     return 0;
+}
+
+// Balance gate: sweep every data/maps/*.json and fail (nonzero) if any map is
+// trivial or impossible, so CI can block content that broke the difficulty
+// budget (TЗ — measurable, tunable difficulty).
+static int cmdGate(const std::string& dataDir, int trials, const SimOpts& optIn) {
+    SimOpts opt = optIn; opt.gate = true;
+    Content content = loadContent(dataDir);
+    auto templates  = loadUnits(dataDir);
+    std::vector<std::string> maps;
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(dataDir + "/maps", ec))
+        if (e.path().extension() == ".json") maps.push_back(e.path().string());
+    std::sort(maps.begin(), maps.end());
+    if (maps.empty()) { std::cerr << "no maps under " << dataDir << "/maps\n"; return 1; }
+
+    std::cout << "=== balance gate: " << maps.size() << " map(s), " << trials
+              << " trials each" << (opt.useSkills ? ", skills" : "") << " ===\n";
+    int failed = 0;
+    for (const std::string& file : maps) {
+        Mission mission;
+        HexGrid grid = loadMapFile(file, mission);
+        SimResult r = runSim(content, templates, mission, grid, trials, opt);
+        bool bad = gateFails(r);
+        failed += bad;
+        std::cout << (bad ? "  FAIL " : "  ok   ") << std::left << std::setw(24) << mission.name
+                  << " win " << std::fixed << std::setprecision(0) << r.winRate << "%"
+                  << ", lives " << (int)(r.livesFrac * 100) << "%  — " << r.verdict << "\n";
+    }
+    std::cout << (failed ? std::to_string(failed) + " map(s) out of balance\n"
+                         : "all maps within the difficulty budget\n");
+    return failed ? 3 : 0;
 }
 
 static int cmdMap(const std::string& dataDir, const std::string& file) {
@@ -230,7 +309,8 @@ int main(int argc, char** argv) {
                   << "  sandbox skills\n"
                   << "  sandbox skill <id> [dir 0..5] [casterAttack]\n"
                   << "  sandbox map <file.json>\n"
-                  << "  sandbox sim <file.json> [trials]   Monte-Carlo balance harness\n";
+                  << "  sandbox sim <file.json> [trials]   Monte-Carlo balance harness\n"
+                  << "  sandbox gate [trials] [--skills]    balance gate over all data/maps\n";
         return 1;
     }
     try {
@@ -252,11 +332,21 @@ int main(int argc, char** argv) {
             for (int i = 3; i < argc; ++i) {
                 std::string a = argv[i];
                 if (a == "--skills") opt.useSkills = true;
+                else if (a == "--gate") opt.gate = true;
                 else if (a == "--policy" && i + 1 < argc) opt.policy = argv[++i];
                 else if (a == "--objective" && i + 1 < argc) opt.objective = argv[++i];
                 else if (a[0] != '-') trials = std::max(1, std::stoi(a));
             }
             return cmdSim(dataDir, argv[2], trials, opt);
+        }
+        if (cmd == "gate") {
+            int trials = 40; SimOpts opt;
+            for (int i = 2; i < argc; ++i) {
+                std::string a = argv[i];
+                if (a == "--skills") opt.useSkills = true;
+                else if (a[0] != '-') trials = std::max(1, std::stoi(a));
+            }
+            return cmdGate(dataDir, trials, opt);
         }
         std::cerr << "unknown command: " << cmd << "\n";
         return 1;
