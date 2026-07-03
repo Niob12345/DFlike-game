@@ -105,6 +105,19 @@ inline void hexToPixelFlat(const Hex& h, double size, double& x, double& y) {
     y = size * (1.7320508075688772 * (h.r + h.q / 2.0)); // sqrt(3)
 }
 
+// Flat-top "odd-q" offset coordinates: laying an axial map out on a rectangular
+// (col,row) grid, with odd columns nudged down half a hex — the usual "square"
+// hex-map look. Adjacency/pathfinding stay in axial; this is purely layout.
+inline Hex hexFromOffsetQ(int col, int row) {
+    int q = col;
+    int r = row - (col - (col & 1)) / 2;
+    return Hex(q, r);
+}
+inline void hexToOffsetQ(const Hex& h, int& col, int& row) {
+    col = h.q;
+    row = h.r + (h.q - (h.q & 1)) / 2;
+}
+
 // Manhattan-on-cube distance between two hexes.
 inline int hexDistance(const Hex& a, const Hex& b) {
     int dq = std::abs(a.q - b.q);

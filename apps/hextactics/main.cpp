@@ -18,20 +18,20 @@ static int play(const std::string& dataDir, const std::string& mapFile) {
     HexGrid grid = loadMapFile(mapFile, mission);
     Battle b(std::move(grid), mission, content, templates, 2026);
 
-    // A minimal auto-defence so the shell is playable end to end: summon the
-    // cheapest affordable defender on each base and let the battle resolve.
-    std::string cheapest; int best = 1 << 30;
-    for (auto& kv : templates)
-        if (kv.second.deployCost > 0 && kv.second.deployCost < best &&
-            kv.second.attackRange >= 1 && kv.second.moveSpeed >= 0.0 &&
-            kv.first != "raider" && kv.first != "brute") { best = kv.second.deployCost; cheapest = kv.first; }
-    for (const Hex& base : mission.playerBases)
-        for (const Hex& n : hexNeighbors(base))
-            if (b.canSummon(cheapest, n)) { b.summon(cheapest, n); break; }
-
-    std::cout << "Playing '" << mission.name << "' (auto-defence: " << cheapest << ")\n";
+    // Auto-defence: tank the choke, ranged on high tiles, reinforcing as DP
+    // regenerates. Units use their skills automatically.
+    b.setAutoSkills(true);
+    auto autoDeploy = [&]{
+        for (const auto& kv : b.grid().tiles()) {
+            if (!kv.second.deployable || b.unitAt(kv.first)) continue;
+            std::string terr = b.grid().terrainAt(kv.first).id;
+            std::string id = terr == "sanctum" ? "guardian" : terr == "highground" ? "ranger" : "flamecaster";
+            if (b.canSummon(id, kv.first)) { b.summon(id, kv.first); return; }
+        }
+    };
+    std::cout << "Playing '" << mission.name << "' (auto-defence)\n";
     int guard = 0;
-    while (b.outcome() == BattleOutcome::Ongoing && guard++ < 300000) b.update(1.0 / 30.0);
+    while (b.outcome() == BattleOutcome::Ongoing && guard++ < 300000) { autoDeploy(); b.update(1.0 / 30.0); }
     std::cout << "Result: "
               << (b.outcome() == BattleOutcome::Victory ? "VICTORY" : "DEFEAT")
               << "  (t=" << (int)b.clock() << "s, lives=" << b.lives() << ")\n";

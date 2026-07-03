@@ -26,24 +26,28 @@ static char terrainGlyph(const std::string& id) {
     return '.';
 }
 
-static void printField(const Battle& b, int W, int H) {
+// Render the board over its offset (col,row) bounds — works for any map shape.
+static void printField(const Battle& b) {
     const HexGrid& g = b.grid();
-    for (int r = 0; r < H; ++r) {
-        std::cout << (r % 2 ? "  " : "");
-        for (int q = 0; q < W; ++q) {
-            Hex h(q, r);
+    int minC = 1<<30, maxC = -(1<<30), minR = 1<<30, maxR = -(1<<30);
+    for (const auto& kv : g.tiles()) {
+        int c, r; hexToOffsetQ(kv.first, c, r);
+        minC = std::min(minC, c); maxC = std::max(maxC, c);
+        minR = std::min(minR, r); maxR = std::max(maxR, r);
+    }
+    for (int r = minR; r <= maxR; ++r) {
+        for (int c = minC; c <= maxC; ++c) {
+            std::cout << ((c & 1) ? "  " : "");
+            Hex h = hexFromOffsetQ(c, r);
             if (!g.contains(h)) { std::cout << "    "; continue; }
-            char c = terrainGlyph(g.terrainAt(h).id);
-            switch (g.at(h).site) {
-                case SiteType::EnemyBase:  c = 'E'; break;
-                case SiteType::PlayerBase: c = '*'; break;
-                default: break;
-            }
+            char ch = terrainGlyph(g.terrainAt(h).id);
+            if (g.at(h).site == SiteType::EnemyBase)  ch = 'E';
+            if (g.at(h).site == SiteType::PlayerBase) ch = '*';
             if (const Unit* u = b.unitAt(h))
-                c = (u->faction == Faction::Defender)
+                ch = (u->faction == Faction::Defender)
                         ? (char)std::toupper(u->tmpl->name[0])
                         : (char)std::tolower(u->tmpl->name[0]);
-            std::cout << " " << c << "  ";
+            std::cout << " " << ch << "  ";
         }
         std::cout << "\n";
     }
@@ -68,43 +72,34 @@ int main(int argc, char** argv) {
                   << "        ~ water, : ice, ! lava, $ sanctum, + high, , forest\n";
         std::cout << "Start DP: " << (int)battle.dp() << "\n\n";
 
-        const int WEST = 3; // direction index pointing back toward the enemy base
-
-        // Let units use their skills automatically (this mission — flyers + a boss
-        // — needs active play), and hold the choke with a tank.
+        // Auto-play showcase: units use skills automatically and a squad is
+        // summoned onto deployable tiles as DP allows (map-agnostic).
         battle.setAutoSkills(true);
-        int guard = battle.summon("guardian", Hex(5, 5)); // holds the gap (healed by sanctum)
-        battle.queueSkill(guard, "provoke", Hex(5, 5), WEST);
         battle.setSpeed(2.0);
+        auto autoDeploy = [&]{ // tank the choke, ranged on high tiles (anti-air)
+            for (const auto& kv : battle.grid().tiles()) {
+                if (!kv.second.deployable || battle.unitAt(kv.first)) continue;
+                std::string terr = battle.grid().terrainAt(kv.first).id;
+                std::string id = terr=="sanctum" ? "guardian" : terr=="highground" ? "ranger" : "flamecaster";
+                if (battle.canSummon(id, kv.first)) { battle.summon(id, kv.first); return; }
+            }
+        };
+        std::cout << "--- simulation (speed x" << battle.time().speed << ") ---\n";
 
-        // Preview a skill footprint (what a renderer would highlight; darker = higher mult).
-        std::cout << "Lance preview from a high tile, facing west:";
-        int previewRanger = battle.summon("ranger", Hex(6, 4)); // anti-air on high ground
-        for (const auto& c : battle.previewSkill(previewRanger, "lance", WEST))
-            std::cout << " (" << c.hex.q << "," << c.hex.r << ")x" << c.multiplier;
-        std::cout << "\n\n--- simulation (speed x" << battle.time().speed << ") ---\n";
-
-        const int W = 11, H = 11;
         double nextSnapshot = 0.0;
         const double frame = 1.0 / 30.0;
         int safety = 0;
-        // Reinforcements filled onto the remaining deploy tiles as DP regenerates.
-        struct Plan { const char* id; Hex at; bool done; };
-        Plan plan[] = { {"ranger", Hex(6, 6), false}, {"flamecaster", Hex(7, 5), false} };
 
         while (battle.outcome() == BattleOutcome::Ongoing && safety++ < 300000) {
+            autoDeploy();
             battle.update(frame);
-            for (auto& p : plan)
-                if (!p.done && battle.canSummon(p.id, p.at)) {
-                    battle.summon(p.id, p.at); p.done = true;
-                }
 
             if (battle.clock() >= nextSnapshot) {
                 std::cout << "\nt=" << std::fixed << std::setprecision(1) << battle.clock()
                           << "s  lives=" << battle.lives()
                           << "  DP=" << (int)battle.dp()
                           << "  units=" << battle.units().size() << "\n";
-                printField(battle, W, H);
+                printField(battle);
                 nextSnapshot += 4.0;
             }
         }

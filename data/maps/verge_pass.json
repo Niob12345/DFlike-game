@@ -24,16 +24,16 @@
     {
       "q": 0,
       "r": 4,
-      "terrain": "plain"
-    },
-    {
-      "q": 0,
-      "r": 5,
       "terrain": "plain",
       "site": "enemyBase"
     },
     {
       "q": 0,
+      "r": 5,
+      "terrain": "plain"
+    },
+    {
+      "q": 0,
       "r": 6,
       "terrain": "plain"
     },
@@ -45,16 +45,6 @@
     {
       "q": 0,
       "r": 8,
-      "terrain": "plain"
-    },
-    {
-      "q": 0,
-      "r": 9,
-      "terrain": "plain"
-    },
-    {
-      "q": 0,
-      "r": 10,
       "terrain": "plain"
     },
     {
@@ -70,12 +60,12 @@
     {
       "q": 1,
       "r": 2,
-      "terrain": "plain"
+      "terrain": "forest"
     },
     {
       "q": 1,
       "r": 3,
-      "terrain": "forest"
+      "terrain": "plain"
     },
     {
       "q": 1,
@@ -90,12 +80,12 @@
     {
       "q": 1,
       "r": 6,
-      "terrain": "plain"
+      "terrain": "forest"
     },
     {
       "q": 1,
       "r": 7,
-      "terrain": "forest"
+      "terrain": "plain"
     },
     {
       "q": 1,
@@ -103,13 +93,8 @@
       "terrain": "plain"
     },
     {
-      "q": 1,
-      "r": 9,
-      "terrain": "plain"
-    },
-    {
-      "q": 1,
-      "r": 10,
+      "q": 2,
+      "r": -1,
       "terrain": "plain"
     },
     {
@@ -130,47 +115,37 @@
     {
       "q": 2,
       "r": 3,
-      "terrain": "plain"
-    },
-    {
-      "q": 2,
-      "r": 4,
-      "terrain": "plain"
-    },
-    {
-      "q": 2,
-      "r": 5,
       "terrain": "water"
     },
     {
       "q": 2,
-      "r": 6,
+      "r": 4,
       "terrain": "plain"
     },
     {
       "q": 2,
-      "r": 7,
+      "r": 5,
+      "terrain": "plain"
+    },
+    {
+      "q": 2,
+      "r": 6,
       "terrain": "hole"
     },
     {
       "q": 2,
-      "r": 8,
+      "r": 7,
       "terrain": "plain"
     },
     {
-      "q": 2,
-      "r": 9,
-      "terrain": "plain"
-    },
-    {
-      "q": 2,
-      "r": 10,
+      "q": 3,
+      "r": -1,
       "terrain": "plain"
     },
     {
       "q": 3,
       "r": 0,
-      "terrain": "plain"
+      "terrain": "hole"
     },
     {
       "q": 3,
@@ -180,12 +155,12 @@
     {
       "q": 3,
       "r": 2,
-      "terrain": "plain"
+      "terrain": "ice"
     },
     {
       "q": 3,
       "r": 3,
-      "terrain": "hole"
+      "terrain": "water"
     },
     {
       "q": 3,
@@ -195,12 +170,12 @@
     {
       "q": 3,
       "r": 5,
-      "terrain": "water"
+      "terrain": "plain"
     },
     {
       "q": 3,
       "r": 6,
-      "terrain": "ice"
+      "terrain": "plain"
     },
     {
       "q": 3,
@@ -208,18 +183,13 @@
       "terrain": "plain"
     },
     {
-      "q": 3,
-      "r": 8,
+      "q": 4,
+      "r": -2,
       "terrain": "plain"
     },
     {
-      "q": 3,
-      "r": 9,
-      "terrain": "plain"
-    },
-    {
-      "q": 3,
-      "r": 10,
+      "q": 4,
+      "r": -1,
       "terrain": "plain"
     },
     {
@@ -235,7 +205,7 @@
     {
       "q": 4,
       "r": 2,
-      "terrain": "plain"
+      "terrain": "lava"
     },
     {
       "q": 4,
@@ -250,32 +220,22 @@
     {
       "q": 4,
       "r": 5,
-      "terrain": "lava"
+      "terrain": "plain"
     },
     {
       "q": 4,
       "r": 6,
-      "terrain": "lava"
-    },
-    {
-      "q": 4,
-      "r": 7,
       "terrain": "plain"
     },
     {
-      "q": 4,
-      "r": 8,
-      "terrain": "plain"
+      "q": 5,
+      "r": -2,
+      "terrain": "obstacle"
     },
     {
-      "q": 4,
-      "r": 9,
-      "terrain": "plain"
-    },
-    {
-      "q": 4,
-      "r": 10,
-      "terrain": "plain"
+      "q": 5,
+      "r": -1,
+      "terrain": "obstacle"
     },
     {
       "q": 5,
@@ -290,53 +250,50 @@
     {
       "q": 5,
       "r": 2,
-      "terrain": "obstacle"
-    },
-    {
-      "q": 5,
-      "r": 3,
-      "terrain": "obstacle"
-    },
-    {
-      "q": 5,
-      "r": 4,
-      "terrain": "obstacle"
-    },
-    {
-      "q": 5,
-      "r": 5,
       "terrain": "sanctum",
       "deployable": true
     },
     {
       "q": 5,
+      "r": 3,
+      "terrain": "obstacle"
+    },
+    {
+      "q": 5,
+      "r": 4,
+      "terrain": "obstacle"
+    },
+    {
+      "q": 5,
+      "r": 5,
+      "terrain": "obstacle"
+    },
+    {
+      "q": 5,
       "r": 6,
       "terrain": "obstacle"
     },
     {
-      "q": 5,
-      "r": 7,
-      "terrain": "obstacle"
+      "q": 6,
+      "r": -3,
+      "terrain": "plain"
     },
     {
-      "q": 5,
-      "r": 8,
-      "terrain": "obstacle"
+      "q": 6,
+      "r": -2,
+      "terrain": "plain"
     },
     {
-      "q": 5,
-      "r": 9,
-      "terrain": "obstacle"
-    },
-    {
-      "q": 5,
-      "r": 10,
-      "terrain": "obstacle"
+      "q": 6,
+      "r": -1,
+      "terrain": "plain"
     },
     {
       "q": 6,
       "r": 0,
-      "terrain": "plain"
+      "terrain": "highground",
+      "elevation": 1,
+      "deployable": true
     },
     {
       "q": 6,
@@ -346,7 +303,9 @@
     {
       "q": 6,
       "r": 2,
-      "terrain": "plain"
+      "terrain": "highground",
+      "elevation": 1,
+      "deployable": true
     },
     {
       "q": 6,
@@ -356,9 +315,7 @@
     {
       "q": 6,
       "r": 4,
-      "terrain": "highground",
-      "elevation": 1,
-      "deployable": true
+      "terrain": "plain"
     },
     {
       "q": 6,
@@ -366,143 +323,117 @@
       "terrain": "plain"
     },
     {
-      "q": 6,
-      "r": 6,
-      "terrain": "highground",
-      "elevation": 1,
-      "deployable": true
-    },
-    {
-      "q": 6,
-      "r": 7,
-      "terrain": "plain"
-    },
-    {
-      "q": 6,
-      "r": 8,
-      "terrain": "plain"
-    },
-    {
-      "q": 6,
-      "r": 9,
-      "terrain": "plain"
-    },
-    {
-      "q": 6,
-      "r": 10,
+      "q": 7,
+      "r": -3,
       "terrain": "plain"
     },
     {
       "q": 7,
-      "r": 0,
+      "r": -2,
       "terrain": "plain"
     },
     {
       "q": 7,
-      "r": 1,
-      "terrain": "plain"
-    },
-    {
-      "q": 7,
-      "r": 2,
-      "terrain": "plain"
-    },
-    {
-      "q": 7,
-      "r": 3,
+      "r": -1,
       "terrain": "highground",
       "elevation": 2
     },
     {
       "q": 7,
-      "r": 4,
+      "r": 0,
       "terrain": "plain"
     },
     {
       "q": 7,
-      "r": 5,
+      "r": 1,
       "terrain": "plain",
       "deployable": true
     },
     {
       "q": 7,
-      "r": 6,
+      "r": 2,
       "terrain": "plain"
     },
     {
       "q": 7,
-      "r": 7,
+      "r": 3,
       "terrain": "highground",
       "elevation": 2
     },
     {
       "q": 7,
-      "r": 8,
+      "r": 4,
+      "terrain": "plain"
+    },
+    {
+      "q": 7,
+      "r": 5,
+      "terrain": "plain"
+    },
+    {
+      "q": 8,
+      "r": -4,
+      "terrain": "plain"
+    },
+    {
+      "q": 8,
+      "r": -3,
+      "terrain": "plain"
+    },
+    {
+      "q": 8,
+      "r": -2,
+      "terrain": "forest"
+    },
+    {
+      "q": 8,
+      "r": -1,
+      "terrain": "plain"
+    },
+    {
+      "q": 8,
+      "r": 0,
+      "terrain": "plain",
+      "deployable": true
+    },
+    {
+      "q": 8,
+      "r": 1,
+      "terrain": "plain"
+    },
+    {
+      "q": 8,
+      "r": 2,
+      "terrain": "forest"
+    },
+    {
+      "q": 8,
+      "r": 3,
       "terrain": "hole"
     },
     {
-      "q": 7,
-      "r": 9,
-      "terrain": "plain"
-    },
-    {
-      "q": 7,
-      "r": 10,
-      "terrain": "plain"
-    },
-    {
-      "q": 8,
-      "r": 0,
-      "terrain": "plain"
-    },
-    {
-      "q": 8,
-      "r": 1,
-      "terrain": "plain"
-    },
-    {
-      "q": 8,
-      "r": 2,
-      "terrain": "plain"
-    },
-    {
-      "q": 8,
-      "r": 3,
-      "terrain": "forest"
-    },
-    {
       "q": 8,
       "r": 4,
       "terrain": "plain"
     },
     {
-      "q": 8,
-      "r": 5,
+      "q": 9,
+      "r": -4,
       "terrain": "plain"
     },
     {
-      "q": 8,
-      "r": 6,
+      "q": 9,
+      "r": -3,
       "terrain": "plain"
     },
     {
-      "q": 8,
-      "r": 7,
-      "terrain": "forest"
-    },
-    {
-      "q": 8,
-      "r": 8,
+      "q": 9,
+      "r": -2,
       "terrain": "plain"
     },
     {
-      "q": 8,
-      "r": 9,
-      "terrain": "plain"
-    },
-    {
-      "q": 8,
-      "r": 10,
+      "q": 9,
+      "r": -1,
       "terrain": "plain"
     },
     {
@@ -531,90 +462,50 @@
       "terrain": "plain"
     },
     {
-      "q": 9,
-      "r": 5,
-      "terrain": "plain"
-    },
-    {
-      "q": 9,
-      "r": 6,
-      "terrain": "plain"
-    },
-    {
-      "q": 9,
-      "r": 7,
-      "terrain": "plain"
-    },
-    {
-      "q": 9,
-      "r": 8,
-      "terrain": "plain"
-    },
-    {
-      "q": 9,
-      "r": 9,
-      "terrain": "plain"
-    },
-    {
-      "q": 9,
-      "r": 10,
+      "q": 10,
+      "r": -5,
       "terrain": "plain"
     },
     {
       "q": 10,
-      "r": 0,
+      "r": -4,
       "terrain": "plain"
     },
     {
       "q": 10,
-      "r": 1,
+      "r": -3,
       "terrain": "plain"
     },
     {
       "q": 10,
-      "r": 2,
+      "r": -2,
       "terrain": "plain"
     },
     {
       "q": 10,
-      "r": 3,
-      "terrain": "plain"
-    },
-    {
-      "q": 10,
-      "r": 4,
-      "terrain": "plain"
-    },
-    {
-      "q": 10,
-      "r": 5,
+      "r": -1,
       "terrain": "plain",
       "site": "playerBase",
       "deployable": true
     },
     {
       "q": 10,
-      "r": 6,
+      "r": 0,
       "terrain": "plain"
     },
     {
       "q": 10,
-      "r": 7,
+      "r": 1,
       "terrain": "plain"
     },
     {
       "q": 10,
-      "r": 8,
+      "r": 2,
       "terrain": "plain"
     },
     {
       "q": 10,
-      "r": 9,
-      "terrain": "plain"
-    },
-    {
-      "q": 10,
-      "r": 10,
+      "r": 3,
       "terrain": "plain"
     }
   ],
@@ -628,7 +519,7 @@
     "playerBases": [
       {
         "q": 10,
-        "r": 5
+        "r": -1
       }
     ],
     "globalEffects": [
@@ -643,47 +534,31 @@
         "unit": "wisp",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
-        "time": 2.35,
+        "time": 2.4,
         "unit": "wisp",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
-        "time": 2.7,
+        "time": 2.8,
         "unit": "wisp",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
-        "time": 3.05,
+        "time": 3.2,
         "unit": "wisp",
         "at": {
           "q": 0,
-          "r": 5
-        }
-      },
-      {
-        "time": 3.4,
-        "unit": "wisp",
-        "at": {
-          "q": 0,
-          "r": 5
-        }
-      },
-      {
-        "time": 3.75,
-        "unit": "wisp",
-        "at": {
-          "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -691,7 +566,7 @@
         "unit": "raider",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -699,7 +574,7 @@
         "unit": "raider",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -707,7 +582,7 @@
         "unit": "raider",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -715,7 +590,7 @@
         "unit": "swarmling",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -723,7 +598,7 @@
         "unit": "swarmling",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -731,7 +606,7 @@
         "unit": "swarmling",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -739,7 +614,7 @@
         "unit": "swarmling",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -747,7 +622,7 @@
         "unit": "swarmling",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -755,7 +630,7 @@
         "unit": "swarmling",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -763,7 +638,7 @@
         "unit": "wisp",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -771,7 +646,7 @@
         "unit": "wisp",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -779,15 +654,7 @@
         "unit": "wisp",
         "at": {
           "q": 0,
-          "r": 5
-        }
-      },
-      {
-        "time": 12.5,
-        "unit": "wisp",
-        "at": {
-          "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -795,7 +662,7 @@
         "unit": "brute",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -803,7 +670,7 @@
         "unit": "brute",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -811,7 +678,7 @@
         "unit": "wisp",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -819,7 +686,7 @@
         "unit": "wisp",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -827,15 +694,7 @@
         "unit": "wisp",
         "at": {
           "q": 0,
-          "r": 5
-        }
-      },
-      {
-        "time": 18.5,
-        "unit": "wisp",
-        "at": {
-          "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -843,7 +702,7 @@
         "unit": "warlock",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -851,7 +710,7 @@
         "unit": "warlock",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -859,7 +718,7 @@
         "unit": "swarmling",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -867,7 +726,7 @@
         "unit": "swarmling",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -875,7 +734,7 @@
         "unit": "swarmling",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -883,7 +742,7 @@
         "unit": "swarmling",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -891,7 +750,7 @@
         "unit": "swarmling",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -899,7 +758,7 @@
         "unit": "swarmling",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -907,7 +766,7 @@
         "unit": "swarmling",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -915,7 +774,7 @@
         "unit": "wisp",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -923,7 +782,7 @@
         "unit": "wisp",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -931,15 +790,7 @@
         "unit": "wisp",
         "at": {
           "q": 0,
-          "r": 5
-        }
-      },
-      {
-        "time": 27.5,
-        "unit": "wisp",
-        "at": {
-          "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -947,7 +798,7 @@
         "unit": "juggernaut",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -955,7 +806,7 @@
         "unit": "juggernaut",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       },
       {
@@ -963,7 +814,7 @@
         "unit": "chaos_lord",
         "at": {
           "q": 0,
-          "r": 5
+          "r": 4
         }
       }
     ]
