@@ -10,8 +10,11 @@
   "attackInterval": 1.6,
   "moveSpeed": 1.2,
   "deployCost": 9,
-  "skills": ["firestorm"],
+  "skills": [
+    "firestorm"
+  ],
   "spMax": 30,
   "spStart": 6,
-  "spRegen": 1.0
+  "spRegen": 1.0,
+  "redeployTime": 8
 }

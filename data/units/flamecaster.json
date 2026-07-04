@@ -14,5 +14,6 @@
   "deployCost": 10,
   "passives": [
     "ignite_on_hit"
-  ]
+  ],
+  "redeployTime": 8
 }

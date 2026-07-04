@@ -124,10 +124,23 @@ const std::vector<TempHexEffect>* Battle::hexEffectsAt(const Hex& h) const {
 }
 
 // ---- Summon / DP -----------------------------------------------------------
+int Battle::defenderCount() const {
+    int n = 0;
+    for (const auto& u : units_) if (u.alive && u.faction == Faction::Defender) ++n;
+    return n;
+}
+
+double Battle::redeployLeft(const std::string& templateId) const {
+    auto it = redeployCd_.find(templateId);
+    return it == redeployCd_.end() ? 0.0 : std::max(0.0, it->second);
+}
+
 bool Battle::canSummon(const std::string& templateId, const Hex& at) const {
     auto it = templates_.find(templateId);
     if (it == templates_.end()) return false;
     if (dp_ < it->second.deployCost) return false;
+    if (defenderCount() >= mission_.deployLimit) return false;   // unit cap
+    if (redeployLeft(templateId) > 0.0) return false;            // cooling down
     if (!grid_.contains(at)) return false;
     // A unit may be summoned on a player base or any deployable hex.
     if (!grid_.at(at).deployable && !mission_.isBase(at)) return false;
@@ -157,6 +170,30 @@ int Battle::summon(const std::string& templateId, const Hex& at) {
     os << "summon " << t.name << " at (" << at.q << "," << at.r << ") [DP " << (int)dp_ << "]";
     log(os.str());
     return u.id;
+}
+
+// Free every attacker a dying/retreating blocker was holding.
+void Battle::releaseBlockedBy(int blockerId) {
+    for (auto& a : units_)
+        if (a.blockedBy == blockerId) a.blockedBy = -1;
+}
+
+bool Battle::retreat(int unitId) {
+    Unit* u = findUnit(unitId);
+    if (!u || !u->alive || u->faction != Faction::Defender) return false;
+    const UnitTemplate& t = *u->tmpl;
+    dp_ = std::min(mission_.dpMax, dp_ + t.deployCost * 0.5); // partial DP back
+    redeployCd_[t.id] = t.redeployTime;
+    releaseBlockedBy(u->id);
+    unindexOcc(*u);
+    u->alive = false;
+    std::ostringstream os;
+    os << t.name << " retreats [DP " << (int)dp_ << ", redeploy " << (int)t.redeployTime << "s]";
+    log(os.str());
+    units_.erase(std::remove_if(units_.begin(), units_.end(),
+                 [](const Unit& x) { return !x.alive; }), units_.end());
+    rebuildIndex();
+    return true;
 }
 
 // ---- Routing ---------------------------------------------------------------
@@ -650,9 +687,13 @@ void Battle::updateObjective(double dt) {
 
 void Battle::regenResources(double dt) {
     dp_ = std::min(mission_.dpMax, dp_ + mission_.dpRegen * dt);
+    for (auto& kv : redeployCd_)
+        if (kv.second > 0.0) kv.second = std::max(0.0, kv.second - dt);
     for (auto& u : units_) {
         if (!u.alive) continue;
-        if (u.tmpl->spMax > 0.0)
+        // Only auto-charge units gain SP with time; offensive/defensive kinds
+        // charge from their attacks / from being hit instead (Arknights).
+        if (u.tmpl->spMax > 0.0 && u.tmpl->spCharge == SpCharge::Auto)
             u.sp = std::min(u.tmpl->spMax, u.sp + u.tmpl->spRegen * dt);
         if (u.tmpl->hpRegen > 0.0) // regenerating archetype
             u.hp = std::min(u.maxHp, u.hp + u.tmpl->hpRegen * dt);
@@ -765,14 +806,18 @@ void Battle::decayHexEffects(double dt) {
 
 // ---- Enemy AI: detection & aggro -------------------------------------------
 void Battle::damageEnemyFromPlayer(Unit& target, int playerId) {
-    // Retaliation: an attacked enemy turns to fight whoever hit it.
+    (void)playerId;
+    // Arknights rule: damage alone never diverts an advancing enemy — ranged
+    // fire plinks at the lane while the enemy keeps walking. Only a BLOCKED
+    // enemy turns to fight (its blocker); dedicated hunters use detectionRadius.
     if (target.faction != Faction::Attacker) return;
+    if (target.blockedBy < 0) return;
     if (target.ai != AIState::Aggro) {
         target.ai = AIState::Aggro;
-        target.aggroTarget = playerId;
+        target.aggroTarget = target.blockedBy;
         target.path.clear();
         std::ostringstream os;
-        os << target.tmpl->name << " turns to fight";
+        os << target.tmpl->name << " turns to fight its blocker";
         log(os.str());
     }
 }
@@ -861,10 +906,39 @@ bool Battle::tryStep(Unit& u, double dt) {
     return true;
 }
 
+// Arknights-style blocking: a ground attacker standing next to a defender with
+// a free block slot is engaged and held in melee until the blocker dies or
+// retreats. Flyers are never blocked; a full blocker lets the rest stream past.
+void Battle::updateBlocking(Unit& attacker) {
+    if (attacker.blockedBy >= 0) { // still held? blocker must be alive & adjacent
+        Unit* b = findUnit(attacker.blockedBy);
+        if (b && b->alive && hexDistance(b->pos, attacker.pos) == 1) return;
+        if (b) b->blocking = std::max(0, b->blocking - 1);
+        attacker.blockedBy = -1;
+    }
+    for (const Hex& n : hexNeighbors(attacker.pos)) {
+        Unit* b = occupantAt(n, attacker.id);
+        if (!b || b->faction != Faction::Defender || !b->alive) continue;
+        if (b->stealthed()) continue;                      // can't block from hiding
+        if (b->blocking >= b->tmpl->blockCount) continue;  // all slots taken
+        attacker.blockedBy = b->id;
+        b->blocking += 1;
+        std::ostringstream os;
+        os << b->tmpl->name << " blocks " << attacker.tmpl->name
+           << " (" << b->blocking << "/" << b->tmpl->blockCount << ")";
+        log(os.str());
+        return;
+    }
+}
+
 void Battle::updateMovement(double dt) {
     for (auto& u : units_) {
         if (!u.alive || u.stunned() || u.casting()) continue; // casting locks movement
         if (u.faction == Faction::Defender && u.waypoints.empty()) continue; // holding
+        if (u.faction == Faction::Attacker && !u.tmpl->flying) {
+            updateBlocking(u);
+            if (u.blockedBy >= 0) continue; // held in melee — stand and fight
+        }
         tryStep(u, dt);
 
         // Advance along a fixed TD route as each waypoint is reached.
@@ -983,6 +1057,9 @@ void Battle::updateCombat(double dt) {
             }
         }
         u.attackCooldown = u.tmpl->attackInterval;
+        // Offensive SP charge: each basic attack landed feeds the skill gauge.
+        if (u.tmpl->spCharge == SpCharge::Offensive && u.tmpl->spMax > 0.0)
+            u.sp = std::min(u.tmpl->spMax, u.sp + u.tmpl->spRegen);
         // Acting breaks stealth.
         if (u.stealthed())
             u.statuses.erase(std::remove_if(u.statuses.begin(), u.statuses.end(),
@@ -1026,6 +1103,9 @@ void Battle::resolveHit(Unit& attacker, Unit& target, double amountMult,
     double dmg = hit.damage * target.damageTakenMult(); // armor break / stagger
     target.hp -= dmg;
     target.threatFrom[attacker.id] += dmg;              // remember who hurt us
+    // Defensive SP charge: taking a hit feeds the target's skill gauge.
+    if (target.tmpl->spCharge == SpCharge::Defensive && target.tmpl->spMax > 0.0)
+        target.sp = std::min(target.tmpl->spMax, target.sp + target.tmpl->spRegen);
     if (onHit) onHit(target.pos, dmg, hit.crit);
     if (attacker.faction == Faction::Defender && target.faction == Faction::Attacker)
         damageEnemyFromPlayer(target, attacker.id);
@@ -1061,6 +1141,12 @@ void Battle::reapDead() {
         if (u.alive && u.hp <= 0.0) {
             u.alive = false;
             unindexOcc(u);
+            if (u.faction == Faction::Defender) {
+                releaseBlockedBy(u.id);        // everyone it held resumes advancing
+                redeployCd_[u.tmpl->id] = u.tmpl->redeployTime; // death starts redeploy cd
+            } else if (u.blockedBy >= 0) {     // free its blocker's slot
+                if (Unit* b = findUnit(u.blockedBy)) b->blocking = std::max(0, b->blocking - 1);
+            }
             // XP: reward the player unit that dealt this enemy the most damage.
             if (u.faction == Faction::Attacker && !u.threatFrom.empty()) {
                 int best = -1; double bestDmg = -1;

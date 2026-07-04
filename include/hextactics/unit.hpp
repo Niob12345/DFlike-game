@@ -31,6 +31,11 @@ enum class TargetPolicy {
 };
 TargetPolicy targetPolicyFromString(const std::string& s);
 
+// How a unit's SP recovers (Arknights-style charge types): per second (auto),
+// per basic attack landed (offensive), or per hit taken (defensive).
+enum class SpCharge { Auto, Offensive, Defensive };
+SpCharge spChargeFromString(const std::string& s);
+
 // Immutable, data-driven definition of a unit kind (loaded from JSON).
 struct UnitTemplate {
     std::string id;
@@ -58,8 +63,14 @@ struct UnitTemplate {
     double attackSplashRadius = 0; // >0 → basic attack bursts around the target (fireball)
     double attackSplashMult = 0.5; // fraction of damage dealt to splashed neighbours
     double moveSpeed = 1.0;      // move-cost units cleared per second
-    int blockCount = 0;          // legacy field, retained for data compatibility
+    // Arknights-style blocking: how many adjacent ground enemies this unit can
+    // hold in melee at once (0 = enemies walk past; flyers are never blocked).
+    int blockCount = 0;
     int deployCost = 5;          // DP cost to summon this unit
+    double redeployTime = 8.0;   // seconds before this kind can redeploy after retreat/death
+
+    // Per-status resistance: status id → 0..1 chance reduction (>= 1 = immune).
+    std::unordered_map<std::string, double> statusResist;
 
     // Groundwork for passives (executed later; loaded and carried now).
     std::vector<std::string> passives;
@@ -79,7 +90,8 @@ struct UnitTemplate {
     std::vector<std::string> skills;
     double spMax = 0.0;
     double spStart = 0.0;
-    double spRegen = 1.0;       // SP gained per second
+    double spRegen = 1.0;       // SP per second (auto) or per attack/hit (offensive/defensive)
+    SpCharge spCharge = SpCharge::Auto;
 
     // Enemy AI: hexes within this radius trigger aggro toward player units.
     int detectionRadius = 0;
@@ -156,6 +168,11 @@ struct Unit {
     std::string auraEffect;
     int auraRadius = 0;
     int auraFaction = 0;         // 0 allies, 1 enemies, 2 all
+
+    // Blocking (Arknights): attackers record who holds them; defenders count
+    // how many they are currently holding (up to tmpl->blockCount).
+    int blockedBy = -1;
+    int blocking = 0;
 
     // Enemy AI.
     AIState ai = AIState::Advance;

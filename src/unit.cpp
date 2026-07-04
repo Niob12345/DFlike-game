@@ -21,6 +21,12 @@ TargetPolicy targetPolicyFromString(const std::string& s) {
     return TargetPolicy::Nearest;
 }
 
+SpCharge spChargeFromString(const std::string& s) {
+    if (s == "offensive" || s == "onAttack") return SpCharge::Offensive;
+    if (s == "defensive" || s == "onHit")    return SpCharge::Defensive;
+    return SpCharge::Auto;
+}
+
 const char* roleToString(Role r) {
     switch (r) {
         case Role::Tank:    return "tank";

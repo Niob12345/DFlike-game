@@ -21,5 +21,8 @@
   "spRegen": 1.0,
   "passives": [
     "thorns"
-  ]
+  ],
+  "blockCount": 3,
+  "spCharge": "defensive",
+  "redeployTime": 12
 }

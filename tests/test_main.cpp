@@ -354,26 +354,29 @@ static void testEnemyAI() {
         CHECK(chased);
     }
 
-    // Retaliation: an enemy with no detection still turns to fight when hit.
+    // Retaliation is block-gated (Arknights): a BLOCKED enemy turns to fight
+    // its blocker; ranged fire alone never diverts an advancing enemy.
     {
-        HexGrid g = rectGrid(6, 1);
-        g.setTile(Hex(2, 0), "plain", /*deployable=*/true);
-        UnitTemplate enemy = mover("enemy", 60, 1.5); enemy.detectionRadius = 0;
-        // A ranged defender that will shoot the passing enemy.
-        UnitTemplate shooter; shooter.id = "sh"; shooter.name = "Shooter";
-        shooter.maxHp = 100; shooter.attack = 15; shooter.attackRange = 3;
-        shooter.attackInterval = 0.5; shooter.moveSpeed = 0.0; shooter.deployCost = 5;
-        Mission mis; mis.playerBases = {Hex(5, 0)}; mis.lives = 99; mis.startDP = 5;
-        mis.spawns = { SpawnEvent{0.0, "enemy", Hex(0, 0)} };
-        Battle b = makeBattle(g, mis, {{"enemy", enemy}, {"sh", shooter}}, 1);
-        b.summon("sh", Hex(2, 0));
-        bool aggroed = false;
+        HexGrid g = rectGrid(6, 3);
+        g.setTile(Hex(2, 1), "plain", /*deployable=*/true);
+        UnitTemplate enemy = mover("enemy", 400, 1.5); enemy.detectionRadius = 0;
+        UnitTemplate blocker; blocker.id = "bl"; blocker.name = "Blocker";
+        blocker.maxHp = 500; blocker.attack = 15; blocker.attackRange = 1;
+        blocker.attackInterval = 0.5; blocker.moveSpeed = 0.0; blocker.deployCost = 5;
+        blocker.blockCount = 1;
+        Mission mis; mis.playerBases = {Hex(5, 1)}; mis.lives = 99; mis.startDP = 5;
+        mis.spawns = { SpawnEvent{0.0, "enemy", Hex(0, 1)} };
+        Battle b = makeBattle(g, mis, {{"enemy", enemy}, {"bl", blocker}}, 1);
+        int bid = b.summon("bl", Hex(2, 1));
+        bool heldAndFighting = false;
         for (int i = 0; i < 300 && b.outcome() == BattleOutcome::Ongoing; ++i) {
             b.update(1.0 / 30.0);
             for (auto& u : b.units())
-                if (u.faction == Faction::Attacker && u.ai == AIState::Aggro) aggroed = true;
+                if (u.faction == Faction::Attacker && u.blockedBy == bid &&
+                    u.ai == AIState::Aggro) heldAndFighting = true;
         }
-        CHECK(aggroed);
+        CHECK(heldAndFighting);
+        CHECK(b.lives() == 99); // the lane held: nothing leaked past the block
     }
 }
 
@@ -1071,6 +1074,69 @@ static void testBattle() {
       CHECK(b.summon("wall", Hex(2, 0)) < 0); } // occupied
 }
 
+// --- Arknights core: blocking, retreat + redeploy, deploy limit, SP charge --
+static void testBlockingRetreat() {
+    HexGrid g = rectGrid(8, 3);
+    g.setTile(Hex(4, 1), "plain", /*deployable=*/true);
+    UnitTemplate tank = mover("tank", 4000, 0.0); tank.attack = 0; tank.blockCount = 2;
+    tank.deployCost = 4; tank.redeployTime = 1.0; // expires before the battle ends
+    UnitTemplate runner = mover("runner", 4000, 2.0); runner.attack = 0;
+    Mission mis; mis.playerBases = {Hex(0, 1)}; mis.lives = 10;
+    mis.startDP = 20; mis.dpRegen = 0;
+    mis.spawns = { SpawnEvent{0.0, "runner", Hex(7, 1)},
+                   SpawnEvent{0.4, "runner", Hex(7, 1)},
+                   SpawnEvent{0.8, "runner", Hex(7, 1)} };
+    Battle b = makeBattle(g, mis, {{"tank", tank}, {"runner", runner}}, 3);
+    int tid = b.summon("tank", Hex(4, 1));
+    for (int i = 0; i < 300; ++i) b.update(1.0 / 30.0); // 10s
+    // The tank holds two runners in melee (2/2 slots); the third streams past.
+    int held = 0;
+    for (const auto& u : b.units()) if (u.blockedBy == tid) ++held;
+    CHECK(held == 2);
+    CHECK(b.lives() == 9);
+    // Retreat: half the DP cost back, redeploy cooldown, held runners resume.
+    double dpBefore = b.dp();
+    CHECK(b.retreat(tid));
+    CHECK(approx(b.dp(), dpBefore + 2.0));
+    CHECK(b.redeployLeft("tank") > 0.0);
+    CHECK(!b.canSummon("tank", Hex(4, 1)));   // still cooling down
+    for (int i = 0; i < 300; ++i) b.update(1.0 / 30.0);
+    CHECK(b.lives() == 7);                    // the released pair got through
+    CHECK(b.redeployLeft("tank") == 0.0);
+}
+
+static void testDeployLimitSpCharge() {
+    HexGrid g = rectGrid(6, 1);
+    g.setTile(Hex(0, 0), "plain", true);
+    g.setTile(Hex(1, 0), "plain", true);
+    g.setTile(Hex(5, 0), "plain", true);
+    UnitTemplate hitter = mover("hitter", 500, 0.0);
+    hitter.attack = 1; hitter.attackInterval = 0.5; hitter.attackRange = 2;
+    hitter.spMax = 30; hitter.spStart = 0; hitter.spRegen = 6;
+    hitter.spCharge = SpCharge::Offensive;
+    UnitTemplate dummy = mover("dummy", 100000, 0.0);
+    dummy.attack = 1; dummy.attackInterval = 0.5; dummy.attackRange = 2;
+    dummy.spMax = 30; dummy.spStart = 0; dummy.spRegen = 4;
+    dummy.spCharge = SpCharge::Defensive;
+    Mission mis; mis.playerBases = {Hex(0, 0)}; mis.lives = 9;
+    mis.startDP = 50; mis.dpRegen = 0; mis.deployLimit = 2;
+    mis.spawns = { SpawnEvent{0.0, "dummy", Hex(3, 0)} };
+    Battle b = makeBattle(g, mis, {{"hitter", hitter}, {"dummy", dummy}}, 5);
+    CHECK(b.summon("hitter", Hex(1, 0)) >= 0);  // in range of the dummy
+    CHECK(b.summon("hitter", Hex(0, 0)) >= 0);  // idle, out of range
+    CHECK(!b.canSummon("hitter", Hex(5, 0)));   // deploy limit reached
+    b.update(3.0);
+    const Unit *inRange = nullptr, *idle = nullptr, *dum = nullptr;
+    for (const auto& u : b.units()) {
+        if (u.faction == Faction::Attacker) dum = &u;
+        else if (u.pos == Hex(1, 0)) inRange = &u;
+        else idle = &u;
+    }
+    CHECK(inRange && inRange->sp > 0.0);  // offensive: charged by attacking
+    CHECK(idle && approx(idle->sp, 0.0)); // offensive: time alone gives nothing
+    CHECK(dum && dum->sp > 0.0);          // defensive: charged by being hit
+}
+
 static void testProgress() {
     // Load: units object → level map, non-positive/absent entries dropped.
     Progress p = loadProgress(JsonValue::parse(
@@ -1092,6 +1158,8 @@ static void testProgress() {
 int main() {
     testHex();
     testProgress();
+    testBlockingRetreat();
+    testDeployLimitSpCharge();
     testDirections();
     testTerrainCatalog();
     testPathfinding();

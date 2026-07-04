@@ -230,6 +230,8 @@ UnitTemplate loadUnitTemplate(const JsonValue& o) {
     t.moveSpeed = o["moveSpeed"].asDouble(1.0);
     t.blockCount = o["blockCount"].asInt(0);
     t.deployCost = o["deployCost"].asInt(5);
+    t.redeployTime = o["redeployTime"].asDouble(8.0);
+    t.statusResist = loadResist(o["statusResist"]);
     for (const auto& p : o["passives"].items())
         if (p.isString()) t.passives.push_back(p.asString());
     t.sprite = o["sprite"].asString("");
@@ -239,6 +241,7 @@ UnitTemplate loadUnitTemplate(const JsonValue& o) {
     t.spMax = o["spMax"].asDouble(0.0);
     t.spStart = o["spStart"].asDouble(0.0);
     t.spRegen = o["spRegen"].asDouble(1.0);
+    t.spCharge = spChargeFromString(o["spCharge"].asString("auto"));
     t.detectionRadius = o["detectionRadius"].asInt(0);
     t.flying = o["flying"].asBool(false);
     t.hpRegen = o["hpRegen"].asDouble(0.0);
@@ -353,6 +356,7 @@ HexGrid loadMap(const JsonValue& root, Mission& mission) {
     mission.dpRegen = m["dpRegen"].asDouble(1.0);
     mission.dpMax = m["dpMax"].asDouble(99.0);
     mission.maxWaypoints = m["maxWaypoints"].asInt(3);
+    mission.deployLimit = m["deployLimit"].asInt(99);
     mission.objective = objectiveFromString(m["objective"].asString("defend"));
     mission.surviveTime = m["surviveTime"].asDouble(60.0);
     mission.holdTime = m["holdTime"].asDouble(20.0);

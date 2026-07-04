@@ -66,6 +66,7 @@ struct Mission {
     double dpRegen = 1.0;       // DP per second
     double dpMax = 99.0;
     int maxWaypoints = 3;       // route points the player may set (tunable)
+    int deployLimit = 99;       // max defenders on the field at once (Arknights unit cap)
 
     std::vector<SpawnEvent> spawns;
     std::vector<GlobalEffect> globalEffects;
@@ -108,6 +109,12 @@ public:
     int summon(const std::string& templateId, const Hex& at);
     bool canSummon(const std::string& templateId, const Hex& at) const;
     double dp() const { return dp_; }
+    // Withdraw a defender: refunds half its DP cost, frees a deploy slot, and
+    // starts the template's redeploy cooldown (Arknights retreat).
+    bool retreat(int unitId);
+    // Seconds before this template may deploy again (0 = ready now).
+    double redeployLeft(const std::string& templateId) const;
+    int defenderCount() const;   // alive defenders (vs mission().deployLimit)
 
     // --- Routing (TЗ §1 — up to maxWaypoints, simultaneous, one per hex) ----
     int maxWaypoints() const { return mission_.maxWaypoints; }
@@ -167,6 +174,8 @@ private:
                          const std::string& elementId, double amount);
     void tickStatuses(double dt);
     void updateAI(double dt);           // enemy detection / aggro
+    void updateBlocking(Unit& attacker); // engage/release Arknights-style blocks
+    void releaseBlockedBy(int blockerId); // free everyone a dying/retreating blocker held
     void updateMovement(double dt);     // all units, occupancy-aware
     void updateCombat(double dt);       // all units auto-attack
     void updateSkills(double dt);       // casts progress; player + enemy skills
@@ -224,6 +233,9 @@ private:
     std::unordered_map<Hex, std::vector<ActiveElement>, HexHash> hexElements_;
     int nextUnitId_ = 0;
     size_t spawnCursor_ = 0;
+
+    // Per-template redeploy cooldowns (started by retreat or death).
+    std::unordered_map<std::string, double> redeployCd_;
 
     TimeControl time_;
     double clock_ = 0.0;
