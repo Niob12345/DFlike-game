@@ -2130,15 +2130,20 @@ struct HexSystems {
     // безудержный рост (а заодно и стоимость симуляции).
     void maybeFragment() {
         auto& D = self();
-        if (D.aliveCount() > 15) return;   // мир и так раздроблён — не плодим ещё
+        // В тесном мире обычные державы не дробятся, но ИМПЕРИИ-ГИГАНТЫ (как
+        // Каролинги/монголы) делятся между наследниками НЕЗАВИСИМО от тесноты —
+        // без этого возникают неправдоподобные «вечные» империи на тысячи лет.
+        bool crowded = D.aliveCount() > 15;
         for (size_t idx=0; idx<D.states.size(); ++idx){
             State& s = D.states[idx];
             if (s.ended>=0) continue;
             int n=(int)s.hexes.size();
             if (n<55) continue;            // раскалываются только действительно крупные
+            if (crowded && n<800) continue; // в тесном мире — только колоссы-сверхимперии
             // вероятность раскола растёт с размером и падает со стабильностью/легитимностью
             double p = (n-40)*0.0006 + (50-s.stability)*0.002 + (60-s.legitimacy)*0.001;
             p = std::max(0.0, std::min(0.08, p));
+            if (crowded) p = std::min(p, 0.006);  // распад колосса ≈ раз в полтора века
             if (!D.rng.chance(p)) continue;
             // взять дальнюю от столицы половину/треть хексов как отколовшийся домен
             int capHex = s.capitalCity>=0 ? D.cities[s.capitalCity].hex : s.hexes[0];

@@ -52,7 +52,7 @@ static void pruneThinOwner(std::vector<int> &own, const hist::WorldMap &m,
     // (мало соседей в радиусе 2) исчезают, компактные блобы остаются. Глобальный
     // критерий — ловит даже диагональные нити, которые локально похожи на угол.
     const int N = m.N(); const int THR = 7;       // порог соседей-своих в радиусе 2
-    for (int pass = 0; pass < 2; ++pass) {
+    for (int pass = 0; pass < 4; ++pass) {
         std::vector<int> rel;
         for (int i = 0; i < N; ++i) {
             int o = own[i]; if (o < 0) continue;
@@ -434,6 +434,16 @@ Dictionary Worldforge::simulate_and_pack(hist::WorldMap &m, int seed, int years,
         el[i] = (uint8_t)(t * 255.0); } mp2["elev"] = el; }
     { std::vector<uint8_t> rv((size_t)N, 0); for (int i = 0; i < N; ++i) { int rc = m.riverClass(i); rv[i] = (uint8_t)(rc < 0 ? 0 : (rc > 3 ? 3 : rc)); } mp2["rivers"] = rleArray(rv); }
     { Array bn; for (auto &s : m.biomeNames) bn.push_back(S(s)); mp2["biomeNames"] = bn; }
+    // ПОДПИСИ КАРТЫ (как в HTML drawLabels/drawPeaksVolc): именованные объекты
+    { Array feats;
+      for (auto &f : m.features) {
+          Dictionary d; d["type"] = S(f.type); d["name"] = S(f.name);
+          d["cx"] = f.cx; d["cy"] = f.cy; d["area"] = f.area; feats.push_back(d); }
+      mp2["features"] = feats; }
+    { Array pk; for (auto &p : m.peaks) { Dictionary d; d["i"] = p.i; d["name"] = S(p.name); d["m"] = p.m; pk.push_back(d); }
+      mp2["peaks"] = pk; }
+    { Array vl; for (auto &v : m.volcanoes) { Dictionary d; d["i"] = v.i; d["name"] = S(v.name); d["status"] = S(v.status); d["m"] = v.m; vl.push_back(d); }
+      mp2["volcanoes"] = vl; }
     // СЛОИ КАРТЫ (как в HTML): температура / влажность / плодородие / магия (u8, квант.)
     auto q8 = [&](double v){ if (v < 0) v = 0; if (v > 1) v = 1; return (uint8_t)(v * 255.0); };
     { PackedByteArray a; a.resize(N); for (int i = 0; i < N; ++i) a[i] = q8((m.tempC[i] + 30.0) / 70.0); mp2["temp"] = a; }

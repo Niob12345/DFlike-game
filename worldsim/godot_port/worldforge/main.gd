@@ -26,10 +26,14 @@ extends Control
 #        тематические слои карты (температура/влажность/плодородие/магия), история
 #        года теперь с войнами и летописью, доп. слои генератора (регионы/магия/
 #        берега/сезоны/поселения/течения) и их экспорт.
+#   0.11 карта 1:1 с HTML: точная палитра 40 биомов, ПОДПИСИ объектов (океаны/
+#        материки/хребты/реки), вершины и вулканы значками, тумблер «Названия»;
+#        средневековый распад сверхимперий (престолонаследный раздел), летопись
+#        года сгруппирована по темам (без «простыни»).
 #  Код держим модульным (отдельные _build_*/_render_*/_on_*) для дальнейшего
 #  расширения: новые вкладки/панели добавляются как самостоятельные функции.
 # =====================================================================
-const VERSION := "0.10.2"
+const VERSION := "0.11.0"
 
 const TONES := {
 	"creation": Color("6fcaa6"), "gods": Color("d8b24a"), "myth": Color("a98be0"),
@@ -122,6 +126,9 @@ var lay_moist: PackedByteArray
 var lay_fert: PackedByteArray
 var lay_magic: PackedByteArray
 var terrain_layer := "biome"        # активный слой рельефной карты
+var map_features := []              # именованные объекты (океаны/материки/хребты/реки)
+var map_peaks := []                 # именные вершины
+var map_volcanoes := []             # вулканы (со статусом)
 var rivers: PackedInt32Array        # класс реки 0..3 на гекс
 var biome_names := []
 var roads := []
@@ -483,6 +490,9 @@ func _decode_map() -> void:
 	lay_moist = m.get("moist", PackedByteArray())
 	lay_fert = m.get("fert", PackedByteArray())
 	lay_magic = m.get("magic", PackedByteArray())
+	map_features = m.get("features", [])
+	map_peaks = m.get("peaks", [])
+	map_volcanoes = m.get("volcanoes", [])
 	biome_names = m.get("biomeNames", [])
 	roads = m.get("roads", [])
 	routes = m.get("routes", [])
@@ -501,13 +511,16 @@ func _decode_map() -> void:
 	cur_frame = -1
 
 # палитра биомов по id (стабильна для формата .world)
+# ТОЧНАЯ палитра биомов из HTML-генератора (BIOME[].c, все 40 записей 1:1)
 const BIOME_COLS := [
-	Color("cfe3ee"), Color("2f8f8f"), Color("1f6f63"), Color("4a86b8"), Color("3a6ea8"),
-	Color("2b5690"), Color("1f4076"), Color("16315c"), Color("0e2143"), Color("3f6fa6"),
-	Color("4a5d44"), Color("e8eef2"), Color("c8cdd0"), Color("9aa6a0"), Color("8a9a72"),
-	Color("7fa06a"), Color("8d8a82"), Color("31543f"), Color("b7ad88"), Color("a9b06a"),
-	Color("4f8a44"), Color("357a4a"), Color("8a9456"), Color("d9c48a"), Color("c2b35e"),
-	Color("9bbf66"), Color("4a8f4e"), Color("5a9a4a"), Color("2f7a3c"), Color("5f7a52"),
+	Color("d6e1e6"), Color("34b8a4"), Color("1d6f68"), Color("2f86a0"), Color("236c8c"),
+	Color("184a6a"), Color("123a55"), Color("0d2a42"), Color("081d30"), Color("2f6f8f"),
+	Color("5d7d56"), Color("f1f5f7"), Color("cbc9c0"), Color("aab9ad"), Color("93a78f"),
+	Color("8aa06f"), Color("8b8478"), Color("355d44"), Color("b8b08a"), Color("bcbd6a"),
+	Color("4e8a44"), Color("2c6a45"), Color("9aa64f"), Color("ddca7d"), Color("c6a63f"),
+	Color("b6bf57"), Color("6fa238"), Color("4a9a36"), Color("1f7a32"), Color("3f7048"),
+	Color("dcd6bf"), Color("eed286"), Color("bd9c6e"), Color("46ad60"), Color("a8693f"),
+	Color("7e9b80"), Color("a6ba5c"), Color("43997a"), Color("75814e"), Color("99a06a"),
 ]
 func _biome_color(bid: int) -> Color:
 	return BIOME_COLS[bid] if bid >= 0 and bid < BIOME_COLS.size() else Color(0.4, 0.4, 0.4)
@@ -670,6 +683,7 @@ func _build_world() -> void:
 		var b := Button.new(); b.text = txt; b.toggle_mode = true; b.button_pressed = on
 		b.toggled.connect(func(v): map_canvas.set(key, v); map_canvas.queue_redraw())
 		layerbar.add_child(b)
+	mk_tog.call("Названия", "show_labels", true)
 	mk_tog.call("Границы", "show_borders", true)
 	mk_tog.call("Маршруты", "show_routes", false)
 	mk_tog.call("Дороги", "show_roads", false)
@@ -1283,16 +1297,43 @@ func _render_history(year: int) -> void:
 				_esc(w.get("a", "?")), _esc(w.get("b", "?")), str(w.get("start", 0))]
 		b += "\n"
 
-	# ЛЕТОПИСЬ этого года (фактические записи хроники)
+	# ЛЕТОПИСЬ этого года — сгруппирована по темам, без «простыни» (важное — первым)
 	var chron: Array = data.get("chronicle", [])
 	if chron.size() > 0:
-		var lines := []
+		var groups := {}   # tag -> [entries]
 		for en in chron:
-			if int(en.get("y", -1)) == year: lines.append(en)
-		if lines.size() > 0:
+			if int(en.get("y", -1)) != year: continue
+			var tg := str(en.get("tag", ""))
+			if not groups.has(tg): groups[tg] = []
+			(groups[tg] as Array).append(en)
+		if groups.size() > 0:
 			b += "[font_size=18][color=%s]Летопись %d года[/color][/font_size]\n" % [_hx(GOLD), year]
-			for en in lines.slice(0, min(30, lines.size())):
-				b += "[color=#bcae93]·[/color] %s\n" % _esc(en.get("text", ""))
+			# порядок важности тем + русские заголовки
+			var order := [["fall", "Падения"], ["war", "Война"], ["threat", "Угрозы"], ["disaster", "Бедствия"],
+				["found", "Основания"], ["city", "Города"], ["conquest", "Завоевания"], ["treaty", "Договоры"],
+				["trade", "Торговля"], ["faith", "Вера"], ["expedition", "Экспедиции"], ["develop", "Развитие"]]
+			var shown := 0; var total := 0
+			for g in groups: total += (groups[g] as Array).size()
+			var used := {}
+			var emit := func(tag: String, title: String) -> void:
+				if shown >= 14 or not groups.has(tag): return
+				used[tag] = true
+				var lines: Array = groups[tag]
+				b += "[color=#8c8470]— %s —[/color]\n" % title
+				for en in lines.slice(0, min(4, lines.size())):
+					if shown >= 14: break
+					b += "[color=#bcae93]·[/color] %s\n" % _esc(en.get("text", ""))
+					shown += 1
+				if lines.size() > 4: b += "[color=#6f6786]  …и ещё %d[/color]\n" % (lines.size() - 4)
+			for o in order: emit.call(o[0], o[1])
+			# прочие темы одним блоком
+			for g in groups:
+				if used.has(g) or shown >= 14: continue
+				for en in (groups[g] as Array).slice(0, 2):
+					if shown >= 14: break
+					b += "[color=#bcae93]·[/color] %s\n" % _esc(en.get("text", ""))
+					shown += 1
+			if total > shown: b += "[color=#6f6786]Всего записей за год: %d[/color]\n" % total
 			b += "\n"
 
 	b += "[i][color=#6f6786]Перелистывайте годы кнопками −100…+100 или ползунком. Имена держав и героев — кликабельны.[/color][/i]"
@@ -1532,6 +1573,7 @@ class MapCanvas extends Control:
 	var show_routes := false
 	var show_roads := false
 	var show_tribes := false
+	var show_labels := true          # подписи объектов + вершины/вулканы (как в HTML)
 	var _dragging := false
 	var _moved := false
 	var _press := Vector2.ZERO
@@ -1614,6 +1656,10 @@ class MapCanvas extends Control:
 		_draw_paths(M.routes if show_routes else [], false)
 		if show_tribes: _draw_tribes(M, cMin, cMax, rMin, rMax)
 		_draw_cities(M, cMin, cMax, rMin, rMax)
+		# подписи и вершины/вулканы (1:1 с HTML drawLabels/drawPeaksVolc)
+		if show_labels and not pol:
+			_draw_peaks_volc(M)
+			_draw_labels(M)
 		# выделение гекса
 		if selected >= 0 and selected < mwi * mhi:
 			var sc := selected % mwi; var sr := selected / mwi
@@ -1623,6 +1669,52 @@ class MapCanvas extends Control:
 
 	func _close(p: PackedVector2Array) -> PackedVector2Array:
 		var q := p.duplicate(); q.append(p[0]); return q
+
+	# ── ПОДПИСИ ОБЪЕКТОВ (порт HTML drawLabels: размеры/цвета/масштаб 1:1) ──
+	const LAB_SIZES := {"ocean": 20, "sea": 14, "bay": 10, "inlandsea": 13, "lake": 10,
+		"continent": 17, "bigisland": 12, "island": 9, "archipelago": 12, "range": 11, "river": 8}
+	const FEAT_RU := {"ocean": "океан", "sea": "море", "bay": "залив", "lake": "озеро",
+		"inlandsea": "внутреннее море", "continent": "континент", "island": "остров",
+		"bigisland": "большой остров", "archipelago": "архипелаг", "range": "хребет", "river": "река"}
+	func _draw_labels(M) -> void:
+		var font := ThemeDB.fallback_font
+		for f in M.map_features:
+			var t := str(f.get("type", ""))
+			if not LAB_SIZES.has(t): continue
+			var p := _s(float(f["cx"]) * HEXW + HEXW * 0.5, float(f["cy"]) * HEXV + 1.0)
+			if p.x < -80 or p.x > size.x + 80 or p.y < -30 or p.y > size.y + 30: continue
+			var fs := int(clampf(float(LAB_SIZES[t]) * maxf(0.5, zoom * 0.34), 8.0, 36.0))
+			var water := (t == "ocean" or t == "sea" or t == "bay" or t == "inlandsea" or t == "lake")
+			var ru: String = FEAT_RU[t]
+			var label := ru.capitalize().substr(0, 1) + ru.substr(1) + " " + str(f.get("name", ""))
+			var fill := Color(0.77, 0.855, 0.91, 0.93) if water else Color(0.96, 0.933, 0.86, 0.95)
+			var stroke := Color(0.02, 0.06, 0.10, 0.85) if water else Color(0.03, 0.04, 0.02, 0.8)
+			var pos := Vector2(p.x - 600.0, p.y + fs * 0.35)
+			draw_string_outline(font, pos, label, HORIZONTAL_ALIGNMENT_CENTER, 1200.0, fs, maxi(2, int(fs * 0.18)), stroke)
+			draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_CENTER, 1200.0, fs, fill)
+
+	# ── ВЕРШИНЫ/ВУЛКАНЫ (порт HTML drawPeaksVolc: треугольники + статус-цвет) ──
+	func _tri(px: float, py: float, s: float, fill: Color, stroke: Color) -> void:
+		var pts := PackedVector2Array([Vector2(px, py - s * 1.3), Vector2(px - s, py + s * 0.85), Vector2(px + s, py + s * 0.85)])
+		draw_colored_polygon(pts, fill)
+		draw_polyline(_close(pts), stroke, maxf(0.5, s * 0.22))
+	func _draw_peaks_volc(M) -> void:
+		var mwi: int = M.mw
+		var s := clampf(zoom * 1.7, 3.0, 10.0)
+		for p in M.map_peaks:
+			var i := int(p["i"]); var c := i % mwi; var r := i / mwi
+			var q := _s(_wcx(c, r), _wcy(r))
+			if q.x < -20 or q.x > size.x + 20 or q.y < -20 or q.y > size.y + 20: continue
+			_tri(q.x, q.y, s, Color(0.078, 0.063, 0.04, 0.82), Color("f0b964"))
+		for v in M.map_volcanoes:
+			var i := int(v["i"]); var c := i % mwi; var r := i / mwi
+			var q := _s(_wcx(c, r), _wcy(r))
+			if q.x < -20 or q.x > size.x + 20 or q.y < -20 or q.y > size.y + 20: continue
+			var st := str(v.get("status", ""))
+			var fc := Color("e2502f") if st == "active" else (Color("e0993a") if st == "dormant" else Color("9a948a"))
+			_tri(q.x, q.y, s * 1.12, fc, Color(0.1, 0.078, 0.063))
+			if st == "active" and zoom > 3.0:
+				draw_circle(Vector2(q.x, q.y - s * 0.15), maxf(1.0, s * 0.24), Color("ffd9a0"))
 	func _path_pts(path) -> PackedVector2Array:
 		var pts := PackedVector2Array()
 		for k in range(0, path.size() - 1, 2):
