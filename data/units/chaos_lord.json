@@ -9,7 +9,9 @@
   "resist": {
     "fire": 0.3,
     "ice": 0.3,
-    "arcane": 0.5
+    "arcane": 0.5,
+    "dark": 2.0,
+    "holy": -0.75
   },
   "attackRange": 2,
   "attackInterval": 1.5,
@@ -32,5 +34,8 @@
       "atHp": 0.25,
       "effect": "rallied"
     }
-  ]
+  ],
+  "statusResist": {
+    "stunned": 1.0
+  }
 }

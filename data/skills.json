@@ -205,6 +205,63 @@
       "auraRadius": 3,
       "auraFaction": "enemies",
       "shape": []
+    },
+    {
+      "id": "judgement",
+      "name": "Judgement",
+      "spCost": 14,
+      "cooldown": 3.0,
+      "damageType": "holy",
+      "applyEffect": "weakened",
+      "effectChance": 0.5,
+      "shape": [
+        {
+          "q": 1,
+          "r": 0,
+          "mult": 1.8
+        }
+      ]
+    },
+    {
+      "id": "life_drain",
+      "name": "Life Drain",
+      "spCost": 10,
+      "cooldown": 2.5,
+      "damageType": "dark",
+      "hits": 2,
+      "drainFraction": 0.6,
+      "shape": [
+        {
+          "q": 1,
+          "r": 0,
+          "mult": 0.9
+        },
+        {
+          "q": 2,
+          "r": 0,
+          "mult": 0.9
+        }
+      ]
+    },
+    {
+      "id": "flurry",
+      "name": "Flurry",
+      "spCost": 12,
+      "cooldown": 2.0,
+      "damageType": "piercing",
+      "hits": 4,
+      "shape": [
+        {
+          "q": 1,
+          "r": 0,
+          "mult": 0.5
+        },
+        {
+          "q": 2,
+          "r": 0,
+          "mult": 0.5
+        }
+      ]
     }
   ]
 }

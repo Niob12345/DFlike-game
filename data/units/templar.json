@@ -1,0 +1,29 @@
+{
+  "id": "templar",
+  "name": "Templar",
+  "role": "tank",
+  "maxHp": 320,
+  "attack": 30,
+  "damageType": "holy",
+  "armor": 8,
+  "resist": {
+    "dark": 0.5
+  },
+  "statusResist": {
+    "stunned": 0.5
+  },
+  "attackRange": 1,
+  "attackInterval": 1.1,
+  "moveSpeed": 1.0,
+  "blockCount": 2,
+  "deployCost": 9,
+  "redeployTime": 10,
+  "skills": [
+    "judgement",
+    "provoke"
+  ],
+  "spMax": 18,
+  "spStart": 6,
+  "spRegen": 1.2,
+  "spCharge": "defensive"
+}

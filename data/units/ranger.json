@@ -14,7 +14,8 @@
   "moveSpeed": 1.6,
   "deployCost": 7,
   "skills": [
-    "lance"
+    "lance",
+    "flurry"
   ],
   "spMax": 24,
   "spStart": 10,

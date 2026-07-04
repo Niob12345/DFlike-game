@@ -816,6 +816,38 @@
           "q": 0,
           "r": 4
         }
+      },
+      {
+        "time": 34.0,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 4
+        }
+      },
+      {
+        "time": 35.0,
+        "unit": "wisp",
+        "at": {
+          "q": 0,
+          "r": 4
+        }
+      },
+      {
+        "time": 36.0,
+        "unit": "swarmling",
+        "at": {
+          "q": 0,
+          "r": 4
+        }
+      },
+      {
+        "time": 37.0,
+        "unit": "raider",
+        "at": {
+          "q": 0,
+          "r": 4
+        }
       }
     ],
     "deployLimit": 5

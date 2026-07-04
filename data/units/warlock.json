@@ -1,6 +1,21 @@
 {
-  "id": "warlock", "name": "Warlock", "role": "special",
-  "maxHp": 160, "attack": 30, "damageType": "arcane",
-  "attackRange": 3, "attackInterval": 1.4, "moveSpeed": 1.2,
-  "deployCost": 0, "detectionRadius": 4, "skills": ["hex_bolt"]
+  "id": "warlock",
+  "name": "Warlock",
+  "role": "special",
+  "maxHp": 160,
+  "attack": 30,
+  "damageType": "arcane",
+  "attackRange": 3,
+  "attackInterval": 1.4,
+  "moveSpeed": 1.2,
+  "deployCost": 0,
+  "detectionRadius": 4,
+  "skills": [
+    "hex_bolt",
+    "life_drain"
+  ],
+  "resist": {
+    "dark": 2.0,
+    "holy": -0.5
+  }
 }
