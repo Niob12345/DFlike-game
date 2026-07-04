@@ -143,9 +143,13 @@ int main(int argc,char** argv){
         auto applyProfile=[&]{ for(auto& kv:templates) if(kv.second.deployCost>0){
             auto it=profile.find(kv.first); if(it!=profile.end()) kv.second.level=std::max(kv.second.level,it->second); } };
         // Spawn floating numbers straight from engine hits (readability hook).
+        // Negative damage = the target ABSORBED the element: green heal number.
         auto hookBattle=[&]{ battle.onHit=[&](const Hex& h,double dmg,bool crit){
-            if(dmg<=0) return; double x,y; hexCenter(h,x,y);
-            floats.push_back({x,y-HEX*0.4,-24.0,0.9,std::to_string((int)std::round(dmg)),crit?rgb(0xffd54a):rgb(0xffe0e0)}); }; };
+            if(std::abs(dmg)<0.5) return; double x,y; hexCenter(h,x,y);
+            bool heal=dmg<0;
+            floats.push_back({x,y-HEX*0.4,-24.0,0.9,
+                (heal?"+":"")+std::to_string((int)std::round(std::abs(dmg))),
+                heal?rgb(0x6ce08a):(crit?rgb(0xffd54a):rgb(0xffe0e0))}); }; };
         auto startMap=[&](int idx){ curMap=idx; applyProfile();
             grid=loadMapFile(maps[idx].path,mission);
             battle=Battle(grid,mission,content,templates,2026);
@@ -183,6 +187,7 @@ int main(int argc,char** argv){
         SDL_Rect btnPause{360,6,66,16}, btnStep{430,6,42,16}, btnSlow{500,6,16,16},
                  btnFast{540,6,16,16}, btnAuto{580,6,44,16}, btnMenu{860,6,72,16};
         SDL_Rect btnRestart{WINW/2-150,WINH/2+18,130,30}, btnToMenu{WINW/2+20,WINH/2+18,130,30};
+        SDL_Rect btnRetreat{660,560,110,20};
 
         auto renderPlay=[&]{
             SDL_SetRenderDrawColor(ren,16,18,24,255); SDL_RenderClear(ren);
@@ -231,6 +236,12 @@ int main(int argc,char** argv){
                     if(paused) txt(ren,(int)ux-14,(int)uy-HEX*1.1,1,"QUEUE",rgb(0xf0a44b));
                 }
             }
+            // block links: a thin line ties each held enemy to its blocker
+            for(const auto& u:battle.units()){ if(u.blockedBy<0) continue;
+                for(const auto& bl:battle.units()) if(bl.id==u.blockedBy){
+                    double x1,y1,x2,y2;hexCenter(u.pos,x1,y1);hexCenter(bl.pos,x2,y2);
+                    SDL_SetRenderDrawColor(ren,200,200,220,110);
+                    SDL_RenderDrawLine(ren,(int)x1,(int)y1,(int)x2,(int)y2); break; } }
             // units
             for(const auto& u:battle.units()){ double x,y;hexCenter(u.pos,x,y);
                 Col c=(u.faction==Faction::Defender)?rgb(0x4aa3ff):rgb(0xe05555);
@@ -257,7 +268,9 @@ int main(int argc,char** argv){
             SDL_SetRenderDrawColor(ren,24,28,38,255); SDL_Rect hud{0,0,WINW,26};SDL_RenderFillRect(ren,&hud);
             for(int i=0;i<battle.lives();++i){SDL_Rect r{8+i*12,8,9,11};SDL_SetRenderDrawColor(ren,240,80,80,255);SDL_RenderFillRect(ren,&r);}
             txt(ren,150,9,1,"LIVES "+std::to_string(battle.lives()),rgb(0xcfd6e2));
-            txt(ren,270,9,1,"DP "+std::to_string((int)battle.dp()),rgb(0xf0c860));
+            txt(ren,220,9,1,"DP "+std::to_string((int)battle.dp()),rgb(0xf0c860));
+            txt(ren,278,9,1,"UNITS "+std::to_string(battle.defenderCount())+"/"+
+                std::to_string(battle.mission().deployLimit),rgb(0x9fd0ff));
             auto button=[&](const SDL_Rect& b,const std::string& s,bool on){ SDL_SetRenderDrawColor(ren,on?60:36,on?70:42,on?92:54,255);
                 SDL_RenderFillRect(ren,&b); txt(ren,b.x+4,b.y+4,1,s,rgb(0xcfd6e2)); };
             button(btnPause,paused?"RESUME":"PAUSE",!paused); button(btnStep,"STEP",false);
@@ -270,6 +283,9 @@ int main(int argc,char** argv){
                 txt(ren,px,40,2,su->tmpl->name,rgb(0x9fd0ff));
                 txt(ren,px,66,1,"HP "+std::to_string((int)su->hp)+"/"+std::to_string((int)su->maxHp),rgb(0xcfd6e2));
                 txt(ren,px,80,1,"LV "+std::to_string(su->level)+"  SP "+std::to_string((int)su->sp),rgb(0xcfd6e2));
+                if(su->tmpl->blockCount>0)
+                    txt(ren,px,92,1,"BLOCK "+std::to_string(su->blocking)+"/"+
+                        std::to_string(su->tmpl->blockCount),rgb(0xd8c98a));
                 int yy=104; txt(ren,px,yy,1,"SKILLS:",rgb(0x8a94a6)); yy+=14;
                 int n=1; for(const auto& s:su->tmpl->skills){ Col c = (armed==s)?rgb(0xf0a44b):rgb(0xcfd6e2);
                     txt(ren,px,yy,1,std::to_string(n)+" "+s,c); yy+=13; n++; }
@@ -277,6 +293,9 @@ int main(int argc,char** argv){
                 txt(ren,px,yy+20,1,"1-9 ARM SKILL, AIM+CLICK",rgb(0x8a94a6));
                 txt(ren,px,yy+32,1,paused?"PAUSED: CLICK QUEUES":"RUNNING: CLICK CASTS",rgb(0x8a94a6));
                 txt(ren,px,yy+44,1,"RMB CLEAR ROUTE",rgb(0x8a94a6));
+                SDL_SetRenderDrawColor(ren,70,44,44,255);SDL_RenderFillRect(ren,&btnRetreat);
+                SDL_SetRenderDrawColor(ren,150,90,90,255);SDL_RenderDrawRect(ren,&btnRetreat);
+                txt(ren,btnRetreat.x+8,btnRetreat.y+6,1,"RETREAT (X) +50% DP",rgb(0xe0b0b0));
             } else {
                 txt(ren,px,44,1,"CLICK A UNIT TO SELECT",rgb(0x8a94a6));
                 txt(ren,px,64,1,"PICK BELOW + CLICK",rgb(0x8a94a6));
@@ -287,9 +306,11 @@ int main(int argc,char** argv){
             }
             // bottom summon palette
             SDL_SetRenderDrawColor(ren,20,24,32,255); SDL_Rect palbar{0,PAL_Y,WINW,WINH-PAL_Y};SDL_RenderFillRect(ren,&palbar);
+            bool atCap = battle.defenderCount()>=battle.mission().deployLimit;
             for(size_t i=0;i<palette.size();++i){ const auto& t=templates[palette[i]];
                 int bx=12+(int)i*104, by=PAL_Y+10; SDL_Rect box{bx,by,96,74};
-                bool afford=battle.dp()>=t.deployCost;
+                double cd=battle.redeployLeft(palette[i]);
+                bool afford=battle.dp()>=t.deployCost && cd<=0.0 && !atCap;
                 SDL_SetRenderDrawColor(ren,afford?46:32,afford?54:38,afford?70:48,255);SDL_RenderFillRect(ren,&box);
                 if((int)i==summonIdx){SDL_SetRenderDrawColor(ren,240,164,75,255);SDL_RenderDrawRect(ren,&box);}
                 fillCircle(ren,bx+20,by+22,12, t.flying?rgb(0x7fd0ff):rgb(0x4aa3ff));
@@ -297,6 +318,9 @@ int main(int argc,char** argv){
                 txt(ren,bx+40,by+12,1,t.name,rgb(0xcfd6e2));
                 txt(ren,bx+40,by+30,1,"DP "+std::to_string(t.deployCost),rgb(0xf0c860));
                 txt(ren,bx+8,by+50,1,"HP"+std::to_string((int)t.maxHp),rgb(0x8a94a6));
+                if(t.blockCount>0) txt(ren,bx+58,by+50,1,"BLK"+std::to_string(t.blockCount),rgb(0xd8c98a));
+                if(cd>0.0){ SDL_SetRenderDrawColor(ren,10,12,16,180);SDL_RenderFillRect(ren,&box);
+                    txt(ren,bx+22,by+30,2,"CD "+std::to_string((int)std::ceil(cd)),rgb(0xe0b0b0)); }
             }
             // outcome banner + restart/menu buttons
             if(battle.outcome()!=BattleOutcome::Ongoing){
@@ -365,6 +389,7 @@ int main(int argc,char** argv){
                     else if(k==SDLK_EQUALS||k==SDLK_PLUS||k==SDLK_KP_PLUS) speed=std::min(4.0,speed*2);
                     else if(k==SDLK_MINUS||k==SDLK_KP_MINUS) speed=std::max(0.25,speed/2);
                     else if(k==SDLK_r){ startMap(curMap); selected=-1;armed.clear();summonIdx=-1;paused=true;autoMode=false; }
+                    else if(k==SDLK_x){ if(selected>=0 && battle.retreat(selected)){ selected=-1; armed.clear(); } }
                     else if(k>=SDLK_1&&k<=SDLK_9){ if(const Unit* su=findU(selected)){ size_t idx=k-SDLK_1; if(idx<su->tmpl->skills.size()) armed=su->tmpl->skills[idx]; } }
                 }
                 else if(e.type==SDL_MOUSEBUTTONDOWN){
@@ -382,6 +407,7 @@ int main(int argc,char** argv){
                     else if(inRect(X,Y,btnFast)) speed=std::min(4.0,speed*2);
                     else if(inRect(X,Y,btnAuto)){ autoMode=!autoMode; battle.setAutoSkills(autoMode); }
                     else if(inRect(X,Y,btnMenu)) screen=Screen::Menu;
+                    else if(selected>=0 && inRect(X,Y,btnRetreat)){ if(battle.retreat(selected)){ selected=-1; armed.clear(); } }
                     else if(e.button.button==SDL_BUTTON_RIGHT){ if(selected>=0){ battle.setWaypoints(selected,{}); armed.clear(); } }
                     else if(Y>=PAL_Y){ int i=(X-12)/104; if(i>=0&&i<(int)palette.size()) summonIdx=(summonIdx==i?-1:i); }
                     else { Hex h; if(pixelToHex(battle,X,Y,h)){
