@@ -1,0 +1,66 @@
+name: Build mrparser EXE
+
+# Собирает парсер манги/ранобэ в standalone mrparser.exe на Windows-раннере
+# (PyInstaller не умеет кросс-компилировать с Linux). Exe прикрепляется к
+# релизу с постоянным тегом mrparser-latest — стабильная ссылка на скачивание.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - claude/manga-ranobe-parser-l34smk
+      - main
+    paths:
+      - "manga-ranobe-parser/**"
+      - ".github/workflows/build-mrparser-exe.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r manga-ranobe-parser/requirements.txt pyinstaller
+
+      - name: Build executable
+        run: >
+          pyinstaller --onefile --console --name mrparser
+          --collect-all cloudscraper
+          --collect-all deep_translator
+          --collect-all fpdf
+          manga-ranobe-parser/run.py
+
+      - name: Smoke test
+        run: dist/mrparser.exe --help
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mrparser-windows-x64
+          path: dist/mrparser.exe
+          if-no-files-found: error
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: mrparser-latest
+          name: "Парсер манги и ранобэ (Windows)"
+          body: |
+            Готовый `mrparser.exe` для Windows — скачайте и запустите двойным
+            кликом, программа сама спросит название, тип и папку.
+
+            Также можно запускать из командной строки с аргументами,
+            см. [README](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/manga-ranobe-parser/README.md).
+
+            Собирается автоматически из последней версии исходников.
+          files: dist/mrparser.exe
