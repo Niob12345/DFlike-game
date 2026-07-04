@@ -13,6 +13,7 @@
 // Headless check: `--shot out.png [--secs t]` renders one auto-played frame.
 #include "hextactics/data.hpp"
 #include "hextactics/battle.hpp"
+#include "hextactics/pathfinding.hpp"
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -101,6 +102,46 @@ static bool pixelToHex(const Battle& b,int px,int py,Hex& out){
 }
 static void txt(SDL_Renderer* r,int x,int y,int s,const std::string& t,Col c){ font5x7::draw(r,x,y,s,t,c.r,c.g,c.b,c.a); }
 
+// Class-shaped unit tokens: distinct silhouettes per role so battles read at a
+// glance without art assets. A real sprite (tmpl->sprite) would replace these.
+static void drawToken(SDL_Renderer* ren,double x,double y,double r,
+                      const std::string& cls,bool flying,Col c){
+    auto quad=[&](double dx0,double dy0,double dx1,double dy1,double dx2,double dy2,double dx3,double dy3){
+        std::vector<SDL_FPoint> p={{(float)(x+dx0),(float)(y+dy0)},{(float)(x+dx1),(float)(y+dy1)},
+                                   {(float)(x+dx2),(float)(y+dy2)},{(float)(x+dx3),(float)(y+dy3)}};
+        fillPoly(ren,x,y,p,c); };
+    if(cls=="defender"){                       // shield: wide square, pointed base
+        quad(-r,-r*0.9, r,-r*0.9, r,r*0.35, 0,r);
+    } else if(cls=="vanguard"){                // diamond
+        quad(0,-r, r,0, 0,r, -r,0);
+    } else if(cls=="sniper"){                  // upward chevron
+        std::vector<SDL_FPoint> p={{(float)(x),(float)(y-r)},{(float)(x+r),(float)(y+r*0.8)},
+                                   {(float)(x-r),(float)(y+r*0.8)}};
+        fillPoly(ren,x,y,p,c);
+    } else if(cls=="caster"){                  // circle + inner spark
+        fillCircle(ren,x,y,r,c);
+        fillCircle(ren,x,y,r*0.35,rgb(0xffffff,180));
+    } else if(cls=="medic"){                   // circle + cross
+        fillCircle(ren,x,y,r,c);
+        SDL_Rect v{(int)(x-r*0.15),(int)(y-r*0.6),(int)(r*0.3),(int)(r*1.2)};
+        SDL_Rect hh{(int)(x-r*0.6),(int)(y-r*0.15),(int)(r*1.2),(int)(r*0.3)};
+        SDL_SetRenderDrawColor(ren,255,255,255,230);
+        SDL_RenderFillRect(ren,&v); SDL_RenderFillRect(ren,&hh);
+    } else if(cls=="specialist"){              // rotated slim diamond
+        quad(0,-r, r*0.5,0, 0,r, -r*0.5,0);
+    } else if(cls=="support"){                 // ringed circle
+        fillCircle(ren,x,y,r,c);
+        outlineHex(ren,x,y,r*1.25,rgb(0xffffff,140));
+    } else {
+        fillCircle(ren,x,y,r,c);               // classless (enemies)
+    }
+    if(flying){ // wing ticks
+        SDL_SetRenderDrawColor(ren,255,255,255,200);
+        SDL_RenderDrawLine(ren,(int)(x-r*1.3),(int)(y-r*0.5),(int)(x-r*0.4),(int)y);
+        SDL_RenderDrawLine(ren,(int)(x+r*1.3),(int)(y-r*0.5),(int)(x+r*0.4),(int)y);
+    }
+}
+
 // A short-lived floating combat number (damage/heal readout over a hex).
 struct FloatNum { double x,y,vy,life; std::string s; Col c; };
 
@@ -117,11 +158,14 @@ int main(int argc,char** argv){
         // Discover playable maps (name + path), sorted for a stable menu.
         struct MapEntry { std::string path, name; };
         std::vector<MapEntry> maps;
-        std::error_code ec;
-        for(const auto& e:fs::directory_iterator(dataDir+"/maps",ec))
-            if(e.path().extension()==".json"){ Mission m; loadMapFile(e.path().string(),m);
-                maps.push_back({e.path().string(), m.name.empty()?e.path().stem().string():m.name}); }
-        std::sort(maps.begin(),maps.end(),[](const MapEntry&a,const MapEntry&b){return a.name<b.name;});
+        auto rescanMaps=[&]{
+            maps.clear(); std::error_code ec;
+            for(const auto& e:fs::directory_iterator(dataDir+"/maps",ec))
+                if(e.path().extension()==".json"){ Mission m; loadMapFile(e.path().string(),m);
+                    maps.push_back({e.path().string(), m.name.empty()?e.path().stem().string():m.name}); }
+            std::sort(maps.begin(),maps.end(),[](const MapEntry&a,const MapEntry&b){return a.name<b.name;});
+        };
+        rescanMaps();
         if(maps.empty()){ std::cerr<<"no maps under "<<dataDir<<"/maps\n"; return 1; }
 
         // Persistent progression: template id -> peak level reached across battles.
@@ -164,7 +208,7 @@ int main(int argc,char** argv){
         if(!ren){ std::cerr<<"renderer: "<<SDL_GetError()<<"\n"; return 1; }
         SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_BLEND);
 
-        enum class Screen { Menu, Play };
+        enum class Screen { Menu, Play, Editor };
         Screen screen = shot.empty()?Screen::Menu:Screen::Play;
         int selected=-1, summonIdx=-1; std::string armed;
         bool skillPick=false; Hex skillPickHex;   // per-hex skill icon popup
@@ -290,8 +334,12 @@ int main(int argc,char** argv){
                 Col c=(u.faction==Faction::Defender)?rgb(0x4aa3ff):rgb(0xe05555);
                 if(u.tmpl->flying) c=(u.faction==Faction::Defender)?rgb(0x7fd0ff):rgb(0xff9a7a);
                 // Graphics hook: a real sprite (u.tmpl->sprite) would be blitted here;
-                // while art is absent we fall back to the coloured token below.
-                fillCircle(ren,x,y,HEX*0.5,c);
+                // until art lands, class-shaped tokens keep the battle readable.
+                drawToken(ren,x,y,HEX*0.5,u.tmpl->unitClass,u.tmpl->flying,c);
+                { double fx=x+HEX*0.55*cos(M_PI/180.0*(60.0*u.facing)),
+                         fy=y+HEX*0.55*sin(M_PI/180.0*(60.0*u.facing));
+                  SDL_SetRenderDrawColor(ren,255,255,255,220);
+                  SDL_RenderDrawLine(ren,(int)x,(int)y,(int)fx,(int)fy); } // facing
                 std::string ini(1,(char)std::toupper(u.tmpl->name[0])); txt(ren,(int)x-3,(int)y-4,2,ini,rgb(0x0c0f15));
                 double frac=u.maxHp>0?std::max(0.0,u.hp/u.maxHp):0;
                 SDL_Rect bg{(int)(x-HEX*0.5),(int)(y-HEX*0.72),(int)HEX,5}; SDL_SetRenderDrawColor(ren,30,30,30,255);SDL_RenderFillRect(ren,&bg);
@@ -356,7 +404,7 @@ int main(int argc,char** argv){
                 bool afford=battle.dp()>=t.deployCost && cd<=0.0 && !atCap;
                 SDL_SetRenderDrawColor(ren,afford?46:32,afford?54:38,afford?70:48,255);SDL_RenderFillRect(ren,&box);
                 if((int)i==summonIdx){SDL_SetRenderDrawColor(ren,240,164,75,255);SDL_RenderDrawRect(ren,&box);}
-                fillCircle(ren,bx+20,by+22,12, t.flying?rgb(0x7fd0ff):rgb(0x4aa3ff));
+                drawToken(ren,bx+20,by+22,12,t.unitClass,t.flying,t.flying?rgb(0x7fd0ff):rgb(0x4aa3ff));
                 txt(ren,bx+16,by+16,2,std::string(1,(char)std::toupper(t.name[0])),rgb(0x0c0f15));
                 txt(ren,bx+40,by+12,1,t.name,rgb(0xcfd6e2));
                 txt(ren,bx+40,by+30,1,"DP "+std::to_string(t.deployCost),rgb(0xf0c860));
@@ -401,9 +449,83 @@ int main(int argc,char** argv){
             SDL_RenderPresent(ren);
         };
 
+        // ---------- Level editor (admin mode): paint tiles, script waves ----------
+        struct EdCell { std::string terrain="plain"; int elev=0; DeployKind deploy=DeployKind::None; int site=0; };
+        struct EdSpawn { double time; std::string unit; int col,row; };
+        const std::vector<std::string> edTerrains =
+            {"plain","obstacle","hole","water","lava","ice","forest","mountain","highground","sanctum"};
+        const int EDW=11, EDH=9;
+        std::map<std::pair<int,int>,EdCell> edCells;
+        std::vector<EdSpawn> edSpawns;
+        int edLives=6, edLimit=6, edBrush=0, edEnemy=0;
+        double edDP=12, edRegen=1.0, edTime=2.0;
+        bool edWave=false;
+        std::vector<std::string> enemyList;
+        for(auto& kv:templates) if(kv.second.deployCost<=0) enemyList.push_back(kv.first);
+        std::sort(enemyList.begin(),enemyList.end());
+        auto edReset=[&]{
+            edCells.clear(); edSpawns.clear();
+            for(int c=0;c<EDW;c++) for(int r=0;r<EDH;r++) edCells[{c,r}]=EdCell{};
+            edCells[{0,EDH/2}].site=2;                      // enemy base
+            edCells[{EDW-1,EDH/2}].site=1;                  // player base
+            edCells[{EDW-1,EDH/2}].deploy=DeployKind::Any;
+        };
+        edReset();
+        auto edSave=[&](const std::string& path)->bool{
+            std::ofstream f(path,std::ios::trunc);
+            if(!f) return false;
+            f<<"{\n  \"name\": \"Custom Mission\",\n  \"tiles\": [";
+            bool first=true;
+            for(const auto& kv:edCells){
+                Hex h=hexFromOffsetQ(kv.first.first,kv.first.second);
+                const EdCell& c=kv.second;
+                f<<(first?"":",")<<"\n    {\"q\": "<<h.q<<", \"r\": "<<h.r
+                 <<", \"terrain\": \""<<c.terrain<<"\"";
+                if(c.deploy!=DeployKind::None)
+                    f<<", \"deployable\": true, \"deploy\": \""<<deployKindToString(c.deploy)<<"\"";
+                if(c.elev) f<<", \"elevation\": "<<c.elev;
+                if(c.site==1) f<<", \"site\": \"playerBase\"";
+                if(c.site==2) f<<", \"site\": \"enemyBase\"";
+                f<<"}"; first=false;
+            }
+            f<<"\n  ],\n  \"mission\": {\n    \"name\": \"Custom Mission\",\n"
+             <<"    \"lives\": "<<edLives<<",\n    \"startDP\": "<<edDP<<",\n"
+             <<"    \"dpRegen\": "<<edRegen<<",\n    \"dpMax\": 24,\n"
+             <<"    \"maxWaypoints\": 3,\n    \"deployLimit\": "<<edLimit<<",\n    \"spawns\": [";
+            first=true;
+            for(const auto& s:edSpawns){
+                Hex h=hexFromOffsetQ(s.col,s.row);
+                f<<(first?"":",")<<"\n      {\"time\": "<<s.time<<", \"unit\": \""<<s.unit
+                 <<"\", \"at\": {\"q\": "<<h.q<<", \"r\": "<<h.r<<"}}"; first=false;
+            }
+            f<<"\n    ]\n  }\n}\n";
+            return (bool)f;
+        };
+        auto edPixelToCell=[&](int px,int py,std::pair<int,int>& out)->bool{
+            double best=1e18; bool found=false;
+            for(const auto& kv:edCells){ double x,y; hexCenter(hexFromOffsetQ(kv.first.first,kv.first.second),x,y);
+                double d=(x-px)*(x-px)+(y-py)*(y-py);
+                if(d<best && d<(HEX*HEX)){ best=d; out=kv.first; found=true; } }
+            return found;
+        };
+        // Path check: can each enemy base reach a player base on the drafted map?
+        auto edPathOk=[&]()->bool{
+            HexGrid g; Hex pbase; bool hasP=false;
+            for(const auto& kv:edCells){ Hex h=hexFromOffsetQ(kv.first.first,kv.first.second);
+                g.setTile(h,kv.second.terrain,false,kv.second.elev);
+                if(kv.second.site==1){ pbase=h; hasP=true; } }
+            if(!hasP) return false;
+            bool any=false;
+            for(const auto& kv:edCells) if(kv.second.site==2){ any=true;
+                if(findPath(g,hexFromOffsetQ(kv.first.first,kv.first.second),pbase).empty()) return false; }
+            return any;
+        };
+
         // Map-selection menu row rectangles (computed here, reused on click).
         auto menuRow=[&](int i){ return SDL_Rect{WINW/2-220,150+i*44,440,36}; };
-        SDL_Rect menuQuit{WINW/2-70,150+(int)maps.size()*44+24,140,34};
+        auto menuQuitRect=[&]{ return SDL_Rect{WINW/2-70,150+(int)maps.size()*44+70,140,34}; };
+        auto menuEditRect=[&]{ return SDL_Rect{WINW/2-110,150+(int)maps.size()*44+24,220,34}; };
+        SDL_Rect menuQuit = menuQuitRect();
         auto renderMenu=[&]{
             SDL_SetRenderDrawColor(ren,14,16,22,255); SDL_RenderClear(ren);
             txt(ren,WINW/2-130,60,5,"HEX TACTICS",rgb(0x9fd0ff));
@@ -412,8 +534,69 @@ int main(int argc,char** argv){
                 bool hov=inRect(mx,my,r); SDL_SetRenderDrawColor(ren,hov?46:28,hov?58:34,hov?82:46,255);SDL_RenderFillRect(ren,&r);
                 SDL_SetRenderDrawColor(ren,80,100,130,255);SDL_RenderDrawRect(ren,&r);
                 txt(ren,r.x+14,r.y+13,2,maps[i].name,rgb(0xcfd6e2)); }
+            menuQuit = menuQuitRect();
+            SDL_Rect med = menuEditRect();
+            bool he=inRect(mx,my,med); SDL_SetRenderDrawColor(ren,he?46:30,he?58:38,he?82:50,255);SDL_RenderFillRect(ren,&med);
+            txt(ren,med.x+30,med.y+13,2,"LEVEL EDITOR",rgb(0x9fd0ff));
             bool hq=inRect(mx,my,menuQuit); SDL_SetRenderDrawColor(ren,hq?70:40,30,34,255);SDL_RenderFillRect(ren,&menuQuit);
             txt(ren,menuQuit.x+50,menuQuit.y+13,2,"QUIT",rgb(0xe0a0a0));
+            SDL_RenderPresent(ren);
+        };
+
+        auto renderEditor=[&]{
+            SDL_SetRenderDrawColor(ren,14,16,22,255); SDL_RenderClear(ren);
+            bool pathOk = edPathOk();
+            for(const auto& kv:edCells){
+                Hex h=hexFromOffsetQ(kv.first.first,kv.first.second);
+                double x,y; hexCenter(h,x,y);
+                fillHex(ren,x,y,HEX*0.93,terrainColor(kv.second.terrain));
+                if(kv.second.deploy!=DeployKind::None){
+                    Col dc = kv.second.deploy==DeployKind::Ranged? rgb(0x5b9bd6)
+                           : kv.second.deploy==DeployKind::Melee?  rgb(0xd6a55b) : rgb(0x5cd65c);
+                    outlineHex(ren,x,y,HEX*0.6,dc);
+                }
+                if(kv.second.site==1) outlineHex(ren,x,y,HEX*0.93,rgb(0xf0c14b),2);
+                if(kv.second.site==2) outlineHex(ren,x,y,HEX*0.93,rgb(0xc0392b),2);
+                if(kv.second.elev)   txt(ren,(int)x+HEX*0.5,(int)y-HEX*0.7,1,std::to_string(kv.second.elev),rgb(0xd8c98a));
+            }
+            // spawn markers: count per hex
+            std::map<std::pair<int,int>,int> spawnCount;
+            for(const auto& s:edSpawns) spawnCount[{s.col,s.row}]++;
+            for(const auto& kv:spawnCount){ double x,y;hexCenter(hexFromOffsetQ(kv.first.first,kv.first.second),x,y);
+                fillCircle(ren,x,y,HEX*0.32,rgb(0xe05555,180));
+                txt(ren,(int)x-3,(int)y-4,1,std::to_string(kv.second),rgb(0xffffff)); }
+            // HUD
+            SDL_SetRenderDrawColor(ren,24,28,38,255); SDL_Rect hud{0,0,WINW,26};SDL_RenderFillRect(ren,&hud);
+            txt(ren,8,9,1,std::string("EDITOR  MODE: ")+(edWave?"WAVES":"PAINT")+"  (TAB)",rgb(0x9fd0ff));
+            txt(ren,240,9,1,edWave? "ENEMY: "+enemyList[edEnemy]+"  T+"+std::to_string((int)edTime)+"S"
+                                  : "BRUSH: "+edTerrains[edBrush],rgb(0xf0c860));
+            txt(ren,520,9,1,pathOk?"PATH OK":"PATH BLOCKED!",pathOk?rgb(0x5cd65c):rgb(0xe05555));
+            txt(ren,640,9,1,"LIVES "+std::to_string(edLives)+" DP "+std::to_string((int)edDP)
+                +" REG "+std::to_string(edRegen).substr(0,3)+" CAP "+std::to_string(edLimit),rgb(0xcfd6e2));
+            // right panel: help
+            int px=660,yy=40; SDL_SetRenderDrawColor(ren,20,24,32,255);
+            SDL_Rect pan{px-10,30,WINW-px+10,PAL_Y-40};SDL_RenderFillRect(ren,&pan);
+            const char* help[] = {
+                "LMB PAINT / ADD SPAWN","RMB CLEAR / UNDO SPAWN","TAB PAINT<->WAVES",
+                "D DEPLOY KIND  B SITE","E/Q ELEVATION +/-","[ ] SPAWN TIME -/+",
+                "L/K LIVES  O/I DP","G/F DP REGEN  ,/. CAP","S SAVE  P SAVE+PLAY",
+                "N NEW MAP  ESC MENU","","SAVES TO maps/custom.json"};
+            for(const char* line:help){ txt(ren,px,yy,1,line,rgb(0x8a94a6)); yy+=14; }
+            yy+=6; txt(ren,px,yy,1,"WAVES: "+std::to_string((int)edSpawns.size()),rgb(0xd8c98a)); yy+=14;
+            for(int i=(int)edSpawns.size()-1;i>=0&&i>=(int)edSpawns.size()-10;--i)
+                { txt(ren,px,yy,1,std::to_string((int)edSpawns[i].time)+"S "+edSpawns[i].unit,rgb(0x9aa4b2)); yy+=12; }
+            // bottom palette: terrains or enemies
+            SDL_SetRenderDrawColor(ren,20,24,32,255); SDL_Rect palbar{0,PAL_Y,WINW,WINH-PAL_Y};SDL_RenderFillRect(ren,&palbar);
+            const size_t n = edWave? enemyList.size() : edTerrains.size();
+            for(size_t i=0;i<n;i++){
+                int bx=12+(int)i*86, by=PAL_Y+10; SDL_Rect box{bx,by,80,60};
+                bool cur = edWave? (int)i==edEnemy : (int)i==edBrush;
+                SDL_SetRenderDrawColor(ren,cur?60:34,cur?70:40,cur?92:52,255);SDL_RenderFillRect(ren,&box);
+                if(edWave){ fillCircle(ren,bx+18,by+20,10,rgb(0xe05555));
+                    txt(ren,bx+6,by+40,1,enemyList[i].substr(0,12),rgb(0xcfd6e2)); }
+                else { fillHex(ren,bx+18,by+22,14,terrainColor(edTerrains[i]));
+                    txt(ren,bx+6,by+44,1,edTerrains[i].substr(0,12),rgb(0xcfd6e2)); }
+            }
             SDL_RenderPresent(ren);
         };
 
@@ -421,7 +604,7 @@ int main(int argc,char** argv){
         if(!shot.empty()){
             battle.setAutoSkills(true);
             for(double t=0;t<shotSecs;t+=1.0/30.0){ autoDeploy(); battle.update(1.0/30.0); }
-            renderPlay();
+            if(std::getenv("HT_SHOT_EDITOR")) renderEditor(); else renderPlay();
             std::vector<unsigned char> px(WINW*WINH*4);
             SDL_RenderReadPixels(ren,nullptr,SDL_PIXELFORMAT_ABGR8888,px.data(),WINW*4);
             stbi_write_png(shot.c_str(),WINW,WINH,4,px.data(),WINW*4);
@@ -442,8 +625,61 @@ int main(int argc,char** argv){
                     if(e.type==SDL_MOUSEBUTTONDOWN){
                         for(size_t i=0;i<maps.size();++i) if(inRect(e.button.x,e.button.y,menuRow((int)i))){
                             startMap((int)i); screen=Screen::Play; selected=-1;armed.clear();summonIdx=-1;paused=true;autoMode=false; }
+                        if(inRect(e.button.x,e.button.y,menuEditRect())) screen=Screen::Editor;
                         if(inRect(e.button.x,e.button.y,menuQuit)) running=false;
                     } else if(e.type==SDL_KEYDOWN && (e.key.keysym.sym==SDLK_ESCAPE||e.key.keysym.sym==SDLK_q)) running=false;
+                }
+                else if(screen==Screen::Editor){
+                    auto playCustom=[&]{
+                        edSave(dataDir+"/maps/custom.json"); rescanMaps();
+                        for(size_t i=0;i<maps.size();++i)
+                            if(maps[i].path.find("custom.json")!=std::string::npos){
+                                startMap((int)i); screen=Screen::Play;
+                                selected=-1;armed.clear();summonIdx=-1;paused=true;autoMode=false; break; }
+                    };
+                    if(e.type==SDL_KEYDOWN){ auto k=e.key.keysym.sym;
+                        if(k==SDLK_ESCAPE){ rescanMaps(); screen=Screen::Menu; }
+                        else if(k==SDLK_TAB) edWave=!edWave;
+                        else if(k==SDLK_s) edSave(dataDir+"/maps/custom.json");
+                        else if(k==SDLK_p) playCustom();
+                        else if(k==SDLK_n) edReset();
+                        else if(k==SDLK_LEFTBRACKET)  edTime=std::max(0.0,edTime-1.0);
+                        else if(k==SDLK_RIGHTBRACKET) edTime+=1.0;
+                        else if(k==SDLK_u){ if(!edSpawns.empty()) edSpawns.pop_back(); }
+                        else if(k==SDLK_l) edLives++;
+                        else if(k==SDLK_k) edLives=std::max(1,edLives-1);
+                        else if(k==SDLK_o) edDP+=1;
+                        else if(k==SDLK_i) edDP=std::max(0.0,edDP-1);
+                        else if(k==SDLK_g) edRegen+=0.1;
+                        else if(k==SDLK_f) edRegen=std::max(0.0,edRegen-0.1);
+                        else if(k==SDLK_PERIOD) edLimit++;
+                        else if(k==SDLK_COMMA)  edLimit=std::max(1,edLimit-1);
+                        else if(k==SDLK_d){ std::pair<int,int> c;
+                            if(edPixelToCell(mx,my,c)){ auto& cell=edCells[c];
+                                cell.deploy=(DeployKind)(((int)cell.deploy+1)%4); } }
+                        else if(k==SDLK_b){ std::pair<int,int> c;
+                            if(edPixelToCell(mx,my,c)) edCells[c].site=(edCells[c].site+1)%3; }
+                        else if(k==SDLK_e){ std::pair<int,int> c;
+                            if(edPixelToCell(mx,my,c)) edCells[c].elev=std::min(3,edCells[c].elev+1); }
+                        else if(k==SDLK_q){ std::pair<int,int> c;
+                            if(edPixelToCell(mx,my,c)) edCells[c].elev=std::max(0,edCells[c].elev-1); }
+                    }
+                    else if(e.type==SDL_MOUSEBUTTONDOWN){
+                        int X=e.button.x,Y=e.button.y;
+                        if(Y>=PAL_Y){ int i=(X-12)/86;
+                            if(edWave){ if(i>=0&&i<(int)enemyList.size()) edEnemy=i; }
+                            else      { if(i>=0&&i<(int)edTerrains.size()) edBrush=i; } }
+                        else { std::pair<int,int> c;
+                            if(edPixelToCell(X,Y,c)){
+                                if(e.button.button==SDL_BUTTON_RIGHT){
+                                    if(edWave){ if(!edSpawns.empty()) edSpawns.pop_back(); }
+                                    else edCells[c]=EdCell{};
+                                } else if(edWave){
+                                    edSpawns.push_back({edTime,enemyList[edEnemy],c.first,c.second});
+                                    edTime+=1.0;
+                                } else edCells[c].terrain=edTerrains[edBrush];
+                            } }
+                    }
                 }
                 else if(e.type==SDL_KEYDOWN){ auto k=e.key.keysym.sym;
                     if(k==SDLK_q) running=false;
@@ -513,6 +749,7 @@ int main(int argc,char** argv){
             }
             Uint32 now=SDL_GetTicks(); double dt=(now-last)/1000.0; last=now;
             if(screen==Screen::Menu){ renderMenu(); SDL_Delay(16); continue; }
+            if(screen==Screen::Editor){ renderEditor(); SDL_Delay(16); continue; }
             if(autoMode) autoDeploy();
             if(!paused && battle.outcome()==BattleOutcome::Ongoing) battle.update(dt*speed);
             if(battle.outcome()==BattleOutcome::Victory) saveProgress();
