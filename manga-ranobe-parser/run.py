@@ -4,9 +4,30 @@
 в конце ждём Enter, чтобы пользователь успел прочитать вывод.
 """
 
+import os
 import sys
 
-from mrparser.cli import run
+
+def _setup_console() -> None:
+    """Windows-консоль по умолчанию не в UTF-8 — русский вывод падает."""
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            ctypes.windll.kernel32.SetConsoleOutputCP(65001)
+            ctypes.windll.kernel32.SetConsoleCP(65001)
+        except Exception:
+            pass
+    for stream in (sys.stdout, sys.stderr, sys.stdin):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
+_setup_console()
+
+from mrparser.cli import run  # noqa: E402 - после настройки консоли
 
 
 def main() -> None:
