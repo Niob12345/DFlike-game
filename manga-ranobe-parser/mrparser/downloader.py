@@ -16,6 +16,12 @@ def _chapter_filename(index: int, chapter: ChapterInfo, ext: str = "") -> str:
 
 
 def _save_metadata(work_dir: Path, item: SearchResult, source: Source) -> None:
+    slug = str(item.slug)
+    if slug.startswith("http"):
+        url = slug
+    else:
+        base = getattr(source, "site_url", "") or getattr(source, "base", "")
+        url = f"{base}/{slug}" if base else ""
     meta = {
         "title": item.title,
         "title_ru": item.title_ru,
@@ -23,7 +29,7 @@ def _save_metadata(work_dir: Path, item: SearchResult, source: Source) -> None:
         "status": item.status,
         "slug": item.slug,
         "source": source.name,
-        "url": f"{getattr(source, 'site_url', '')}/ru/book/{item.slug}",
+        "url": url,
     }
     (work_dir / "info.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"

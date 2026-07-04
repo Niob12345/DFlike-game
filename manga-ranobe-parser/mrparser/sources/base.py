@@ -30,11 +30,20 @@ class ChapterInfo:
     number: str
     name: str = ""
     branch_id: int | None = None
+    url: str = ""
+    extra: dict = field(default_factory=dict, repr=False)
 
     @property
     def label(self) -> str:
-        base = f"Том {self.volume} Глава {self.number}"
-        return f"{base} — {self.name}" if self.name else base
+        parts = []
+        if self.volume and self.volume not in ("0", "None"):
+            parts.append(f"Том {self.volume}")
+        if self.number:
+            parts.append(f"Глава {self.number}")
+        base = " ".join(parts)
+        if self.name:
+            return f"{base} — {self.name}" if base else self.name
+        return base or "Глава"
 
 
 class Source(ABC):

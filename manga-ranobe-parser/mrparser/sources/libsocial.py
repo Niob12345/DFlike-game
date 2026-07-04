@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import time
 
-from ..utils import get_json, make_session
+from ..utils import get_json, html_to_text as _html_to_text, make_session
 from .base import ChapterInfo, SearchResult, Source
 
 API_HOSTS = [
@@ -199,27 +199,3 @@ def _doc_to_text(doc: dict) -> str:
     return "\n\n".join(paragraphs)
 
 
-def _html_to_text(html: str) -> str:
-    """Преобразует HTML-контент главы в plain text с абзацами."""
-    try:
-        from bs4 import BeautifulSoup
-    except ImportError:
-        import re
-
-        text = re.sub(r"<br\s*/?>", "\n", html)
-        text = re.sub(r"</p>", "\n\n", text)
-        text = re.sub(r"<[^>]+>", "", text)
-        return text.strip()
-
-    soup = BeautifulSoup(html, "html.parser")
-    blocks = soup.find_all(["p", "h1", "h2", "h3", "h4", "li", "blockquote"])
-    if not blocks:
-        return soup.get_text("\n").strip()
-    import re
-
-    paragraphs = []
-    for block in blocks:
-        text = re.sub(r"\s+", " ", block.get_text()).strip()
-        if text:
-            paragraphs.append(text)
-    return "\n\n".join(paragraphs)

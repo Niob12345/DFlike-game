@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from .downloader import download_manga, download_ranobe
-from .sources import SearchResult, Source, get_sources
+from .sources import GenericTocSource, SearchResult, Source, get_sources, source_names
 
 
 def _ask(prompt: str, default: str = "") -> str:
@@ -32,7 +32,10 @@ def _ask_yes_no(prompt: str, default: bool = False) -> bool:
 def _choose_result(results: list[SearchResult]) -> SearchResult | None:
     print("\nНайдено:")
     for i, res in enumerate(results, 1):
-        extra = " / ".join(x for x in (res.title, res.year, res.status) if x)
+        source_name = res.raw.get("_source_name", "")
+        extra = " / ".join(
+            x for x in (res.title, res.year, res.status, source_name) if x
+        )
         print(f"  {i}. {res.display_title}" + (f"  ({extra})" if extra else ""))
     while True:
         answer = input(f"Выберите номер (1-{len(results)}, 0 — отмена): ").strip()
@@ -49,12 +52,18 @@ def _search_everywhere(sources: list[Source], query: str) -> list[SearchResult]:
         try:
             found = source.search(query)
         except ConnectionError as exc:
-            print(f"! {source.name}: {exc}")
+            print(f"  {source.name}: недоступен ({str(exc)[:80]}...)")
             continue
+        except Exception as exc:
+            print(f"  {source.name}: ошибка ({exc})")
+            continue
+        if found:
+            print(f"  {source.name}: найдено {len(found)}")
         results.extend((source, r) for r in found)
     # Прикрепляем источник к результату, чтобы потом знать, откуда качать.
     for source, res in results:
         res.raw["_source"] = source
+        res.raw["_source_name"] = source.name
     return [r for _, r in results]
 
 
@@ -63,12 +72,21 @@ def run(argv: list[str] | None = None) -> int:
         prog="mrparser",
         description="Парсер манги и ранобэ с открытых сайтов (MangaLib, RanobeLib).",
     )
-    parser.add_argument("--title", help="название произведения")
+    parser.add_argument(
+        "--title",
+        help="название произведения ИЛИ прямая ссылка (http...) на страницу "
+        "оглавления на любом сайте переводчика",
+    )
     parser.add_argument(
         "--type",
         choices=["manga", "ranobe"],
         dest="kind",
         help="тип произведения: manga или ranobe",
+    )
+    parser.add_argument(
+        "--site",
+        help="искать только на одном сайте (например: ranobelib, kakuyomu, "
+        "remanga, dragonholic); список см. в README",
     )
     parser.add_argument("--out", help="папка для сохранения")
     parser.add_argument(
@@ -95,7 +113,7 @@ def run(argv: list[str] | None = None) -> int:
     while kind not in ("manga", "ranobe"):
         kind = _ask("Что скачиваем — manga или ranobe", "ranobe").lower()
 
-    title = args.title or _ask("Название произведения")
+    title = args.title or _ask("Название произведения (или ссылка на оглавление)")
     if not title:
         print("Название не задано.")
         return 1
@@ -104,23 +122,41 @@ def run(argv: list[str] | None = None) -> int:
     out_dir = Path(out).expanduser()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    sources = get_sources(kind)
-    print(f"\nИщу «{title}» ({kind})...")
-    results = _search_everywhere(sources, title)
-    if not results:
-        print("Ничего не найдено. Проверьте название и доступность сайтов.")
-        return 1
-
-    if args.first:
-        chosen = results[0]
-        print(f"Выбран первый результат: {chosen.display_title}")
+    if title.startswith(("http://", "https://")):
+        # Режим «по ссылке»: работает с любым сайтом переводчика.
+        if kind == "manga":
+            print("Скачивание манги по прямой ссылке пока не поддерживается — "
+                  "используйте поиск по названию (mangalib, remanga).")
+            return 1
+        source: Source = GenericTocSource(title)
+        try:
+            chosen = source.resolve()
+        except ConnectionError as exc:
+            print(f"Ошибка: {exc}")
+            return 1
+        print(f"Произведение: {chosen.display_title}")
     else:
-        chosen = _choose_result(results)
-    if chosen is None:
-        print("Отменено.")
-        return 0
+        try:
+            sources = get_sources(kind, only=args.site)
+        except ValueError as exc:
+            print(f"{exc} Доступные: {', '.join(source_names(kind))}")
+            return 1
+        print(f"\nИщу «{title}» ({kind})...")
+        results = _search_everywhere(sources, title)
+        if not results:
+            print("Ничего не найдено. Проверьте название и доступность сайтов.")
+            return 1
 
-    source: Source = chosen.raw.pop("_source")
+        if args.first:
+            chosen = results[0]
+            print(f"Выбран первый результат: {chosen.display_title}")
+        else:
+            chosen = _choose_result(results)
+        if chosen is None:
+            print("Отменено.")
+            return 0
+
+        source = chosen.raw.pop("_source")
 
     try:
         if kind == "manga":
