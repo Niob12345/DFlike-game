@@ -167,6 +167,7 @@ int main(int argc,char** argv){
         enum class Screen { Menu, Play };
         Screen screen = shot.empty()?Screen::Menu:Screen::Play;
         int selected=-1, summonIdx=-1; std::string armed;
+        bool skillPick=false; Hex skillPickHex;   // per-hex skill icon popup
         bool paused=true, autoMode=!shot.empty();
         double speed=2.0; Hex mouseHex; int mx=0,my=0;
         auto findU=[&](int id)->const Unit*{ for(auto&u:battle.units()) if(u.id==id) return &u; return nullptr; };
@@ -186,6 +187,22 @@ int main(int argc,char** argv){
 
         if(shot.empty()) startMap(0); else { startMap(0); paused=false; }
 
+        // Skill-picker geometry: one small box per skill above the picked hex.
+        auto pickerRects=[&](const Unit* su)->std::vector<SDL_Rect>{
+            std::vector<SDL_Rect> out; if(!su) return out;
+            double x,y; hexCenter(skillPickHex,x,y);
+            int n=(int)su->tmpl->skills.size();
+            int x0=(int)x-(n*26)/2;
+            for(int i=0;i<n;i++) out.push_back({x0+i*26,(int)y-(int)HEX-30,24,24});
+            return out;
+        };
+        // Direction of travel at a route hex (used to auto-aim queued skills).
+        auto travelDirAt=[&](const Unit* su,const Hex& at)->int{
+            for(size_t i=0;i+1<su->path.size();++i)
+                if(su->path[i]==at) { int d=hexNeighborDir(su->path[i],su->path[i+1]); if(d>=0) return d; }
+            return su->facing;
+        };
+
         // Clickable HUD hot-zones (filled during render, tested on click).
         SDL_Rect btnPause{360,6,66,16}, btnStep{430,6,42,16}, btnSlow{500,6,16,16},
                  btnFast{540,6,16,16}, btnAuto{580,6,44,16}, btnMenu{860,6,72,16};
@@ -203,7 +220,12 @@ int main(int argc,char** argv){
                 fillHex(ren,x,y,HEX*0.93,terrainColor(g.catalog().at(kv.second.terrain).id));
                 if(kv.second.site==SiteType::PlayerBase) outlineHex(ren,x,y,HEX*0.93,rgb(0xf0c14b),2);
                 if(kv.second.site==SiteType::EnemyBase) outlineHex(ren,x,y,HEX*0.93,rgb(0xc0392b),2);
-                if(kv.second.deployable){ Col dc = (summonIdx>=0)? rgb(0x5cd65c):rgb(0x3a4a63); outlineHex(ren,x,y,HEX*0.6,dc);}
+                if(kv.second.deployable){
+                    bool rangedSlot = kv.second.deploy==DeployKind::Ranged;
+                    Col dc = rangedSlot? rgb(0x5b9bd6):rgb(0xd6a55b); // blue=ranged, amber=melee
+                    if(summonIdx>=0){ dc = battle.canSummon(palette[summonIdx],kv.first)? rgb(0x5cd65c) : rgb(0x743a3a); }
+                    outlineHex(ren,x,y,HEX*0.6,dc);
+                }
                 if(kv.second.elevation>0){ txt(ren,(int)x+HEX*0.5,(int)y-HEX*0.7,1,std::to_string(kv.second.elevation),rgb(0xd8c98a)); }
                 if(const auto* e=battle.hexElementsAt(kv.first)) if(!e->empty()) fillHex(ren,x,y,HEX*0.93,elementColor((*e)[0].id));
             }
@@ -214,6 +236,8 @@ int main(int argc,char** argv){
             // selected unit's route + queued skill markers + live skill preview
             if(su){
                 double ux,uy; hexCenter(su->pos,ux,uy);
+                for(size_t i=su->pathIndex;i<su->path.size();++i){ double x,y;hexCenter(su->path[i],x,y);
+                    fillHex(ren,x,y,HEX*0.55,rgb(0xf0a44b,60)); } // hexes the unit will cross
                 if(!su->path.empty()){ SDL_SetRenderDrawColor(ren,240,164,75,220);
                     for(size_t i=0;i+1<su->path.size();++i){double x1,y1,x2,y2;hexCenter(su->path[i],x1,y1);hexCenter(su->path[i+1],x2,y2);SDL_RenderDrawLine(ren,(int)x1,(int)y1,(int)x2,(int)y2);} }
                 for(const Hex& w:su->waypoints){double x,y;hexCenter(w,x,y);fillCircle(ren,x,y,4,rgb(0xf0a44b));}
@@ -239,6 +263,22 @@ int main(int argc,char** argv){
                     if(paused) txt(ren,(int)ux-14,(int)uy-HEX*1.1,1,"QUEUE",rgb(0xf0a44b));
                 }
             }
+            // per-hex skill picker: icons above the picked route hex
+            if(skillPick){ if(const Unit* su=findU(selected)){
+                auto rects=pickerRects(su);
+                for(size_t i=0;i<rects.size();++i){ const std::string& sid=su->tmpl->skills[i];
+                    const SkillDef* sd=battle.skillDef(sid);
+                    bool ready = sd && su->sp >= sd->spCost;
+                    SDL_SetRenderDrawColor(ren,ready?52:34,ready?64:40,ready?86:50,240);
+                    SDL_RenderFillRect(ren,&rects[i]);
+                    SDL_SetRenderDrawColor(ren,240,164,75,255); SDL_RenderDrawRect(ren,&rects[i]);
+                    txt(ren,rects[i].x+8,rects[i].y+4,1,std::to_string(i+1),rgb(0xffffff));
+                    if(sd) txt(ren,rects[i].x+3,rects[i].y+15,1,std::to_string((int)sd->spCost),rgb(0xf0c860));
+                }
+                double px2,py2; hexCenter(skillPickHex,px2,py2);
+                outlineHex(ren,px2,py2,HEX*0.8,rgb(0xf0a44b),2);
+                txt(ren,(int)px2-30,(int)py2-(int)HEX-42,1,"CAST HERE:",rgb(0xf0a44b));
+            }}
             // block links: a thin line ties each held enemy to its blocker
             for(const auto& u:battle.units()){ if(u.blockedBy<0) continue;
                 for(const auto& bl:battle.units()) if(bl.id==u.blockedBy){
@@ -325,6 +365,29 @@ int main(int argc,char** argv){
                 if(cd>0.0){ SDL_SetRenderDrawColor(ren,10,12,16,180);SDL_RenderFillRect(ren,&box);
                     txt(ren,bx+22,by+30,2,"CD "+std::to_string((int)std::ceil(cd)),rgb(0xe0b0b0)); }
             }
+            // hovered unit: class + resist tiers readout (know your matchups)
+            if(const Unit* hu=battle.unitAt(mouseHex)){
+                int hy=PAL_Y-120, px3=660;
+                txt(ren,px3,hy,1,std::string("> ")+hu->tmpl->name+
+                    (hu->tmpl->unitClass.empty()?"":"  ["+hu->tmpl->unitClass+"]"),rgb(0xd8c98a)); hy+=13;
+                txt(ren,px3,hy,1,"HP "+std::to_string((int)hu->hp)+"/"+std::to_string((int)hu->maxHp),rgb(0x9aa4b2)); hy+=13;
+                int shown=0;
+                for(const auto& rv:hu->tmpl->resist){ if(shown>=4) break;
+                    std::string lab; Col c=rgb(0x9aa4b2);
+                    if(rv.second>1.0){ lab="ABSORBS"; c=rgb(0x6ce08a); }
+                    else if(rv.second>=1.0){ lab="IMMUNE"; c=rgb(0x9fd0ff); }
+                    else if(rv.second<0){ lab="WEAK "+std::to_string((int)(-rv.second*100))+"%"; c=rgb(0xe08a8a); }
+                    else if(rv.second>0){ lab="RES "+std::to_string((int)(rv.second*100))+"%"; }
+                    else continue;
+                    std::string t2=rv.first; for(auto& ch:t2) ch=(char)std::toupper(ch);
+                    txt(ren,px3,hy,1,t2+": "+lab,c); hy+=12; shown++;
+                }
+                for(const auto& rv:hu->tmpl->statusResist){ if(shown>=6) break;
+                    if(rv.second<1.0) continue;
+                    std::string t2=rv.first; for(auto& ch:t2) ch=(char)std::toupper(ch);
+                    txt(ren,px3,hy,1,t2+": IMMUNE",rgb(0x9fd0ff)); hy+=12; shown++;
+                }
+            }
             // outcome banner + restart/menu buttons
             if(battle.outcome()!=BattleOutcome::Ongoing){
                 bool win=battle.outcome()==BattleOutcome::Victory;
@@ -384,7 +447,7 @@ int main(int argc,char** argv){
                 }
                 else if(e.type==SDL_KEYDOWN){ auto k=e.key.keysym.sym;
                     if(k==SDLK_q) running=false;
-                    else if(k==SDLK_ESCAPE){ if(!armed.empty()) armed.clear(); else if(selected>=0) selected=-1; else screen=Screen::Menu; }
+                    else if(k==SDLK_ESCAPE){ if(skillPick) skillPick=false; else if(!armed.empty()) armed.clear(); else if(selected>=0) selected=-1; else screen=Screen::Menu; }
                     else if(k==SDLK_m) screen=Screen::Menu;
                     else if(k==SDLK_SPACE) paused=!paused;
                     else if(k==SDLK_s) stepOnce();
@@ -413,8 +476,22 @@ int main(int argc,char** argv){
                     else if(selected>=0 && inRect(X,Y,btnRetreat)){ if(battle.retreat(selected)){ selected=-1; armed.clear(); } }
                     else if(e.button.button==SDL_BUTTON_RIGHT){ if(selected>=0){ battle.setWaypoints(selected,{}); armed.clear(); } }
                     else if(Y>=PAL_Y){ int i=(X-12)/104; if(i>=0&&i<(int)palette.size()) summonIdx=(summonIdx==i?-1:i); }
+                    else if(skillPick){ // skill icon popup takes the click
+                        const Unit* su=findU(selected);
+                        auto rects=pickerRects(su);
+                        for(size_t i=0;i<rects.size();++i) if(su&&inRect(X,Y,rects[i])){
+                            battle.queueSkill(selected,su->tmpl->skills[i],skillPickHex,
+                                              travelDirAt(su,skillPickHex));
+                            break; }
+                        skillPick=false; // any click closes the popup
+                    }
                     else { Hex h; if(pixelToHex(battle,X,Y,h)){
-                        if(summonIdx>=0 && battle.canSummon(palette[summonIdx],h)){ battle.summon(palette[summonIdx],h); }
+                        if(summonIdx>=0 && battle.canSummon(palette[summonIdx],h)){
+                            int nid=battle.summon(palette[summonIdx],h);
+                            // Arknights flow: deploying drops into tactical pause
+                            // with the newcomer selected, ready to plot its route.
+                            if(nid>=0){ selected=nid; paused=true; summonIdx=-1; }
+                        }
                         else if(selected>=0 && !armed.empty()){ const Unit* su=findU(selected);
                             int dir=hexDirectionIndexTo(su->pos,h);
                             // Tactical pause: plan by queuing at the target hex; live play casts now.
@@ -424,7 +501,11 @@ int main(int argc,char** argv){
                         } else {
                             const Unit* occ=battle.unitAt(h);
                             if(occ&&occ->faction==Faction::Defender){ selected=occ->id; armed.clear(); }
-                            else if(selected>=0){ const Unit* su=findU(selected); std::vector<Hex> wp=su->waypoints; wp.push_back(h); battle.setWaypoints(selected,wp); }
+                            else if(selected>=0){ const Unit* su=findU(selected);
+                                bool onPath=false;
+                                for(size_t i=su->pathIndex;i<su->path.size();++i) if(su->path[i]==h){ onPath=true; break; }
+                                if(onPath && !(h==su->pos)){ skillPick=true; skillPickHex=h; }
+                                else { std::vector<Hex> wp=su->waypoints; wp.push_back(h); battle.setWaypoints(selected,wp); } }
                             else selected=-1;
                         }
                     }}
