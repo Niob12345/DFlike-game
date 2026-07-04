@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Hex Tactics — редактор юнитов и врагов</title>
+<style>
+ body{background:#101218;color:#cfd6e2;font-family:system-ui,sans-serif;margin:0;padding:16px}
+ h1{font-size:18px;color:#9fd0ff} h2{font-size:14px;color:#8a94a6;margin:18px 0 6px}
+ .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+ label{display:block;font-size:11px;color:#8a94a6;margin-bottom:2px}
+ input,select,textarea{width:100%;box-sizing:border-box;background:#1a1f2b;color:#e6ecf5;
+   border:1px solid #2c3547;border-radius:4px;padding:5px;font-size:13px}
+ textarea{font-family:ui-monospace,monospace;font-size:12px}
+ .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+ button{background:#2b3a55;color:#dbe6f5;border:1px solid #3d5178;border-radius:5px;
+   padding:8px 14px;font-size:13px;cursor:pointer} button:hover{background:#375070}
+ .hint{font-size:11px;color:#68738a;margin-top:4px}
+ .cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+ @media(max-width:900px){.cols{grid-template-columns:1fr}}
+ .out{white-space:pre;overflow:auto;max-height:340px}
+ .ok{color:#6ce08a}.err{color:#e08a8a}
+</style>
+</head>
+<body>
+<h1>Редактор юнитов и врагов</h1>
+<p class="hint">Заполните параметры → «Экспорт». Файл кладётся в <b>data/units/&lt;id&gt;.json</b> и юнит
+сразу появляется в игре: с <b>deployCost &gt; 0</b> — в палитре игрока, с <b>deployCost = 0</b> — как враг
+(доступен в волнах редактора уровней). Для тестовой карты: сохраните врага, откройте игру → LEVEL EDITOR →
+Tab → он уже в палитре волн. «Импорт» принимает существующий JSON юнита.</p>
+
+<h2>Идентичность</h2>
+<div class="grid">
+ <div><label>id</label><input id="f_id" value="my_unit"></div>
+ <div><label>name</label><input id="f_name" value="My Unit"></div>
+ <div><label>role</label><select id="f_role"><option>dps</option><option>tank</option><option>support</option><option>special</option></select></div>
+ <div><label>class (класс)</label><select id="f_class"><option value="">— без класса —</option>
+  <option>vanguard</option><option>defender</option><option>sniper</option><option>caster</option>
+  <option>medic</option><option>support</option><option>specialist</option></select></div>
+ <div><label>sprite (задел под арт)</label><input id="f_sprite" value=""></div>
+</div>
+
+<h2>Живучесть и атака</h2>
+<div class="grid">
+ <div><label>maxHp</label><input id="f_maxHp" type="number" value="200"></div>
+ <div><label>attack</label><input id="f_attack" type="number" value="25"></div>
+ <div><label>damageType</label><select id="f_damageType"><option>slashing</option><option>piercing</option><option>bludgeoning</option><option>arcane</option><option>fire</option><option>ice</option><option>lightning</option><option>holy</option><option>dark</option></select></div>
+ <div><label>penetration</label><input id="f_penetration" type="number" value="0"></div>
+ <div><label>critChance (0..1)</label><input id="f_critChance" type="number" step="0.05" value="0"></div>
+ <div><label>critMultiplier</label><input id="f_critMultiplier" type="number" step="0.1" value="1.5"></div>
+ <div><label>armor</label><input id="f_armor" type="number" value="0"></div>
+ <div><label>armorClass (матчапы)</label><input id="f_armorClass" value=""></div>
+ <div><label>dodgeChance (0..1)</label><input id="f_dodgeChance" type="number" step="0.05" value="0"></div>
+ <div><label>blockChance (0..1)</label><input id="f_blockChance" type="number" step="0.05" value="0"></div>
+ <div><label>blockAmount</label><input id="f_blockAmount" type="number" value="0"></div>
+ <div><label>weight (вес: пуш/пул)</label><input id="f_weight" type="number" step="0.1" value="1"></div>
+</div>
+
+<h2>Резисты (тиры MGQ: -0.5 слабость, 0.3 резист, 1 иммун, 2 поглощение)</h2>
+<div class="cols">
+ <div><label>resist — по строке «тип: значение»</label>
+  <textarea id="f_resist" rows="4">dark: 0.5</textarea></div>
+ <div><label>statusResist — «статус: значение» (1 = иммунитет)</label>
+  <textarea id="f_statusResist" rows="4">stunned: 0.5</textarea></div>
+</div>
+
+<h2>Бой и движение</h2>
+<div class="grid">
+ <div><label>attackRange (гексы, 1 = мили)</label><input id="f_attackRange" type="number" value="1"></div>
+ <div><label>attackInterval (сек)</label><input id="f_attackInterval" type="number" step="0.1" value="1.0"></div>
+ <div><label>attackSplashRadius</label><input id="f_attackSplashRadius" type="number" value="0"></div>
+ <div><label>attackSplashMult</label><input id="f_attackSplashMult" type="number" step="0.1" value="0.5"></div>
+ <div><label>moveSpeed</label><input id="f_moveSpeed" type="number" step="0.1" value="1.0"></div>
+ <div><label>blockCount (блок как в Arknights)</label><input id="f_blockCount" type="number" value="0"></div>
+ <div><label>bonusVsFlying (снайпер)</label><input id="f_bonusVsFlying" type="number" step="0.1" value="1"></div>
+ <div><label>healer (медик)</label><select id="f_healer"><option value="false">нет</option><option value="true">да</option></select></div>
+ <div><label>flying (летун)</label><select id="f_flying"><option value="false">нет</option><option value="true">да</option></select></div>
+ <div><label>hpRegen (в сек)</label><input id="f_hpRegen" type="number" step="0.5" value="0"></div>
+</div>
+
+<h2>Экономика (deployCost = 0 → это враг)</h2>
+<div class="grid">
+ <div><label>deployCost (DP)</label><input id="f_deployCost" type="number" value="6"></div>
+ <div><label>redeployTime (сек)</label><input id="f_redeployTime" type="number" value="8"></div>
+ <div><label>deployAs (тип клетки)</label><select id="f_deployAs"><option>any</option><option>melee</option><option>ranged</option></select></div>
+</div>
+
+<h2>Скилы и SP</h2>
+<div class="grid">
+ <div><label>skills (через запятую)</label><input id="f_skills" value=""></div>
+ <div><label>passives (через запятую)</label><input id="f_passives" value=""></div>
+ <div><label>spMax</label><input id="f_spMax" type="number" value="0"></div>
+ <div><label>spStart</label><input id="f_spStart" type="number" value="0"></div>
+ <div><label>spRegen (в сек / за действие)</label><input id="f_spRegen" type="number" step="0.1" value="1"></div>
+ <div><label>spCharge (заряд SP)</label><select id="f_spCharge"><option>auto</option><option>offensive</option><option>defensive</option></select></div>
+</div>
+
+<h2>ИИ и приоритеты (важно для врагов)</h2>
+<div class="grid">
+ <div><label>detectionRadius (агро-радиус охотника)</label><input id="f_detectionRadius" type="number" value="0"></div>
+ <div><label>targetPolicy</label><select id="f_targetPolicy"><option>nearest</option><option>lowestHp</option><option>highestHp</option><option>threat</option><option>lowestArmor</option><option>highestArmor</option><option>fastest</option><option>preferRole</option></select></div>
+ <div><label>preferRole (для preferRole)</label><select id="f_preferRole"><option>support</option><option>tank</option><option>dps</option><option>special</option></select></div>
+</div>
+
+<h2>Уровни и фазы босса</h2>
+<div class="grid">
+ <div><label>level</label><input id="f_level" type="number" value="1"></div>
+ <div><label>levelCap (100 игрок / 1000 враг)</label><input id="f_levelCap" type="number" value="100"></div>
+ <div><label>statsPerLevel</label><input id="f_statsPerLevel" type="number" step="0.01" value="0.03"></div>
+</div>
+<label style="margin-top:8px">phases — по строке «доляHP: статус» (например «0.5: spikes»)</label>
+<textarea id="f_phases" rows="3"></textarea>
+
+<div class="row">
+ <button onclick="doExport()">Экспорт JSON (скачать)</button>
+ <button onclick="copyOut()">Скопировать</button>
+ <button onclick="doImport()">Импорт из JSON ниже</button>
+ <span id="status" class="hint"></span>
+</div>
+<div class="cols" style="margin-top:10px">
+ <div><label>Результат</label><textarea id="out" class="out" rows="18" readonly></textarea></div>
+ <div><label>Вставьте сюда JSON юнита для импорта</label><textarea id="inp" class="out" rows="18"></textarea></div>
+</div>
+
+<script>
+const F=id=>document.getElementById(id);
+const num=id=>parseFloat(F(id).value)||0;
+const str=id=>F(id).value.trim();
+const boolv=id=>F(id).value==="true";
+function kvParse(id){const o={};for(const line of F(id).value.split("\n")){
+  const m=line.match(/^\s*([\w-]+)\s*:\s*(-?[\d.]+)\s*$/);if(m)o[m[1]]=parseFloat(m[2]);}return o;}
+function listParse(id){return str(id)?str(id).split(",").map(s=>s.trim()).filter(Boolean):[];}
+function build(){
+  const u={id:str("f_id"),name:str("f_name"),role:str("f_role")};
+  if(str("f_class"))u["class"]=str("f_class");
+  if(str("f_sprite"))u.sprite=str("f_sprite");
+  Object.assign(u,{maxHp:num("f_maxHp"),attack:num("f_attack"),damageType:str("f_damageType")});
+  const opt=(k,v,d)=>{if(v!==d)u[k]=v;};
+  opt("penetration",num("f_penetration"),0);opt("critChance",num("f_critChance"),0);
+  opt("critMultiplier",num("f_critMultiplier"),1.5);opt("armor",num("f_armor"),0);
+  if(str("f_armorClass"))u.armorClass=str("f_armorClass");
+  const rs=kvParse("f_resist");if(Object.keys(rs).length)u.resist=rs;
+  const sr=kvParse("f_statusResist");if(Object.keys(sr).length)u.statusResist=sr;
+  opt("dodgeChance",num("f_dodgeChance"),0);opt("blockChance",num("f_blockChance"),0);
+  opt("blockAmount",num("f_blockAmount"),0);opt("weight",num("f_weight"),1);
+  u.attackRange=num("f_attackRange");u.attackInterval=num("f_attackInterval");
+  opt("attackSplashRadius",num("f_attackSplashRadius"),0);
+  opt("attackSplashMult",num("f_attackSplashMult"),0.5);
+  u.moveSpeed=num("f_moveSpeed");
+  opt("blockCount",num("f_blockCount"),0);opt("bonusVsFlying",num("f_bonusVsFlying"),1);
+  if(boolv("f_healer"))u.healer=true; if(boolv("f_flying"))u.flying=true;
+  opt("hpRegen",num("f_hpRegen"),0);
+  u.deployCost=num("f_deployCost");opt("redeployTime",num("f_redeployTime"),8);
+  if(str("f_deployAs")!=="any")u.deployAs=str("f_deployAs");
+  const sk=listParse("f_skills");if(sk.length)u.skills=sk;
+  const pv=listParse("f_passives");if(pv.length)u.passives=pv;
+  opt("spMax",num("f_spMax"),0);opt("spStart",num("f_spStart"),0);opt("spRegen",num("f_spRegen"),1);
+  if(str("f_spCharge")!=="auto")u.spCharge=str("f_spCharge");
+  opt("detectionRadius",num("f_detectionRadius"),0);
+  if(str("f_targetPolicy")!=="nearest")u.targetPolicy=str("f_targetPolicy");
+  if(str("f_targetPolicy")==="preferRole")u.preferRole=str("f_preferRole");
+  opt("level",num("f_level"),1);opt("levelCap",num("f_levelCap"),100);
+  opt("statsPerLevel",num("f_statsPerLevel"),0.03);
+  const ph=[];for(const line of F("f_phases").value.split("\n")){
+    const m=line.match(/^\s*(0?\.\d+|1)\s*:\s*([\w-]+)\s*$/);
+    if(m)ph.push({atHp:parseFloat(m[1]),effect:m[2]});}
+  if(ph.length)u.phases=ph;
+  return u;
+}
+function doExport(){
+  const u=build();const j=JSON.stringify(u,null,2);
+  F("out").value=j;
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([j],{type:"application/json"}));
+  a.download=(u.id||"unit")+".json";a.click();
+  F("status").textContent="Сохранён "+a.download+" → положите в data/units/";
+  F("status").className="hint ok";
+}
+function copyOut(){F("out").value=JSON.stringify(build(),null,2);
+  navigator.clipboard.writeText(F("out").value);
+  F("status").textContent="Скопировано";F("status").className="hint ok";}
+function doImport(){
+  let u;try{u=JSON.parse(F("inp").value);}catch(e){
+    F("status").textContent="Ошибка JSON: "+e.message;F("status").className="hint err";return;}
+  const set=(id,v,d)=>{F(id).value=(v===undefined?d:v);};
+  set("f_id",u.id,"unit");set("f_name",u.name,u.id||"Unit");set("f_role",u.role,"dps");
+  set("f_class",u["class"],"");set("f_sprite",u.sprite,"");
+  set("f_maxHp",u.maxHp,100);set("f_attack",u.attack,20);set("f_damageType",u.damageType,"slashing");
+  set("f_penetration",u.penetration,0);set("f_critChance",u.critChance,0);
+  set("f_critMultiplier",u.critMultiplier,1.5);set("f_armor",u.armor,0);set("f_armorClass",u.armorClass,"");
+  F("f_resist").value=Object.entries(u.resist||{}).map(([k,v])=>k+": "+v).join("\n");
+  F("f_statusResist").value=Object.entries(u.statusResist||{}).map(([k,v])=>k+": "+v).join("\n");
+  set("f_dodgeChance",u.dodgeChance,0);set("f_blockChance",u.blockChance,0);set("f_blockAmount",u.blockAmount,0);
+  set("f_weight",u.weight,1);set("f_attackRange",u.attackRange,1);set("f_attackInterval",u.attackInterval,1);
+  set("f_attackSplashRadius",u.attackSplashRadius,0);set("f_attackSplashMult",u.attackSplashMult,0.5);
+  set("f_moveSpeed",u.moveSpeed,1);set("f_blockCount",u.blockCount,0);set("f_bonusVsFlying",u.bonusVsFlying,1);
+  F("f_healer").value=u.healer?"true":"false";F("f_flying").value=u.flying?"true":"false";
+  set("f_hpRegen",u.hpRegen,0);set("f_deployCost",u.deployCost,5);set("f_redeployTime",u.redeployTime,8);
+  set("f_deployAs",u.deployAs,"any");
+  F("f_skills").value=(u.skills||[]).join(", ");F("f_passives").value=(u.passives||[]).join(", ");
+  set("f_spMax",u.spMax,0);set("f_spStart",u.spStart,0);set("f_spRegen",u.spRegen,1);
+  set("f_spCharge",u.spCharge,"auto");set("f_detectionRadius",u.detectionRadius,0);
+  set("f_targetPolicy",u.targetPolicy,"nearest");set("f_preferRole",u.preferRole,"support");
+  set("f_level",u.level,1);set("f_levelCap",u.levelCap,100);set("f_statsPerLevel",u.statsPerLevel,0.03);
+  F("f_phases").value=(u.phases||[]).map(p=>p.atHp+": "+p.effect).join("\n");
+  F("status").textContent="Импортирован "+(u.id||"?");F("status").className="hint ok";
+}
+</script>
+</body>
+</html>

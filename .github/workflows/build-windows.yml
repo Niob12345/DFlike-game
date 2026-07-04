@@ -56,7 +56,7 @@ jobs:
           CONSOLE:
             hextactics.exe list / play
             hextactics_sandbox.exe sim data\maps\verge_pass.json 100
-          Editors: open tools\skill_editor.html / tools\map_editor.html in a browser.
+          Editors: open tools\unit_editor.html / tools\skill_editor.html / tools\map_editor.html in a browser.
           "@ | Out-File -Encoding utf8 "$pkg/README-WINDOWS.txt"
           Compress-Archive -Path $pkg -DestinationPath "$pkg.zip" -Force
 
