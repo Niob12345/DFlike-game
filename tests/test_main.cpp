@@ -1074,6 +1074,78 @@ static void testBattle() {
       CHECK(b.summon("wall", Hex(2, 0)) < 0); } // occupied
 }
 
+// --- MGQ-style tiers: absorb/immune resists, status resists, multi-hit, drain
+static void testMgqTiers() {
+    // Resist tiers at the resolver level: 1.0 = immune, 2.0 = absorb (heals),
+    // negative = weakness (amplified).
+    {
+        DamageCatalog cat = DamageCatalog::defaults();
+        std::mt19937 rng(7);
+        Attack a; a.amount = 100; a.type = "fire";
+        Defense immune; immune.resist = {{"fire", 1.0}};
+        Defense absorb; absorb.resist = {{"fire", 2.0}};
+        Defense weak;   weak.resist   = {{"fire", -0.5}};
+        CHECK(approx(resolveAttack(cat, a, immune, rng).damage, 0.0));
+        HitResult ab = resolveAttack(cat, a, absorb, rng);
+        CHECK(ab.absorbed && approx(ab.damage, -100.0));
+        CHECK(approx(resolveAttack(cat, a, weak, rng).damage, 150.0));
+    }
+    // Status immunity: a stun-immune target takes Smite's damage, not its stun.
+    {
+        HexGrid g = rectGrid(4, 1);
+        g.setTile(Hex(0, 0), "plain", true);
+        UnitTemplate caster = mover("caster", 100, 0.0);
+        caster.attack = 50; caster.attackInterval = 999; caster.attackRange = 0;
+        caster.skills = {"smite"}; caster.spMax = 99; caster.spStart = 99;
+        UnitTemplate boss = mover("boss", 5000, 0.0); boss.attack = 0;
+        boss.statusResist = {{"stunned", 1.0}};
+        Mission mis; mis.playerBases = {Hex(3, 0)}; mis.lives = 99; mis.startDP = 5;
+        mis.spawns = { SpawnEvent{0.0, "boss", Hex(1, 0)} };
+        Battle b = makeBattle(g, mis, {{"caster", caster}, {"boss", boss}}, 2);
+        int cid = b.summon("caster", Hex(0, 0));
+        b.update(1.0 / 30.0); // spawn the boss
+        CHECK(b.castSkill(cid, "smite", 0));
+        b.update(1.0 / 30.0);
+        const Unit* bs = nullptr;
+        for (const auto& u : b.units()) if (u.faction == Faction::Attacker) bs = &u;
+        CHECK(bs && bs->hp < 5000.0);   // the damage landed…
+        CHECK(bs && !bs->stunned());    // …but the stun was shrugged off
+    }
+    // Multi-hit and drain: a 3-hit vampiric skill deals triple damage and
+    // heals the caster for half of what it dealt.
+    {
+        SkillDef drain3;
+        drain3.id = "drain3"; drain3.name = "Drain x3"; drain3.spCost = 0;
+        drain3.cooldown = 0.1; drain3.damageType = "arcane";
+        drain3.hits = 3; drain3.drainFraction = 0.5; drain3.levelScale = 0.0;
+        drain3.shape = { SkillCell{Hex(1, 0), 1.0, "", ""} };
+        Content c = defaultContent();
+        c.skills.add(drain3);
+        HexGrid g = rectGrid(4, 1);
+        g.setTile(Hex(0, 0), "plain", true);
+        UnitTemplate caster = mover("caster", 1000, 0.0);
+        caster.attack = 10; caster.attackInterval = 999; caster.attackRange = 0;
+        caster.skills = {"drain3"}; caster.spMax = 99; caster.spStart = 99;
+        UnitTemplate dummy = mover("dummy", 5000, 0.0); dummy.attack = 100;
+        dummy.attackInterval = 0.4; // hurts the caster so the drain is visible
+        Mission mis; mis.playerBases = {Hex(3, 0)}; mis.lives = 99; mis.startDP = 5;
+        mis.spawns = { SpawnEvent{0.0, "dummy", Hex(1, 0)} };
+        Battle b(std::move(g), mis, c, {{"caster", caster}, {"dummy", dummy}}, 2);
+        int cid = b.summon("caster", Hex(0, 0));
+        for (int i = 0; i < 30; ++i) b.update(1.0 / 30.0); // dummy softens the caster
+        const Unit* cu = b.units().data(); // caster was summoned first
+        double before = cu->hp;
+        CHECK(before < 1000.0);
+        CHECK(b.castSkill(cid, "drain3", 0));
+        b.update(1.0 / 30.0);
+        const Unit* du = nullptr; cu = nullptr;
+        for (const auto& u : b.units())
+            (u.faction == Faction::Attacker ? du : cu) = &u;
+        CHECK(du && approx(du->hp, 5000.0 - 30.0, 1.0)); // 3 hits x 10
+        CHECK(cu && cu->hp >= before + 14.0);            // drained ~15 back
+    }
+}
+
 // --- Arknights core: blocking, retreat + redeploy, deploy limit, SP charge --
 static void testBlockingRetreat() {
     HexGrid g = rectGrid(8, 3);
@@ -1160,6 +1232,7 @@ int main() {
     testProgress();
     testBlockingRetreat();
     testDeployLimitSpCharge();
+    testMgqTiers();
     testDirections();
     testTerrainCatalog();
     testPathfinding();

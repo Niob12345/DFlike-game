@@ -191,6 +191,12 @@ private:
     void log(const std::string& s) { if (onEvent) onEvent(s); }
 
     void applyEffectList(Unit& u, const std::vector<std::string>& ids, double durationOverride);
+    // Status application with MGQ-style gating: the target's statusResist
+    // (>= 1 = immune, else scales the chance) times an optional skill chance.
+    bool tryApplyStatus(Unit& u, const StatusEffectDef* def, double durationOverride,
+                        double chance = 1.0);
+    bool tryApplyStatus(Unit& u, const std::string& effectId, double durationOverride,
+                        double chance = 1.0);
     void onEnterTile(Unit& u);
     int attackRangeOf(const Unit& u) const;
     bool canSee(const Unit& shooter, const Unit& target) const;

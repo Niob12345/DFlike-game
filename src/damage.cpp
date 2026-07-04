@@ -57,13 +57,20 @@ HitResult resolveAttack(const DamageCatalog& cat, const Attack& atk,
         double effArmor = std::max(0.0, def.armor - atk.penetration);
         dmg = std::max(0.0, dmg - effArmor);
     } else {
-        // Resistance is a fraction; penetration reduces it (in resist points).
+        // Resistance is a fraction with MGQ-style tiers: negative = weakness
+        // (amplified), 0..1 = resist, exactly 1 = immune, above 1 = absorb —
+        // the "damage" becomes negative and heals the target instead.
         double r = 0.0;
         auto it = def.resist.find(atk.type);
         if (it != def.resist.end()) r = it->second;
         r = std::max(-1.0, r - atk.penetration); // allow vulnerability (negative)
-        r = std::min(0.95, r);                    // cap mitigation so hits still land
+        r = std::min(2.0, r);                     // absorb caps at healing 100%
         dmg *= (1.0 - r);
+        if (dmg <= 0.0) {                         // immune or absorbed
+            res.absorbed = dmg < 0.0;
+            res.damage = dmg;                     // negative = heal
+            return res;
+        }
     }
 
     // Block lands after mitigation, as a flat reduction (also scaled by facing).

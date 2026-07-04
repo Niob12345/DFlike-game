@@ -47,6 +47,12 @@ struct SkillDef {
     // Displacement (TЗ §2.4): shove targets away from / pull toward the caster.
     enum class Push { None, Away, Toward } push = Push::None;
     int pushDistance = 0;
+    // MGQ-style skill texture: `hits` strikes per cell (each rolls crit/dodge
+    // independently), `effectChance` gates the applied status, and
+    // `drainFraction` heals the caster for that share of damage dealt.
+    int hits = 1;
+    double effectChance = 1.0;
+    double drainFraction = 0.0;
     // Toggled aura (TЗ §3 — infinite duration): while active, continuously applies
     // `auraEffect` to units within `auraRadius` of the caster.
     std::string auraEffect;

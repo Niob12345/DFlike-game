@@ -54,12 +54,15 @@ struct Defense {
     double defenseFactor = 1.0;                            // scales dodge/block by facing (0 = struck from behind)
 };
 
-// Outcome of resolving one attack against one defender.
+// Outcome of resolving one attack against one defender. `damage` can be
+// NEGATIVE when the defender absorbs the element (MGQ-style tier): the hit
+// heals instead of harming.
 struct HitResult {
     double damage = 0.0;
     bool dodged = false;
     bool blocked = false;
     bool crit = false;
+    bool absorbed = false;   // resist > 1 turned the hit into healing
 };
 
 // Resolve a single attack. `rng` drives the crit/dodge/block rolls so battles

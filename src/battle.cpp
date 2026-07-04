@@ -351,12 +351,29 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
         a.critMultiplier = caster.tmpl->critMultiplier;
         Defense d = target->makeDefense(grid_.cover(target->pos));
         applyFacing(caster, *target, a, d);
-        HitResult hit = resolveAttack(content_.damage, a, d, rng_);
-        double dmg = hit.damage * target->damageTakenMult();
-        target->hp -= dmg;
-        target->threatFrom[caster.id] += dmg;
-        if (onHit) onHit(target->pos, dmg, hit.crit);
-        if (target->reflectFraction() > 0.0) caster.hp -= dmg * target->reflectFraction();
+        // Multi-hit skills strike the cell several times; every strike rolls
+        // crit/dodge on its own (MGQ-style flurries).
+        double dealt = 0.0;
+        bool absorbed = false;
+        for (int strike = 0; strike < std::max(1, def.hits); ++strike) {
+            HitResult hit = resolveAttack(content_.damage, a, d, rng_);
+            if (hit.absorbed) { // element absorbed: this strike heals the target
+                double heal = -hit.damage;
+                target->hp = std::min(target->maxHp, target->hp + heal);
+                if (onHit) onHit(target->pos, hit.damage, false);
+                absorbed = true;
+                continue;
+            }
+            double dmg = hit.damage * target->damageTakenMult();
+            target->hp -= dmg;
+            dealt += dmg;
+            target->threatFrom[caster.id] += dmg;
+            if (onHit) onHit(target->pos, dmg, hit.crit);
+            if (target->reflectFraction() > 0.0) caster.hp -= dmg * target->reflectFraction();
+        }
+        // Drain: the caster feeds on a share of the damage dealt (lifesteal).
+        if (def.drainFraction > 0.0 && dealt > 0.0)
+            caster.hp = std::min(caster.maxHp, caster.hp + dealt * def.drainFraction);
         // Displacement: shove away from / pull toward the caster.
         if (def.push != SkillDef::Push::None && def.pushDistance > 0) {
             int pdir = def.push == SkillDef::Push::Away
@@ -365,15 +382,18 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
             pushUnit(target->id, pdir, def.pushDistance);
         }
         if (!def.applyEffect.empty())
-            applyStatus(target->statuses, content_.statuses.find(def.applyEffect),
-                        def.effectDuration > 0.0 ? def.effectDuration : kUseDefDuration);
+            tryApplyStatus(*target, def.applyEffect,
+                           def.effectDuration > 0.0 ? def.effectDuration : kUseDefDuration,
+                           def.effectChance);
         if (!cell.effect.empty()) // per-cell buff/debuff authored in the editor
-            applyStatus(target->statuses, content_.statuses.find(cell.effect), kUseDefDuration);
+            tryApplyStatus(*target, cell.effect, kUseDefDuration);
         if (target->faction == Faction::Attacker) damageEnemyFromPlayer(*target, caster.id);
 
         std::ostringstream os2;
-        os2 << "  " << def.name << " hits " << target->tmpl->name << " for "
-            << (int)std::lround(hit.damage) << " (x" << cell.multiplier << ")";
+        os2 << "  " << def.name << (absorbed && dealt <= 0.0 ? " is absorbed by " : " hits ")
+            << target->tmpl->name;
+        if (dealt > 0.0) os2 << " for " << (int)std::lround(dealt)
+                             << (def.hits > 1 ? " (x" + std::to_string(def.hits) + " hits)" : "");
         log(os2.str());
     }
 }
@@ -486,8 +506,8 @@ void Battle::reactHexElement(std::vector<ActiveElement>& list, const Hex& at,
         std::string existing = e.id;
         if (Unit* occ = occupantAt(at, -1)) {
             if (!rx->applyStatus.empty())
-                applyStatus(occ->statuses, content_.statuses.find(rx->applyStatus),
-                            rx->statusDuration > 0.0 ? rx->statusDuration : kUseDefDuration);
+                tryApplyStatus(*occ, rx->applyStatus,
+                               rx->statusDuration > 0.0 ? rx->statusDuration : kUseDefDuration);
             if (rx->burstDamage > 0.0) { // one-off reaction burst (respects resist)
                 double dmg = rx->burstDamage;
                 if (content_.damage.has(rx->burstType) && !content_.damage.get(rx->burstType).physical) {
@@ -554,8 +574,8 @@ void Battle::updateHexElements(double dt) {
                         occ->hp -= dmg;
                     }
                     if (!t->status.empty())
-                        applyStatus(occ->statuses, content_.statuses.find(t->status),
-                                    t->statusDuration > 0.0 ? t->statusDuration : kAuraRefresh);
+                        tryApplyStatus(*occ, t->status,
+                                       t->statusDuration > 0.0 ? t->statusDuration : kAuraRefresh);
                 }
             }
             if (def->decayPerSec > 0.0) e.intensity -= def->decayPerSec * dt;
@@ -653,7 +673,7 @@ void Battle::updateAuras(double /*dt*/) {
                          (src.auraFaction == 1 && !same);
             if (!match) continue;
             if (hexDistance(src.pos, o.pos) <= src.auraRadius)
-                applyStatus(o.statuses, def, kAuraRefresh);
+                tryApplyStatus(o, def, kAuraRefresh);
         }
     }
 }
@@ -737,8 +757,27 @@ void Battle::spawnDue() {
 }
 
 // ---- Environment / statuses (unchanged behaviour) --------------------------
+bool Battle::tryApplyStatus(Unit& u, const StatusEffectDef* def, double durationOverride,
+                            double chance) {
+    if (!def) return false;
+    double res = 0.0;
+    auto it = u.tmpl->statusResist.find(def->id);
+    if (it != u.tmpl->statusResist.end()) res = it->second;
+    if (res >= 1.0) return false;                          // immune
+    double p = chance * (1.0 - std::max(0.0, res));
+    // Only roll when the outcome is uncertain, so content without resists
+    // keeps its exact deterministic behaviour.
+    if (p < 1.0 && std::uniform_real_distribution<double>(0.0, 1.0)(rng_) >= p) return false;
+    applyStatus(u.statuses, def, durationOverride);
+    return true;
+}
+bool Battle::tryApplyStatus(Unit& u, const std::string& effectId, double durationOverride,
+                            double chance) {
+    return tryApplyStatus(u, content_.statuses.find(effectId), durationOverride, chance);
+}
+
 void Battle::applyEffectList(Unit& u, const std::vector<std::string>& ids, double durationOverride) {
-    for (const auto& id : ids) applyStatus(u.statuses, content_.statuses.find(id), durationOverride);
+    for (const auto& id : ids) tryApplyStatus(u, id, durationOverride);
 }
 void Battle::onEnterTile(Unit& u) {
     applyEffectList(u, grid_.terrainAt(u.pos).enterEffects, kUseDefDuration);
@@ -758,12 +797,12 @@ void Battle::applyEnvironment(double dt) {
         applyEffectList(u, grid_.terrainAt(u.pos).auraEffects, kAuraRefresh);
         if (auto it = hexEffects_.find(u.pos); it != hexEffects_.end())
             for (const auto& e : it->second)
-                applyStatus(u.statuses, content_.statuses.find(e.effectId), kAuraRefresh);
+                tryApplyStatus(u, e.effectId, kAuraRefresh);
         for (const auto& ge : mission_.globalEffects) {
             bool match = ge.target == GlobalEffect::All
                       || (ge.target == GlobalEffect::Attackers && u.faction == Faction::Attacker)
                       || (ge.target == GlobalEffect::Defenders && u.faction == Faction::Defender);
-            if (match) applyStatus(u.statuses, content_.statuses.find(ge.effectId), kAuraRefresh);
+            if (match) tryApplyStatus(u, ge.effectId, kAuraRefresh);
         }
     }
 }
@@ -1086,7 +1125,7 @@ void Battle::firePassives(Unit& src, Unit& recipient, PassiveTrigger trigger) {
             std::uniform_real_distribution<double>(0.0, 1.0)(rng_) >= def->chance) continue;
         double durOverride = def->duration > 0.0 ? def->duration
                            : (trigger == PassiveTrigger::OnCreate ? 0.0 : kUseDefDuration);
-        applyStatus(recipient.statuses, content_.statuses.find(def->applyStatus), durOverride);
+        tryApplyStatus(recipient, def->applyStatus, durOverride);
     }
 }
 
@@ -1100,6 +1139,15 @@ void Battle::resolveHit(Unit& attacker, Unit& target, double amountMult,
     Defense d = target.makeDefense(grid_.cover(target.pos));
     applyFacing(attacker, target, a, d);
     HitResult hit = resolveAttack(content_.damage, a, d, rng_);
+    if (hit.absorbed) { // element absorbed (resist > 1): the hit heals instead
+        double heal = -hit.damage;
+        target.hp = std::min(target.maxHp, target.hp + heal);
+        if (onHit) onHit(target.pos, hit.damage, false);
+        std::ostringstream oa;
+        oa << target.tmpl->name << " absorbs " << a.type << " (+" << (int)std::lround(heal) << ")";
+        log(oa.str());
+        return;
+    }
     double dmg = hit.damage * target.damageTakenMult(); // armor break / stagger
     target.hp -= dmg;
     target.threatFrom[attacker.id] += dmg;              // remember who hurt us
