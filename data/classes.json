@@ -1,0 +1,54 @@
+{
+  "// note": "Unit classes: per-class defaults merged into unit templates (explicit unit fields win).",
+  "classes": [
+    {
+      "id": "vanguard",
+      "display": "Vanguard",
+      "deploy": "melee",
+      "blockCount": 1,
+      "spCharge": "offensive"
+    },
+    {
+      "id": "defender",
+      "display": "Defender",
+      "deploy": "melee",
+      "blockCount": 3,
+      "spCharge": "defensive"
+    },
+    {
+      "id": "sniper",
+      "display": "Sniper",
+      "deploy": "ranged",
+      "spCharge": "offensive",
+      "bonusVsFlying": 1.4
+    },
+    {
+      "id": "caster",
+      "display": "Caster",
+      "deploy": "ranged",
+      "spCharge": "auto"
+    },
+    {
+      "id": "medic",
+      "display": "Medic",
+      "deploy": "ranged",
+      "spCharge": "auto",
+      "healer": true
+    },
+    {
+      "id": "support",
+      "display": "Support",
+      "deploy": "ranged",
+      "spCharge": "auto"
+    },
+    {
+      "id": "specialist",
+      "display": "Specialist",
+      "deploy": "melee",
+      "spCharge": "offensive",
+      "statusResist": {
+        "stunned": 0.3
+      }
+    }
+  ]
+}

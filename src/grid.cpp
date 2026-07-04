@@ -29,6 +29,22 @@ void TerrainCatalog::installDefaults() {
     add({"obstacle",  1.0, false, true,  0.00, false, false, {}, {}});          // impassable wall
 }
 
+DeployKind deployKindFromString(const std::string& s) {
+    if (s == "melee")  return DeployKind::Melee;
+    if (s == "ranged") return DeployKind::Ranged;
+    if (s == "any")    return DeployKind::Any;
+    return DeployKind::None;
+}
+
+const char* deployKindToString(DeployKind k) {
+    switch (k) {
+        case DeployKind::Melee:  return "melee";
+        case DeployKind::Ranged: return "ranged";
+        case DeployKind::Any:    return "any";
+        default:                 return "none";
+    }
+}
+
 SiteType siteFromString(const std::string& s) {
     if (s == "playerBase")       return SiteType::PlayerBase;
     if (s == "enemyBase")        return SiteType::EnemyBase;
@@ -52,6 +68,7 @@ void HexGrid::setTile(const Hex& h, const std::string& terrainId,
     Tile t;
     t.terrain = idx;
     t.deployable = deployable;
+    t.deploy = deployable ? DeployKind::Any : DeployKind::None;
     t.elevation = elevation;
     t.site = site;
     tiles_[h] = t;

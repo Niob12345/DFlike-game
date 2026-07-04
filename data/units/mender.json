@@ -1,0 +1,16 @@
+{
+  "id": "mender",
+  "name": "Mender",
+  "role": "support",
+  "class": "medic",
+  "maxHp": 150,
+  "attack": 26,
+  "damageType": "holy",
+  "attackRange": 3,
+  "attackInterval": 1.1,
+  "moveSpeed": 1.2,
+  "deployCost": 6,
+  "redeployTime": 8,
+  "skills": [],
+  "spMax": 0
+}

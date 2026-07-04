@@ -251,7 +251,8 @@
       "q": 5,
       "r": 2,
       "terrain": "sanctum",
-      "deployable": true
+      "deployable": true,
+      "deploy": "melee"
     },
     {
       "q": 5,
@@ -293,7 +294,8 @@
       "r": 0,
       "terrain": "highground",
       "elevation": 1,
-      "deployable": true
+      "deployable": true,
+      "deploy": "ranged"
     },
     {
       "q": 6,
@@ -305,7 +307,8 @@
       "r": 2,
       "terrain": "highground",
       "elevation": 1,
-      "deployable": true
+      "deployable": true,
+      "deploy": "melee"
     },
     {
       "q": 6,
@@ -347,7 +350,8 @@
       "q": 7,
       "r": 1,
       "terrain": "plain",
-      "deployable": true
+      "deployable": true,
+      "deploy": "ranged"
     },
     {
       "q": 7,
@@ -394,7 +398,8 @@
       "q": 8,
       "r": 0,
       "terrain": "plain",
-      "deployable": true
+      "deployable": true,
+      "deploy": "ranged"
     },
     {
       "q": 8,
@@ -434,7 +439,9 @@
     {
       "q": 9,
       "r": -1,
-      "terrain": "plain"
+      "terrain": "plain",
+      "deployable": true,
+      "deploy": "ranged"
     },
     {
       "q": 9,
@@ -479,14 +486,17 @@
     {
       "q": 10,
       "r": -2,
-      "terrain": "plain"
+      "terrain": "plain",
+      "deployable": true,
+      "deploy": "ranged"
     },
     {
       "q": 10,
       "r": -1,
       "terrain": "plain",
       "site": "playerBase",
-      "deployable": true
+      "deployable": true,
+      "deploy": "melee"
     },
     {
       "q": 10,

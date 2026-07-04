@@ -16,6 +16,11 @@ struct DamageType {
     std::string id;            // "piercing", "fire", ...
     bool physical = true;      // physical → reduced by armour; else by resist
     std::string display;       // human-readable label
+    // MGQ-style coating: elemental hits deposit this hex element on the
+    // target's tile, feeding the hex-element engine (tiers + reactions —
+    // e.g. lightning onto a wet tile conducts, fire onto oil ignites).
+    std::string element = "";
+    double elementAmount = 0.35;
 };
 
 // The catalogue of known damage types, loaded from data.

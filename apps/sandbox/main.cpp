@@ -117,17 +117,33 @@ static int cmdSkill(const std::string& dataDir, const std::string& id, int dir, 
 // A simple deterministic "standard defence": summon affordable player units on
 // deployable hexes, cycling through the roster. Used by the balance harness.
 static void autoDefend(Battle& b, const std::unordered_map<std::string, UnitTemplate>& templates) {
-    std::vector<std::string> squad;
-    for (const auto& kv : templates)
-        if (kv.second.deployCost > 0) squad.push_back(kv.first);
-    std::sort(squad.begin(), squad.end());
-    if (squad.empty()) return;
+    // Kind-aware baseline: blockers (best block first) fill melee slots,
+    // shooters (best dps first) fill ranged slots. Deterministic, and stable
+    // when maps change their slot mix.
+    std::vector<const UnitTemplate*> meleeSquad, rangedSquad;
+    for (const auto& kv : templates) {
+        if (kv.second.deployCost <= 0) continue;
+        if (kv.second.deployAs != DeployKind::Ranged) meleeSquad.push_back(&kv.second);
+        if (kv.second.deployAs != DeployKind::Melee) rangedSquad.push_back(&kv.second);
+    }
+    std::sort(meleeSquad.begin(), meleeSquad.end(), [](const UnitTemplate* a, const UnitTemplate* c){
+        if (a->blockCount != c->blockCount) return a->blockCount > c->blockCount;
+        if (a->deployCost != c->deployCost) return a->deployCost > c->deployCost;
+        return a->id < c->id; });
+    std::sort(rangedSquad.begin(), rangedSquad.end(), [](const UnitTemplate* a, const UnitTemplate* c){
+        double da = a->attack / std::max(0.1, a->attackInterval);
+        double dc = c->attack / std::max(0.1, c->attackInterval);
+        if (da != dc) return da > dc;
+        return a->id < c->id; });
     std::vector<Hex> spots;
     for (const auto& kv : b.grid().tiles()) if (kv.second.deployable) spots.push_back(kv.first);
     std::sort(spots.begin(), spots.end(), [](const Hex& a, const Hex& c){
         return a.q != c.q ? a.q < c.q : a.r < c.r; });
-    size_t si = 0;
-    for (const Hex& h : spots) { if (b.summon(squad[si % squad.size()], h) >= 0) ++si; }
+    for (const Hex& h : spots) {
+        bool ranged = b.grid().at(h).deploy == DeployKind::Ranged;
+        for (const UnitTemplate* t : ranged ? rangedSquad : meleeSquad)
+            if (b.summon(t->id, h) >= 0) break;
+    }
 }
 
 // Monte-Carlo balance harness: run the same scripted defence across many seeds

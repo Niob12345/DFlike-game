@@ -142,8 +142,13 @@ bool Battle::canSummon(const std::string& templateId, const Hex& at) const {
     if (defenderCount() >= mission_.deployLimit) return false;   // unit cap
     if (redeployLeft(templateId) > 0.0) return false;            // cooling down
     if (!grid_.contains(at)) return false;
-    // A unit may be summoned on a player base or any deployable hex.
-    if (!grid_.at(at).deployable && !mission_.isBase(at)) return false;
+    // A unit may be summoned on a player base or any deployable hex whose
+    // slot kind (melee/ranged, TЗ + Arknights) accepts the unit's class.
+    const Tile& tile = grid_.at(at);
+    if (!tile.deployable && !mission_.isBase(at)) return false;
+    if (!mission_.isBase(at) && tile.deploy != DeployKind::Any &&
+        it->second.deployAs != DeployKind::Any &&
+        tile.deploy != it->second.deployAs) return false;
     if (!grid_.passable(at)) return false;
     if (unitAt(at)) return false; // one unit per hex
     return true;
@@ -277,8 +282,11 @@ bool Battle::queueSkill(int unitId, const std::string& skillId, const Hex& at, i
 bool Battle::skillReady(const Unit& u, const SkillDef& def) const {
     if (u.casting()) return false;
     if (u.sp < def.spCost) return false;
-    auto it = u.skillCooldown.find(def.id);
-    return it == u.skillCooldown.end() || it->second <= 0.0;
+    // Charge stacks: ready while at least one banked charge remains; the
+    // cooldown refills spent charges one at a time (regenResources).
+    auto it = u.skillChargeUsed.find(def.id);
+    int used = it == u.skillChargeUsed.end() ? 0 : it->second;
+    return used < std::max(1, def.charges);
 }
 
 // Begin a skill: pay SP, then either resolve instantly or wind up a telegraphed
@@ -307,7 +315,11 @@ bool Battle::castSkill(int unitId, const std::string& skillId, int dir) {
 }
 
 void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
-    caster.skillCooldown[def.id] = def.cooldown;
+    if (def.cooldown > 0.0) {                  // cooldown-less skills stay ready
+        caster.skillChargeUsed[def.id] += 1;
+        if (caster.skillCooldown[def.id] <= 0.0)   // timer already refilling? keep it
+            caster.skillCooldown[def.id] = def.cooldown;
+    }
     caster.facing = ((dir % 6) + 6) % 6; // the unit turns to aim the skill
     // Self-buff (taunt / stealth / rally): applied to the caster on cast.
     if (!def.selfEffect.empty())
@@ -349,6 +361,7 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
         a.penetration = caster.tmpl->penetration;
         a.critChance = caster.tmpl->critChance;
         a.critMultiplier = caster.tmpl->critMultiplier;
+        if (target->tmpl->flying) a.amount *= caster.tmpl->bonusVsFlying;
         Defense d = target->makeDefense(grid_.cover(target->pos));
         applyFacing(caster, *target, a, d);
         // Multi-hit skills strike the cell several times; every strike rolls
@@ -368,6 +381,11 @@ void Battle::executeSkill(Unit& caster, const SkillDef& def, int dir) {
             target->hp -= dmg;
             dealt += dmg;
             target->threatFrom[caster.id] += dmg;
+            if (dmg > 0.0) {
+                const DamageType& dts = content_.damage.get(a.type);
+                if (!dts.element.empty())
+                    applyHexElement(target->pos, dts.element, dts.elementAmount, 0);
+            }
             if (onHit) onHit(target->pos, dmg, hit.crit);
             if (target->reflectFraction() > 0.0) caster.hp -= dmg * target->reflectFraction();
         }
@@ -717,8 +735,18 @@ void Battle::regenResources(double dt) {
             u.sp = std::min(u.tmpl->spMax, u.sp + u.tmpl->spRegen * dt);
         if (u.tmpl->hpRegen > 0.0) // regenerating archetype
             u.hp = std::min(u.maxHp, u.hp + u.tmpl->hpRegen * dt);
-        for (auto& kv : u.skillCooldown)
-            if (kv.second > 0.0) kv.second = std::max(0.0, kv.second - dt);
+        for (auto& kv : u.skillCooldown) {
+            if (kv.second <= 0.0) continue;
+            kv.second = std::max(0.0, kv.second - dt);
+            if (kv.second <= 0.0) {            // one charge refilled
+                int& used = u.skillChargeUsed[kv.first];
+                if (used > 0) --used;
+                if (used > 0) {                // still short → keep refilling
+                    const SkillDef* d = content_.skills.find(kv.first);
+                    kv.second = d ? d->cooldown : 0.0;
+                }
+            }
+        }
     }
 }
 
@@ -974,6 +1002,14 @@ void Battle::updateMovement(double dt) {
     for (auto& u : units_) {
         if (!u.alive || u.stunned() || u.casting()) continue; // casting locks movement
         if (u.faction == Faction::Defender && u.waypoints.empty()) continue; // holding
+        if (u.faction == Faction::Defender) {
+            // A planned skill at this hex pins the unit until it fires (so a
+            // queued order is never skipped for lack of SP / cooldown).
+            bool pinned = false;
+            for (const auto& o : u.skillOrders)
+                if (!o.fired && !o.immediate && o.at == u.pos) { pinned = true; break; }
+            if (pinned) continue;
+        }
         if (u.faction == Faction::Attacker && !u.tmpl->flying) {
             updateBlocking(u);
             if (u.blockedBy >= 0) continue; // held in melee — stand and fight
@@ -1076,6 +1112,27 @@ void Battle::updateCombat(double dt) {
         if (!u.alive || u.stunned() || u.casting()) continue; // casting locks attacks
         if (u.attackCooldown > 0.0) u.attackCooldown -= dt;
 
+        // Medic class: "attacks" heal the most wounded ally in range.
+        if (u.tmpl->healer) {
+            if (u.attackCooldown > 0.0) continue;
+            Unit* best = nullptr; double worst = 0.999;
+            for (auto& o : units_) {
+                if (!o.alive || o.id == u.id || o.faction != u.faction || o.maxHp <= 0) continue;
+                if (hexDistance(u.pos, o.pos) > attackRangeOf(u)) continue;
+                double f = o.hp / o.maxHp;
+                if (f < worst) { worst = f; best = &o; }
+            }
+            if (best) {
+                double amt = u.effAttack();
+                best->hp = std::min(best->maxHp, best->hp + amt);
+                if (onHit) onHit(best->pos, -amt, false);
+                u.attackCooldown = u.tmpl->attackInterval;
+                if (u.tmpl->spCharge == SpCharge::Offensive && u.tmpl->spMax > 0.0)
+                    u.sp = std::min(u.tmpl->spMax, u.sp + u.tmpl->spRegen);
+            }
+            continue;
+        }
+
         int targetId = selectTarget(u);
         if (targetId < 0) continue;
         Unit* target = findUnit(targetId);
@@ -1135,6 +1192,7 @@ void Battle::resolveHit(Unit& attacker, Unit& target, double amountMult,
                         const std::string& typeOverride) {
     Attack a = attacker.makeAttack();
     a.amount *= amountMult * elevationMult(attacker.pos, target.pos);
+    if (target.tmpl->flying) a.amount *= attacker.tmpl->bonusVsFlying;
     if (!typeOverride.empty()) a.type = typeOverride;
     Defense d = target.makeDefense(grid_.cover(target.pos));
     applyFacing(attacker, target, a, d);
@@ -1151,6 +1209,13 @@ void Battle::resolveHit(Unit& attacker, Unit& target, double amountMult,
     double dmg = hit.damage * target.damageTakenMult(); // armor break / stagger
     target.hp -= dmg;
     target.threatFrom[attacker.id] += dmg;              // remember who hurt us
+    // Elemental coating: the hit deposits its element on the target's tile,
+    // feeding hex tiers and reactions (fire ignites oil, shock conducts wet).
+    if (dmg > 0.0) {
+        const DamageType& dts = content_.damage.get(a.type);
+        if (!dts.element.empty())
+            applyHexElement(target.pos, dts.element, dts.elementAmount, 0);
+    }
     // Defensive SP charge: taking a hit feeds the target's skill gauge.
     if (target.tmpl->spCharge == SpCharge::Defensive && target.tmpl->spMax > 0.0)
         target.sp = std::min(target.tmpl->spMax, target.sp + target.tmpl->spRegen);

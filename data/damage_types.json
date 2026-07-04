@@ -24,17 +24,23 @@
     {
       "id": "fire",
       "physical": false,
-      "display": "Fire"
+      "display": "Fire",
+      "element": "fire",
+      "elementAmount": 0.4
     },
     {
       "id": "ice",
       "physical": false,
-      "display": "Ice"
+      "display": "Ice",
+      "element": "cold",
+      "elementAmount": 0.5
     },
     {
       "id": "lightning",
       "physical": false,
-      "display": "Lightning"
+      "display": "Lightning",
+      "element": "shock",
+      "elementAmount": 0.5
     },
     {
       "id": "holy",

@@ -2,21 +2,119 @@
   "// note": "Hex-element engine: leveled tile effects that build up, decay, tier up and react.",
   "// tiers": "highest satisfied tier acts; tickDamage is per second; status applied while on the tile.",
   "elements": [
-    { "id": "fire", "buildPerHit": 1.0, "decayPerSec": 0.5, "maxIntensity": 3.0,
-      "tiers": [ { "at": 1.0, "tickDamage": 12, "damageType": "fire" },
-                 { "at": 2.0, "tickDamage": 16, "damageType": "fire", "status": "burning" } ] },
-    { "id": "poison", "buildPerHit": 1.0, "decayPerSec": 0.0, "maxIntensity": 4.0,
-      "tiers": [ { "at": 1.0, "tickDamage": 6,  "damageType": "arcane" },
-                 { "at": 2.0, "tickDamage": 12, "damageType": "arcane" },
-                 { "at": 3.0, "tickDamage": 20, "damageType": "arcane" } ] },
-    { "id": "cold", "buildPerHit": 1.0, "decayPerSec": 0.4, "maxIntensity": 3.0,
-      "tiers": [ { "at": 1.0, "status": "chilled" } ] },
-    { "id": "wet", "buildPerHit": 1.0, "decayPerSec": 0.3, "maxIntensity": 2.0, "tiers": [] },
-    { "id": "oil", "buildPerHit": 1.0, "decayPerSec": 0.05, "maxIntensity": 3.0, "tiers": [] }
+    {
+      "id": "fire",
+      "buildPerHit": 1.0,
+      "decayPerSec": 0.5,
+      "maxIntensity": 3.0,
+      "tiers": [
+        {
+          "at": 1.0,
+          "tickDamage": 12,
+          "damageType": "fire"
+        },
+        {
+          "at": 2.0,
+          "tickDamage": 16,
+          "damageType": "fire",
+          "status": "burning"
+        }
+      ]
+    },
+    {
+      "id": "poison",
+      "buildPerHit": 1.0,
+      "decayPerSec": 0.0,
+      "maxIntensity": 4.0,
+      "tiers": [
+        {
+          "at": 1.0,
+          "tickDamage": 6,
+          "damageType": "arcane"
+        },
+        {
+          "at": 2.0,
+          "tickDamage": 12,
+          "damageType": "arcane"
+        },
+        {
+          "at": 3.0,
+          "tickDamage": 20,
+          "damageType": "arcane"
+        }
+      ]
+    },
+    {
+      "id": "cold",
+      "buildPerHit": 1.0,
+      "decayPerSec": 0.4,
+      "maxIntensity": 3.0,
+      "tiers": [
+        {
+          "at": 1.0,
+          "status": "chilled"
+        }
+      ]
+    },
+    {
+      "id": "wet",
+      "buildPerHit": 1.0,
+      "decayPerSec": 0.3,
+      "maxIntensity": 2.0,
+      "tiers": []
+    },
+    {
+      "id": "oil",
+      "buildPerHit": 1.0,
+      "decayPerSec": 0.05,
+      "maxIntensity": 3.0,
+      "tiers": []
+    },
+    {
+      "id": "shock",
+      "buildPerHit": 1.0,
+      "decayPerSec": 1.0,
+      "maxIntensity": 2.0,
+      "tiers": []
+    }
   ],
   "reactions": [
-    { "existing": "cold", "incoming": "wet", "applyStatus": "stunned" },
-    { "existing": "fire", "incoming": "wet" },
-    { "existing": "oil",  "incoming": "fire", "produce": "fire", "produceIntensity": 3.0 }
+    {
+      "existing": "cold",
+      "incoming": "wet",
+      "applyStatus": "stunned"
+    },
+    {
+      "existing": "fire",
+      "incoming": "wet"
+    },
+    {
+      "existing": "oil",
+      "incoming": "fire",
+      "produce": "fire",
+      "produceIntensity": 3.0
+    },
+    {
+      "existing": "wet",
+      "incoming": "shock",
+      "burstDamage": 30,
+      "burstType": "lightning",
+      "applyStatus": "stunned",
+      "statusDuration": 0.8
+    },
+    {
+      "existing": "wet",
+      "incoming": "cold",
+      "applyStatus": "stunned",
+      "statusDuration": 1.2
+    },
+    {
+      "existing": "shock",
+      "incoming": "wet",
+      "burstDamage": 30,
+      "burstType": "lightning",
+      "applyStatus": "stunned",
+      "statusDuration": 0.8
+    }
   ]
 }

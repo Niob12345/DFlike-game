@@ -24,5 +24,6 @@
   ],
   "blockCount": 3,
   "spCharge": "defensive",
-  "redeployTime": 12
+  "redeployTime": 12,
+  "class": "defender"
 }

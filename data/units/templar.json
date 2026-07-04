@@ -25,5 +25,6 @@
   "spMax": 18,
   "spStart": 6,
   "spRegen": 1.2,
-  "spCharge": "defensive"
+  "spCharge": "defensive",
+  "class": "defender"
 }

@@ -3,6 +3,7 @@
 #include "hex.hpp"
 #include "damage.hpp"
 #include "effects.hpp"
+#include "grid.hpp"
 #include <string>
 #include <unordered_map>
 #include <algorithm>
@@ -68,6 +69,14 @@ struct UnitTemplate {
     int blockCount = 0;
     int deployCost = 5;          // DP cost to summon this unit
     double redeployTime = 8.0;   // seconds before this kind can redeploy after retreat/death
+
+    // Unit class (data/classes.json): vanguard/defender/sniper/caster/medic/
+    // support/specialist. The class seeds deploy kind, block count, SP charge,
+    // resists and role perks; explicit template fields override it.
+    std::string unitClass;
+    DeployKind deployAs = DeployKind::Any; // which deploy tiles accept this unit
+    double bonusVsFlying = 1.0;  // sniper perk: damage multiplier vs flyers
+    bool healer = false;         // medic perk: "attacks" heal the most wounded ally
 
     // Per-status resistance: status id → 0..1 chance reduction (>= 1 = immune).
     std::unordered_map<std::string, double> statusResist;
@@ -154,6 +163,7 @@ struct Unit {
     // Skills / SP.
     std::vector<SkillOrder> skillOrders;
     std::unordered_map<std::string, double> skillCooldown; // id → seconds left
+    std::unordered_map<std::string, int> skillChargeUsed;  // id → charges spent, refilled by cooldown
     double sp = 0.0;
 
     // Telegraphed casting: while castRemaining > 0 the unit is winding up a skill

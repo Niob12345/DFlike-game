@@ -53,6 +53,9 @@ struct SkillDef {
     int hits = 1;
     double effectChance = 1.0;
     double drainFraction = 0.0;
+    // Charge stacks (Arknights): the skill banks up to `charges` uses; the
+    // cooldown refills one spent charge at a time.
+    int charges = 1;
     // Toggled aura (TЗ §3 — infinite duration): while active, continuously applies
     // `auraEffect` to units within `auraRadius` of the caster.
     std::string auraEffect;

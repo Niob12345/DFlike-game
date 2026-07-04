@@ -1074,6 +1074,105 @@ static void testBattle() {
       CHECK(b.summon("wall", Hex(2, 0)) < 0); } // occupied
 }
 
+// --- classes, deploy kinds, skill charges, coatings, medic ------------------
+static void testClassesChargesElements() {
+    // Skill charges: two banked casts back to back; the third waits for the
+    // cooldown to refill one charge.
+    {
+        SkillDef jab; jab.id = "jab"; jab.name = "Jab"; jab.spCost = 0;
+        jab.cooldown = 2.0; jab.charges = 2; jab.levelScale = 0.0;
+        jab.shape = { SkillCell{Hex(1, 0), 1.0, "", ""} };
+        Content c = defaultContent(); c.skills.add(jab);
+        HexGrid g = rectGrid(4, 1); g.setTile(Hex(0, 0), "plain", true);
+        UnitTemplate caster = mover("caster", 100, 0.0);
+        caster.attack = 10; caster.attackRange = 0; caster.attackInterval = 999;
+        caster.skills = {"jab"}; caster.spMax = 99; caster.spStart = 99;
+        UnitTemplate dummy = mover("dummy", 1e6, 0.0); dummy.attack = 0;
+        Mission mis; mis.playerBases = {Hex(3, 0)}; mis.lives = 99; mis.startDP = 5;
+        mis.spawns = { SpawnEvent{0.0, "dummy", Hex(1, 0)} };
+        Battle b(std::move(g), mis, c, {{"caster", caster}, {"dummy", dummy}}, 2);
+        int cid = b.summon("caster", Hex(0, 0));
+        b.update(1.0 / 30.0);
+        CHECK(b.castSkill(cid, "jab", 0));   // charge 1
+        CHECK(b.castSkill(cid, "jab", 0));   // charge 2 (banked)
+        CHECK(!b.castSkill(cid, "jab", 0));  // both spent
+        b.update(2.1);                        // cooldown refills one charge
+        CHECK(b.castSkill(cid, "jab", 0));
+    }
+    // Deploy kinds: melee tiles reject ranged classes and vice versa.
+    {
+        HexGrid g = rectGrid(4, 1);
+        Tile tm = g.at(Hex(0, 0)); tm.deploy = DeployKind::Melee;  tm.deployable = true; g.set(Hex(0, 0), tm);
+        Tile tr = g.at(Hex(1, 0)); tr.deploy = DeployKind::Ranged; tr.deployable = true; g.set(Hex(1, 0), tr);
+        UnitTemplate m = mover("m", 100, 0.0); m.deployAs = DeployKind::Melee;
+        UnitTemplate r = mover("r", 100, 0.0); r.deployAs = DeployKind::Ranged;
+        Mission mis; mis.playerBases = {Hex(3, 0)}; mis.lives = 9; mis.startDP = 50;
+        Battle b = makeBattle(g, mis, {{"m", m}, {"r", r}}, 1);
+        CHECK(b.canSummon("m", Hex(0, 0)) && !b.canSummon("m", Hex(1, 0)));
+        CHECK(b.canSummon("r", Hex(1, 0)) && !b.canSummon("r", Hex(0, 0)));
+    }
+    // Medic: heals the most wounded ally in range instead of attacking.
+    {
+        HexGrid g = rectGrid(5, 1);
+        g.setTile(Hex(1, 0), "plain", true); g.setTile(Hex(2, 0), "plain", true);
+        UnitTemplate tank = mover("tank", 500, 0.0); tank.attack = 0;
+        UnitTemplate medic = mover("medic", 120, 0.0);
+        medic.attack = 40; medic.attackRange = 3; medic.attackInterval = 0.5; medic.healer = true;
+        UnitTemplate foe = mover("foe", 4000, 0.0); foe.attack = 50; foe.attackInterval = 1.0;
+        Mission mis; mis.playerBases = {Hex(4, 0)}; mis.lives = 99; mis.startDP = 50;
+        mis.spawns = { SpawnEvent{0.0, "foe", Hex(0, 0)} };
+        Battle b = makeBattle(g, mis, {{"tank", tank}, {"medic", medic}, {"foe", foe}}, 3);
+        b.summon("tank", Hex(1, 0));
+        b.summon("medic", Hex(2, 0));
+        for (int i = 0; i < 90; ++i) b.update(1.0 / 30.0); // 3s of punishment
+        const Unit* tk = nullptr;
+        for (const auto& u : b.units()) if (u.alive && u.tmpl->id == "tank") tk = &u;
+        // foe deals ~150 over 3s; the medic out-heals most of it.
+        CHECK(tk && tk->hp > 420.0);
+    }
+    // Elemental coating: fire hits deposit the fire element on the target hex.
+    {
+        DamageCatalog dc = DamageCatalog::defaults();
+        DamageType fire; fire.id = "fire"; fire.physical = false; fire.display = "Fire";
+        fire.element = "fire"; fire.elementAmount = 0.6;
+        dc.add(fire); // overwrite with the element link
+        Content c = defaultContent(); c.damage = dc;
+        HexGrid g = rectGrid(4, 1); g.setTile(Hex(0, 0), "plain", true);
+        UnitTemplate mage = mover("mage", 100, 0.0);
+        mage.attack = 30; mage.damageType = "fire"; mage.attackRange = 2; mage.attackInterval = 0.5;
+        UnitTemplate dummy = mover("dummy", 1e6, 0.0); dummy.attack = 0;
+        Mission mis; mis.playerBases = {Hex(3, 0)}; mis.lives = 99; mis.startDP = 5;
+        mis.spawns = { SpawnEvent{0.0, "dummy", Hex(2, 0)} };
+        Battle b(std::move(g), mis, c, {{"mage", mage}, {"dummy", dummy}}, 2);
+        b.summon("mage", Hex(0, 0));
+        for (int i = 0; i < 60; ++i) b.update(1.0 / 30.0);
+        const auto* el = b.hexElementsAt(Hex(2, 0));
+        bool hasFire = false;
+        if (el) for (const auto& e : *el) if (e.id == "fire") hasFire = true;
+        CHECK(hasFire);
+    }
+    // Sniper perk: bonusVsFlying multiplies damage against flyers.
+    {
+        HexGrid g = rectGrid(4, 1); g.setTile(Hex(0, 0), "plain", true);
+        UnitTemplate sn = mover("sn", 100, 0.0);
+        sn.attack = 100; sn.attackRange = 3; sn.attackInterval = 999; sn.bonusVsFlying = 1.5;
+        UnitTemplate fly = mover("fly", 1e6, 0.0); fly.attack = 0; fly.flying = true;
+        Mission mis; mis.playerBases = {Hex(3, 0)}; mis.lives = 99; mis.startDP = 5;
+        mis.spawns = { SpawnEvent{0.0, "fly", Hex(2, 0)} };
+        auto oneShot = [&](double bonus) {
+            UnitTemplate s2 = sn; s2.bonusVsFlying = bonus;
+            HexGrid g2 = g;
+            Battle b = makeBattle(std::move(g2), mis, {{"sn", s2}, {"fly", fly}}, 1);
+            b.summon("sn", Hex(0, 0));
+            for (int i = 0; i < 40; ++i) b.update(1.0 / 30.0); // one shot fired
+            for (const auto& u : b.units())
+                if (u.faction == Faction::Attacker) return 1e6 - u.hp;
+            return 0.0;
+        };
+        CHECK(approx(oneShot(1.5), oneShot(1.0) * 1.5, 1.0)); // clean x1.5 vs flyers
+    }
+}
+
 // --- MGQ-style tiers: absorb/immune resists, status resists, multi-hit, drain
 static void testMgqTiers() {
     // Resist tiers at the resolver level: 1.0 = immune, 2.0 = absorb (heals),
@@ -1233,6 +1332,7 @@ int main() {
     testBlockingRetreat();
     testDeployLimitSpCharge();
     testMgqTiers();
+    testClassesChargesElements();
     testDirections();
     testTerrainCatalog();
     testPathfinding();

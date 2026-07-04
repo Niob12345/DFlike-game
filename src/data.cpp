@@ -17,6 +17,8 @@ DamageCatalog loadDamageCatalog(const JsonValue& root) {
         t.id = e["id"].asString();
         t.physical = e["physical"].asBool(true);
         t.display = e["display"].asString(t.id);
+        t.element = e["element"].asString("");
+        t.elementAmount = e["elementAmount"].asDouble(0.35);
         if (!t.id.empty()) cat.add(t);
     }
     return cat;
@@ -78,6 +80,7 @@ SkillCatalog loadSkillCatalog(const JsonValue& root) {
                : push == "toward" ? SkillDef::Push::Toward : SkillDef::Push::None;
         s.pushDistance = e["pushDistance"].asInt(0);
         s.hits = std::max(1, e["hits"].asInt(1));
+        s.charges = std::max(1, e["charges"].asInt(1));
         s.effectChance = e["effectChance"].asDouble(1.0);
         s.drainFraction = e["drainFraction"].asDouble(0.0);
         s.auraEffect = e["auraEffect"].asString("");
@@ -235,6 +238,10 @@ UnitTemplate loadUnitTemplate(const JsonValue& o) {
     t.deployCost = o["deployCost"].asInt(5);
     t.redeployTime = o["redeployTime"].asDouble(8.0);
     t.statusResist = loadResist(o["statusResist"]);
+    t.unitClass = o["class"].asString("");
+    t.deployAs = deployKindFromString(o["deployAs"].asString("any"));
+    t.bonusVsFlying = o["bonusVsFlying"].asDouble(1.0);
+    t.healer = o["healer"].asBool(false);
     for (const auto& p : o["passives"].items())
         if (p.isString()) t.passives.push_back(p.asString());
     t.sprite = o["sprite"].asString("");
@@ -291,8 +298,54 @@ ArmorClassTable loadArmorClasses(const JsonValue& root) {
     return table;
 }
 
+// One entry of data/classes.json: per-class defaults (Arknights-style roles).
+struct UnitClassDef {
+    DeployKind deployAs = DeployKind::Any;
+    int blockCount = -1;                 // -1 = class does not touch it
+    std::string spCharge;
+    double bonusVsFlying = 1.0;
+    bool healer = false;
+    std::unordered_map<std::string, double> resist, statusResist;
+};
+
+static std::unordered_map<std::string, UnitClassDef> loadUnitClasses(const JsonValue& root) {
+    std::unordered_map<std::string, UnitClassDef> out;
+    for (const auto& e : root["classes"].items()) {
+        std::string id = e["id"].asString();
+        if (id.empty()) continue;
+        UnitClassDef c;
+        c.deployAs = deployKindFromString(e["deploy"].asString("any"));
+        c.blockCount = e["blockCount"].asInt(-1);
+        c.spCharge = e["spCharge"].asString("");
+        c.bonusVsFlying = e["bonusVsFlying"].asDouble(1.0);
+        c.healer = e["healer"].asBool(false);
+        c.resist = loadResist(e["resist"]);
+        c.statusResist = loadResist(e["statusResist"]);
+        out[id] = c;
+    }
+    return out;
+}
+
 std::unordered_map<std::string, UnitTemplate> loadUnits(const std::string& dataDir) {
     auto units = loadUnitDir(dataDir + "/units");
+    auto unitClasses = loadUnitClasses(tryParse(dataDir + "/classes.json"));
+    for (auto& kv : units) {
+        UnitTemplate& t = kv.second;
+        auto ci = unitClasses.find(t.unitClass);
+        if (ci == unitClasses.end()) continue;
+        const UnitClassDef& c = ci->second;
+        // The class fills whatever the unit file left at its default.
+        if (t.deployAs == DeployKind::Any) t.deployAs = c.deployAs;
+        if (t.blockCount == 0 && c.blockCount >= 0) t.blockCount = c.blockCount;
+        if (t.spCharge == SpCharge::Auto && !c.spCharge.empty())
+            t.spCharge = spChargeFromString(c.spCharge);
+        if (t.bonusVsFlying <= 1.0) t.bonusVsFlying = c.bonusVsFlying;
+        if (c.healer) t.healer = true;
+        for (const auto& r : c.resist)
+            if (!t.resist.count(r.first)) t.resist[r.first] = r.second;
+        for (const auto& r : c.statusResist)
+            if (!t.statusResist.count(r.first)) t.statusResist[r.first] = r.second;
+    }
     ArmorClassTable classes = loadArmorClasses(tryParse(dataDir + "/armor_classes.json"));
     for (auto& kv : units) {
         UnitTemplate& t = kv.second;
@@ -347,6 +400,13 @@ HexGrid loadMap(const JsonValue& root, Mission& mission) {
                      c["deployable"].asBool(false),
                      c["elevation"].asInt(0),
                      siteFromString(c["site"].asString("none")));
+        if (c.has("deploy")) {                 // explicit melee/ranged/any slot
+            Hex h = loadHex(c);
+            Tile t = grid.at(h);
+            t.deploy = deployKindFromString(c["deploy"].asString("any"));
+            t.deployable = t.deploy != DeployKind::None;
+            grid.set(h, t);
+        }
     }
 
     // Mission block.

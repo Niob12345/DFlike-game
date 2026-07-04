@@ -1,0 +1,21 @@
+{
+  "id": "lancer",
+  "name": "Lancer",
+  "role": "dps",
+  "class": "vanguard",
+  "maxHp": 220,
+  "attack": 24,
+  "damageType": "piercing",
+  "armor": 4,
+  "attackRange": 1,
+  "attackInterval": 1.0,
+  "moveSpeed": 1.4,
+  "deployCost": 4,
+  "redeployTime": 6,
+  "skills": [
+    "flurry"
+  ],
+  "spMax": 16,
+  "spStart": 4,
+  "spRegen": 2.0
+}

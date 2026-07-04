@@ -15,5 +15,6 @@
   "passives": [
     "ignite_on_hit"
   ],
-  "redeployTime": 8
+  "redeployTime": 8,
+  "class": "caster"
 }

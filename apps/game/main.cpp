@@ -170,11 +170,14 @@ int main(int argc,char** argv){
         bool paused=true, autoMode=!shot.empty();
         double speed=2.0; Hex mouseHex; int mx=0,my=0;
         auto findU=[&](int id)->const Unit*{ for(auto&u:battle.units()) if(u.id==id) return &u; return nullptr; };
-        auto autoDeploy=[&]{ // tank the choke, ranged on high tiles (anti-air)
+        auto autoDeploy=[&]{ // blockers on melee slots, shooters on ranged slots
+            static const char* meleePick[]  = {"guardian","templar","lancer"};
+            static const char* rangedPick[] = {"ranger","flamecaster","mender","pyromancer"};
             for(const auto& kv:battle.grid().tiles()){ if(!kv.second.deployable||battle.unitAt(kv.first)) continue;
-                std::string terr=battle.grid().terrainAt(kv.first).id;
-                std::string id = terr=="sanctum"?"guardian": terr=="highground"?"ranger":"flamecaster";
-                if(battle.canSummon(id,kv.first)){ battle.summon(id,kv.first); return; } } };
+                bool ranged = kv.second.deploy==DeployKind::Ranged;
+                const char* const* pick = ranged?rangedPick:meleePick;
+                for(size_t pi=0; pi<(ranged?4u:3u); ++pi){ const char* id = pick[pi];
+                    if(battle.canSummon(id,kv.first)){ battle.summon(id,kv.first); return; } } } };
         // Harvest peak levels into the profile and persist once per finished battle.
         auto saveProgress=[&]{ if(profileSaved) return;
             for(const auto& u:battle.units()) if(u.faction==Faction::Defender)

@@ -76,12 +76,15 @@ int main(int argc, char** argv) {
         // summoned onto deployable tiles as DP allows (map-agnostic).
         battle.setAutoSkills(true);
         battle.setSpeed(2.0);
-        auto autoDeploy = [&]{ // tank the choke, ranged on high tiles (anti-air)
+        auto autoDeploy = [&]{ // blockers on melee slots, shooters on ranged
+            static const char* meleePick[]  = {"guardian", "templar", "lancer"};
+            static const char* rangedPick[] = {"ranger", "flamecaster", "mender", "pyromancer"};
             for (const auto& kv : battle.grid().tiles()) {
                 if (!kv.second.deployable || battle.unitAt(kv.first)) continue;
-                std::string terr = battle.grid().terrainAt(kv.first).id;
-                std::string id = terr=="sanctum" ? "guardian" : terr=="highground" ? "ranger" : "flamecaster";
-                if (battle.canSummon(id, kv.first)) { battle.summon(id, kv.first); return; }
+                bool ranged = kv.second.deploy == DeployKind::Ranged;
+                const char* const* pick = ranged ? rangedPick : meleePick;
+                for (size_t pi = 0; pi < (ranged ? 4u : 3u); ++pi) { const char* id = pick[pi];
+                    if (battle.canSummon(id, kv.first)) { battle.summon(id, kv.first); return; } }
             }
         };
         std::cout << "--- simulation (speed x" << battle.time().speed << ") ---\n";

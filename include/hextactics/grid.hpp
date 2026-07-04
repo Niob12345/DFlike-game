@@ -58,11 +58,17 @@ enum class SiteType { None, PlayerBase, EnemyBase, NeutralObjective };
 SiteType siteFromString(const std::string& s);
 const char* siteToString(SiteType s);
 
+// Deploy slot kind (Arknights melee/ranged tiles). `Any` accepts every class.
+enum class DeployKind { None, Melee, Ranged, Any };
+DeployKind deployKindFromString(const std::string& s);
+const char* deployKindToString(DeployKind k);
+
 // One map cell. `terrain` indexes the grid's catalogue.
 struct Tile {
     int terrain = 0;          // catalogue index (0 = first default = "plain")
     int elevation = 0;
-    bool deployable = false;  // may the player place a unit here
+    bool deployable = false;  // kept in sync with deploy != None (legacy reads)
+    DeployKind deploy = DeployKind::None;
     SiteType site = SiteType::None;
 };
 

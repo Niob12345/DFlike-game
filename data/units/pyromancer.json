@@ -16,5 +16,6 @@
   "spMax": 30,
   "spStart": 6,
   "spRegen": 1.0,
-  "redeployTime": 8
+  "redeployTime": 8,
+  "class": "caster"
 }

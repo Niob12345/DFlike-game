@@ -24,5 +24,6 @@
     "sunder"
   ],
   "spCharge": "offensive",
-  "redeployTime": 8
+  "redeployTime": 8,
+  "class": "sniper"
 }

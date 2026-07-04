@@ -22,11 +22,14 @@ static int play(const std::string& dataDir, const std::string& mapFile) {
     // regenerates. Units use their skills automatically.
     b.setAutoSkills(true);
     auto autoDeploy = [&]{
+        static const char* meleePick[]  = {"guardian", "templar", "lancer"};
+        static const char* rangedPick[] = {"ranger", "flamecaster", "mender", "pyromancer"};
         for (const auto& kv : b.grid().tiles()) {
             if (!kv.second.deployable || b.unitAt(kv.first)) continue;
-            std::string terr = b.grid().terrainAt(kv.first).id;
-            std::string id = terr == "sanctum" ? "guardian" : terr == "highground" ? "ranger" : "flamecaster";
-            if (b.canSummon(id, kv.first)) { b.summon(id, kv.first); return; }
+            bool ranged = kv.second.deploy == DeployKind::Ranged;
+            const char* const* pick = ranged ? rangedPick : meleePick;
+            for (size_t pi = 0; pi < (ranged ? 4u : 3u); ++pi) { const char* id = pick[pi];
+                if (b.canSummon(id, kv.first)) { b.summon(id, kv.first); return; } }
         }
     };
     std::cout << "Playing '" << mission.name << "' (auto-defence)\n";
