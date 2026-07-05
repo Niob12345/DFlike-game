@@ -142,9 +142,9 @@ processes them one by one. Each tag is routed into a folder by its **first
 letter** (map each letter A–Z/# to a folder, or set a base folder and
 auto-fill `base/<Letter>`). Inside the letter folder it finds or **creates** a
 subfolder named after the tag, does a **full content-md5 dedup**, and downloads
-only what's missing. A per-tag list shows progress and `+N new`, with an overall
-`done / total (%)` bar. Letter mapping, base folder, and the tag list are
-saved between sessions.
+only what's missing. A per-tag list shows a **live per-tag percent** (done/total)
+and `+N new`, with an overall `done / total (%)` bar. Letter mapping, base
+folder, and the tag list are saved between sessions.
 
 ## Updating an existing archive (library update)
 

@@ -302,17 +302,26 @@ def build_session(site: Site, opts: GrabOptions):
 
 
 def search(site: Site, opts: GrabOptions, *, cancel: Optional[threading.Event] = None,
-           on_page=None) -> List[Post]:
-    """Collect posts (metadata only, no file download) up to the opts limit."""
+           on_page=None, index: Optional[DedupIndex] = None,
+           client=None) -> List[Post]:
+    """Collect posts (metadata only, no file download) up to the opts limit.
+
+    Pass a shared ``index`` + ``opts.stop_after_known`` to stop paginating once a
+    run of already-present images is hit (incremental update). Pass ``client`` to
+    reuse an existing session instead of opening a new one.
+    """
     cancel = cancel or threading.Event()
-    client, _ = build_session(site, opts)
+    own = client is None
+    if own:
+        client, _ = build_session(site, opts)
     progress = (lambda ev: on_page(ev["page"])) if on_page else None
     posts: List[Post] = []
     try:
-        for post in _iter_posts(site, client, opts, progress, cancel):
+        for post in _iter_posts(site, client, opts, progress, cancel, index):
             posts.append(post)
     finally:
-        client.close()
+        if own:
+            client.close()
     return posts
 
 
@@ -386,8 +395,9 @@ def bulk_download(sites: List[Site], tags: List[str], letter_folders: dict,
     dedup; otherwise it stops after a run of known images.
 
     progress events: ``{"type":"bulk_start","total":n}``,
-    ``{"type":"tag_start","tag","folder"}``,
-    ``{"type":"tag_done","tag","folder","added","error"?}`` plus grab's events.
+    ``{"type":"tag_start","tag","folder","count"}``,
+    ``{"type":"tag_progress","tag","done","total","added"}`` (per-tag %),
+    ``{"type":"tag_done","tag","folder","added","error"?}``.
     """
     from dataclasses import replace
     cancel = cancel or threading.Event()
@@ -395,7 +405,16 @@ def bulk_download(sites: List[Site], tags: List[str], letter_folders: dict,
     if progress:
         progress({"type": "bulk_start", "total": len(items)})
     overall = GrabResult()
-    lock = threading.Lock()
+    ov_lock = threading.Lock()
+    sess = {}                 # shared per-site sessions (avoid re-auth per tag)
+    sess_lock = threading.Lock()
+
+    def session_for(site):
+        with sess_lock:
+            if site.name not in sess:
+                sopts = replace(opts, auth=auth_for(site.name)) if auth_for else opts
+                sess[site.name] = build_session(site, sopts)
+            return sess[site.name]
 
     def do_tag(tag):
         if cancel.is_set():
@@ -416,34 +435,88 @@ def bulk_download(sites: List[Site], tags: List[str], letter_folders: dict,
             if progress:
                 progress({"type": "tag_done", "tag": tag, "added": 0, "error": str(exc)})
             return
-        if progress:
-            progress({"type": "tag_start", "tag": tag, "folder": folder})
         idx = DedupIndex(folder).load().scan_content()
-        fopts = replace(opts, tags=[tag], output=folder, tag_subfolder=False, dedup=True,
-                        stop_after_known=0 if full_check else (opts.stop_after_known or 60))
-        added = 0
+        stop = 0 if full_check else (opts.stop_after_known or 60)
+        sopts = replace(opts, tags=[tag], stop_after_known=stop)
+
+        # 1) gather the full list first so we know the total for a real percent
+        pairs = []  # (site, dl_headers, post)
         for site in sites:
             if cancel.is_set():
                 break
-            sopts = replace(fopts, auth=auth_for(site.name)) if auth_for else fopts
+            if auth_for:
+                sopts = replace(sopts, auth=auth_for(site.name))
             try:
-                r = grab(site, sopts, progress=progress, cancel=cancel, index=idx)
-                added += r.downloaded
-                with lock:
-                    overall.downloaded += r.downloaded
-                    overall.failed += r.failed
+                client, dl_headers = session_for(site)
+                posts = search(site, sopts, cancel=cancel, index=idx, client=client)
+                pairs += [(site, dl_headers, p) for p in posts]
             except Exception as exc:  # noqa: BLE001
                 if progress:
                     progress({"type": "tag_error", "tag": tag, "error": str(exc)})
-        idx.save()
+        total = len(pairs)
         if progress:
-            progress({"type": "tag_done", "tag": tag, "folder": folder, "added": added})
+            progress({"type": "tag_start", "tag": tag, "folder": folder, "count": total})
+
+        # 2) download missing, emitting per-tag percent
+        added = [0]
+        processed = [0]
+        last_pct = [-1]
+        tlock = threading.Lock()
+
+        def one(item):
+            site, dl_headers, post = item
+            if cancel.is_set():
+                return
+            status = "skip"
+            try:
+                if not idx.contains(post.md5):
+                    client, _ = session_for(site)
+                    dest = os.path.join(folder, post.filename(opts.filename))
+                    status = download_post(client, post, dest, dl_headers, cancel=cancel,
+                                           tag_mode=opts.tag_mode, verify=opts.verify_md5)
+                    if status == "ok":
+                        idx.add(post.md5, dest)
+            except Exception:  # noqa: BLE001 - one bad item shouldn't stop the tag
+                status = "fail"
+            with tlock:
+                processed[0] += 1
+                if status == "ok":
+                    added[0] += 1
+                pct = int(processed[0] / max(total, 1) * 100)
+                emit = pct != last_pct[0] or processed[0] == total
+                last_pct[0] = pct
+            if emit and progress:
+                progress({"type": "tag_progress", "tag": tag, "done": processed[0],
+                          "total": total, "added": added[0]})
+
+        dlpool = ThreadPoolExecutor(max_workers=max(opts.concurrency, 1))
+        try:
+            list(dlpool.map(one, pairs))
+        finally:
+            dlpool.shutdown(wait=True)
+        idx.save()
+        with ov_lock:
+            overall.downloaded += added[0]
+        if progress:
+            progress({"type": "tag_done", "tag": tag, "folder": folder, "added": added[0]})
+
+    def do_tag_safe(tag):
+        try:
+            do_tag(tag)
+        except Exception as exc:  # noqa: BLE001 - one bad tag shouldn't stop the rest
+            if progress:
+                progress({"type": "tag_done", "tag": tag, "added": 0, "error": str(exc)})
 
     workers = max(1, min(tag_workers, len(items))) if items else 1
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futs = [pool.submit(do_tag, t) for t in items]
-        for fu in futs:
-            fu.result()
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(do_tag_safe, items))
+    finally:
+        for cl, _ in sess.values():
+            try:
+                cl.close()
+            except Exception:
+                pass
     return overall
 
 
@@ -504,11 +577,17 @@ def update_library(sites: List[Site], root: str, opts: GrabOptions, *,
         if progress:
             progress({"type": "folder_done", "tag": tag, "folder": folder, "added": added})
 
+    def do_folder_safe(n, f):
+        try:
+            do_folder(n, f)
+        except Exception as exc:  # noqa: BLE001 - isolate a bad folder
+            if progress:
+                progress({"type": "folder_done", "tag": n, "folder": f,
+                          "added": 0, "error": str(exc)})
+
     # Process folders in parallel — most do a single request thanks to
     # early-stop, so this turns a long sequential crawl into a quick sweep.
     workers = max(1, min(folder_workers, len(folders))) if folders else 1
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futs = [pool.submit(do_folder, n, f) for n, f in folders]
-        for fu in futs:
-            fu.result()
+        list(pool.map(lambda nf: do_folder_safe(*nf), folders))
     return overall

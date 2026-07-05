@@ -194,6 +194,7 @@ class GrabberGUI:
         self._build()
         install_context_menu(self.root)
         self._apply_settings()
+        self._refresh_site_cfg()
         self._apply_theme()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self._after_id = self.root.after(80, self._drain)
@@ -265,6 +266,7 @@ class GrabberGUI:
 
     def _save_settings(self):
         try:
+            self._refresh_site_cfg()  # keep the thread-safe cache current
             settings.save(self._collect_settings())
         except Exception:
             pass
@@ -627,9 +629,11 @@ class GrabberGUI:
         ttk.Label(frm, text="Прогресс по тегам:").pack(anchor="w", padx=10)
         bw = ttk.Frame(frm)
         bw.pack(fill="both", expand=True, padx=8, pady=(2, 8))
-        bt = ttk.Treeview(bw, columns=("st", "tag", "letter", "added"), show="headings", height=8)
-        for c, t, w, a in (("st", "", 40, "center"), ("tag", "Тег", 360, "w"),
-                           ("letter", "Буква", 60, "center"), ("added", "Добавлено", 160, "w")):
+        bt = ttk.Treeview(bw, columns=("st", "tag", "letter", "prog", "added"),
+                          show="headings", height=8)
+        for c, t, w, a in (("st", "", 40, "center"), ("tag", "Тег", 320, "w"),
+                           ("letter", "Буква", 55, "center"), ("prog", "Прогресс", 130, "center"),
+                           ("added", "Добавлено", 150, "w")):
             bt.heading(c, text=t)
             bt.column(c, width=w, anchor=a, stretch=(c == "tag"))
         bvsb = ttk.Scrollbar(bw, orient="vertical", command=bt.yview)
@@ -677,7 +681,7 @@ class GrabberGUI:
         self._bulk_rows = {}
         for i, tag in enumerate(tags):
             self.bulktree.insert("", "end", iid=str(i),
-                                 values=(SYM["queued"], tag, route_letter(tag), ""))
+                                 values=(SYM["queued"], tag, route_letter(tag), "", ""))
             self._bulk_rows[tag] = i
         self.bulk_bar.configure(maximum=len(tags), value=0)
         self.btn_bulk.configure(state="disabled")
@@ -695,7 +699,9 @@ class GrabberGUI:
         def prog(ev):
             t = ev.get("type")
             if t == "tag_start":
-                self.events.put(("bulk_tstart", ev["tag"]))
+                self.events.put(("bulk_tstart", ev["tag"], ev.get("count", 0)))
+            elif t == "tag_progress":
+                self.events.put(("bulk_tprog", ev["tag"], ev["done"], ev["total"], ev["added"]))
             elif t == "tag_done":
                 self.events.put(("bulk_tdone", ev["tag"], ev.get("added", 0), ev.get("error")))
             elif t == "tag_error":
@@ -858,6 +864,7 @@ class GrabberGUI:
                 data[name] = {k: v for k, v in vals.items() if v}
         self.creds = data
         ok = credentials.save(data)
+        self._refresh_site_cfg()  # pick up edited threads/delay
         self._save_settings()  # also persist per-site threads/delay
         if not silent:
             if ok:
@@ -1073,18 +1080,28 @@ class GrabberGUI:
         self.var_dl_status.set("очередь пуста")
         queuestore.clear()
 
+    def _refresh_site_cfg(self):
+        """Read per-site (concurrency, delay) from the Tk vars into a plain dict.
+
+        Must run on the Tk thread. Workers read the cached dict — reading Tk
+        variables from a background thread silently kills the worker.
+        """
+        cache = {}
+        for name, v in getattr(self, "site_opt_vars", {}).items():
+            try:
+                conc = max(1, int(v["concurrency"].get()))
+            except Exception:
+                conc = DEF_CONC
+            try:
+                delay = max(0.0, float(v["delay"].get()))
+            except Exception:
+                delay = DEF_DELAY
+            cache[name] = (conc, delay)
+        self._site_cfg_cache = cache
+
     def _site_opts(self, name):
-        """Per-site (concurrency, delay) from the logins tab, with defaults."""
-        v = getattr(self, "site_opt_vars", {}).get(name, {})
-        try:
-            conc = max(1, int(v["concurrency"].get())) if v else DEF_CONC
-        except Exception:
-            conc = DEF_CONC
-        try:
-            delay = max(0.0, float(v["delay"].get())) if v else DEF_DELAY
-        except Exception:
-            delay = DEF_DELAY
-        return conc, delay
+        """Per-site (concurrency, delay); thread-safe (reads a cached dict)."""
+        return getattr(self, "_site_cfg_cache", {}).get(name, (DEF_CONC, DEF_DELAY))
 
     def _start_downloads(self):
         if self.dl_worker and self.dl_worker.is_alive():
@@ -1232,6 +1249,11 @@ class GrabberGUI:
                 self.var_dl_speed.set(f"{_human(speed)}/с · ETA {_fmt_eta(eta)}")
             elif not running:
                 self.var_dl_speed.set("")
+        # periodic queue autosave so a crash mid-download loses little progress
+        if self.dl_worker and self.dl_worker.is_alive():
+            if now - getattr(self, "_last_qsave", 0) > 30:
+                self._last_qsave = now
+                self._save_queue()
         try:
             self.root.after(1000, self._tick_speed)
         except tk.TclError:
@@ -1396,8 +1418,15 @@ class GrabberGUI:
             i = self._bulk_rows.get(ev[1])
             if i is not None:
                 self.bulktree.set(str(i), "st", SYM["downloading"])
-                self.bulktree.set(str(i), "added", "качаю…")
+                self.bulktree.set(str(i), "prog", f"0% (0/{ev[2]})")
             self.var_bulk_status.set(f"{self._bulk_done}/{self._bulk_total} — {ev[1]}")
+        elif kind == "bulk_tprog":
+            i = self._bulk_rows.get(ev[1])
+            if i is not None:
+                done, total, added = ev[2], ev[3], ev[4]
+                pct = int(done / max(total, 1) * 100)
+                self.bulktree.set(str(i), "prog", f"{pct}% ({done}/{total})")
+                self.bulktree.set(str(i), "added", f"+{added}")
         elif kind == "bulk_tdone":
             tag, added, err = ev[1], ev[2], ev[3]
             self._bulk_done += 1
@@ -1410,6 +1439,7 @@ class GrabberGUI:
                     self.bulktree.item(str(i), tags=("fail",))
                 else:
                     self.bulktree.set(str(i), "st", SYM["done"])
+                    self.bulktree.set(str(i), "prog", "100%")
                     self.bulktree.set(str(i), "added", f"+{added} новых" if added else "0 (всё есть)")
                     self.bulktree.item(str(i), tags=("done",))
             pct = int(self._bulk_done / max(self._bulk_total, 1) * 100)
