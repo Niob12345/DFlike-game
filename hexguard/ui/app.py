@@ -243,6 +243,8 @@ class BattleScene:
             elif ev.key == pygame.K_t:
                 self.app.settings["tilt"] = \
                     not self.app.settings.get("tilt", True)
+                from ..settings import save_settings
+                save_settings(self.app.settings)
                 self.relayout()
             elif ev.key == pygame.K_q:
                 self._exit_back()
@@ -401,6 +403,21 @@ class BattleScene:
         for e in sorted(self.game.enemies, key=lambda en: en.y):
             gx, gy = self.px_raw(e.x, e.y)
             er = self.hex * (0.48 if e.edef.life_cost > 1 else 0.34)
+            invis = e.has_flag("invisible") and e.blocked_by is None
+            if any(ab.get("type") == "aura" for ab in e.edef.abilities):
+                pygame.draw.circle(surf, (205, 150, 255),
+                                   (int(gx), int(gy)), int(er + 5), 2)
+            if invis:
+                # невидимка: полупрозрачный призрачный силуэт
+                gs = pygame.Surface((int(er * 2.4), int(er * 2.4)),
+                                    pygame.SRCALPHA)
+                pygame.draw.circle(gs, (200, 220, 255, 80),
+                                   (int(er * 1.2), int(er * 1.2)), int(er))
+                pygame.draw.circle(gs, (220, 235, 255, 140),
+                                   (int(er * 1.2), int(er * 1.2)), int(er), 2)
+                surf.blit(gs, (gx - er * 1.2, gy - er * 1.2))
+                self._bar(surf, gx, gy + er + 3, e.hp / e.max_hp, theme.HP_EN)
+                continue
             if e.edef.flying:
                 # тень на земле + приподнятый силуэт
                 sh = pygame.Surface((int(er * 2.2), int(er * 1.1)),
@@ -421,6 +438,9 @@ class BattleScene:
                 draw_text(surf, "!", int(er * 1.4), (gx, bar_y - er * 2 - 12),
                           theme.ACCENT, bold=True, center=True)
             self._bar(surf, gx, bar_y, e.hp / e.max_hp, theme.HP_EN)
+            if e.shield_hp > 0:
+                self._bar(surf, gx, bar_y + 5, e.shield_hp / e.max_shield,
+                          (150, 210, 255))
 
     def _bar(self, surf, cx, cy, frac, color, w=None):
         w = w or self.hex * 0.9
@@ -653,6 +673,8 @@ class MenuScene:
 
         def toggle_view():
             app.settings["tilt"] = not app.settings.get("tilt", True)
+            from ..settings import save_settings
+            save_settings(app.settings)
             self.relayout()
         tilt = app.settings.get("tilt", True)
         self.buttons.append(Button(
@@ -691,7 +713,8 @@ class App:
     def __init__(self, mods_dir=None):
         pygame.init()
         pygame.display.set_caption("HexGuard")
-        self.settings = {"tilt": True}
+        from ..settings import load_settings
+        self.settings = load_settings()
         info = pygame.display.Info()
         w = min(1720, max(1100, info.current_w - 120))
         h = min(1000, max(720, info.current_h - 140))

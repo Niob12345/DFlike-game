@@ -45,11 +45,14 @@ jobs:
           path: HexGuard-windows-x64.zip
           if-no-files-found: error
 
-      - name: Publish release (tags only)
-        if: github.ref_type == 'tag'
+      - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: HexGuard ${{ github.ref_name }}
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'hexguard-latest' }}
+          name: HexGuard ${{ github.ref_type == 'tag' && github.ref_name || '(последняя сборка)' }}
           files: HexGuard-windows-x64.zip
-          generate_release_notes: true
+          prerelease: ${{ github.ref_type != 'tag' }}
+          generate_release_notes: false
+          body: |
+            Автоматическая сборка HexGuard для Windows x64.
+            Скачайте zip, распакуйте и запустите HexGuard.exe — Python не нужен.

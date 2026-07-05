@@ -163,6 +163,17 @@ class Enemy(Unit):
         super().__init__(edef.hp)
         self.edef = edef
         self.route = route
+        # особые способности
+        self.shield_hp = 0.0
+        self.max_shield = 0.0
+        for ab in edef.abilities:
+            if ab.get("type") == "shield":
+                self.shield_hp = self.max_shield = float(ab.get("hp", 500))
+            elif ab.get("type") == "invisible":
+                from .effects import StatusEffect
+                self.add_effect(StatusEffect(
+                    name="Невидимость", duration=float("inf"),
+                    modifiers={"invisible": True}, tag="innate_invis"))
         # позиция — в пиксельном пространстве с size=1 (для плавного движения)
         self.route_px = [axial_to_pixel(h, 1.0) for h in route]
         self.seg = 0                      # индекс текущего отрезка маршрута

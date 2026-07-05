@@ -155,6 +155,12 @@ class Game:
             dmg = amount * max(0.05, 1.0 - target.res / 100.0)
         else:
             dmg = amount
+        # щит врага поглощает урон до пробития
+        shield = getattr(target, "shield_hp", 0.0)
+        if shield > 0:
+            absorbed = min(shield, dmg)
+            target.shield_hp = shield - absorbed
+            dmg -= absorbed
         target.hp -= dmg
         if isinstance(source, Operator):
             source.total_damage += dmg
@@ -262,8 +268,10 @@ class Game:
 
     def _pick_target(self, op: Operator) -> Enemy | None:
         tiles = set(op.range_tiles())
+        # невидимку видит только тот, кто её блокирует
         cands = [e for e in self.enemies
-                 if e.alive and e.tile in tiles and not e.has_flag("invisible")]
+                 if e.alive and e.tile in tiles
+                 and (not e.has_flag("invisible") or e.blocked_by is op)]
         if not cands:
             return None
         anti_air = op.odef.traits.get("anti_air_priority", False)
@@ -303,6 +311,8 @@ class Game:
         for ab in e.edef.abilities:
             if ab.get("type") == "regen":
                 self.heal(None, e, ab.get("hps", 10) * dt)
+            elif ab.get("type") == "aura":
+                self._apply_aura(e, ab)
         if e.stunned:
             return
         e.attack_cd -= dt
@@ -356,6 +366,24 @@ class Game:
             if bonus:
                 self.gain_dp(bonus if isinstance(bonus, (int, float)) else 1)
         self.events.emit("enemy_killed", self, e, killer)
+
+    def _apply_aura(self, carrier: Enemy, ab: dict) -> None:
+        """Аура: усиливает других врагов в радиусе, пока носитель жив.
+
+        Эффект короткоживущий и обновляется каждый тик — выходя из радиуса
+        (или после смерти носителя) враг быстро теряет бафф.
+        """
+        radius = int(ab.get("radius", 2))
+        stat = ab.get("stat", "atk_mult")
+        amount = ab.get("amount", 1.3)
+        tag = f"aura:{carrier.uid}:{stat}"
+        for other in self.enemies:
+            if other is carrier or not other.alive:
+                continue
+            if hex_distance(carrier.tile, other.tile) <= radius:
+                other.add_effect(StatusEffect(
+                    name="Аура", duration=0.35, modifiers={stat: amount},
+                    tag=tag, source_id=carrier.uid))
 
     def _death_spawn(self, parent: Enemy, ab: dict) -> None:
         """Особая способность: при смерти выпускает других врагов

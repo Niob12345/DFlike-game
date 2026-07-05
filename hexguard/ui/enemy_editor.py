@@ -28,9 +28,12 @@ class EnemyEditorScene:
         self.app = app
         self.current_id: str | None = None
         self.rec: dict = dict(DEFAULT_REC)
-        self.flags = {"flying": False, "regen": False, "split": False}
+        self.flags = {"flying": False, "regen": False, "split": False,
+                      "shield": False, "invisible": False, "aura": False}
         self.extra = {"regen_hps": 20, "split_enemy": "slime",
-                      "split_count": 2}
+                      "split_count": 2, "shield_hp": 800,
+                      "aura_stat": "atk_mult", "aura_mult": 130,
+                      "aura_radius": 2}
         self.msg = ""
         self.widgets = []
         self.buttons = []
@@ -62,7 +65,8 @@ class EnemyEditorScene:
             "reward_dp": ed.reward_dp, "tier": ed.tier,
             "wave_cost": ed.wave_cost,
         }
-        self.flags = {"flying": ed.flying, "regen": False, "split": False}
+        self.flags = {"flying": ed.flying, "regen": False, "split": False,
+                      "shield": False, "invisible": False, "aura": False}
         for ab in ed.abilities:
             if ab.get("type") == "regen":
                 self.flags["regen"] = True
@@ -71,6 +75,16 @@ class EnemyEditorScene:
                 self.flags["split"] = True
                 self.extra["split_enemy"] = ab.get("enemy", "slime")
                 self.extra["split_count"] = ab.get("count", 2)
+            elif ab.get("type") == "shield":
+                self.flags["shield"] = True
+                self.extra["shield_hp"] = ab.get("hp", 800)
+            elif ab.get("type") == "invisible":
+                self.flags["invisible"] = True
+            elif ab.get("type") == "aura":
+                self.flags["aura"] = True
+                self.extra["aura_stat"] = ab.get("stat", "atk_mult")
+                self.extra["aura_mult"] = int(ab.get("amount", 1.3) * 100)
+                self.extra["aura_radius"] = ab.get("radius", 2)
         self._rebuild_widgets()
         self.msg = ""
 
@@ -93,6 +107,16 @@ class EnemyEditorScene:
             abilities.append({"type": "death_spawn",
                               "enemy": self.extra["split_enemy"],
                               "count": int(self.extra["split_count"])})
+        if self.flags["shield"]:
+            abilities.append({"type": "shield",
+                              "hp": int(self.extra["shield_hp"])})
+        if self.flags["invisible"]:
+            abilities.append({"type": "invisible"})
+        if self.flags["aura"]:
+            abilities.append({"type": "aura",
+                              "stat": self.extra["aura_stat"],
+                              "amount": self.extra["aura_mult"] / 100,
+                              "radius": int(self.extra["aura_radius"])})
         rec["abilities"] = abilities
         rec["description"] = "Создан в редакторе врагов."
         return rec
@@ -192,12 +216,30 @@ class EnemyEditorScene:
                    self.extra, "split_enemy", enemy_ids, enemy_labels),
             Stepper((fx + 340, y + rh * 13 + 8, fw - 340, 24), "x",
                     self.extra, "split_count", 1, 1, 6),
-            Stepper((fx, y + rh * 14 + 12, fw // 2 - 6, 26),
+            Check((fx, y + rh * 14 + 10, 160, 24), "Щит (поглощение)",
+                  self.flags, "shield"),
+            Stepper((fx + 200, y + rh * 14 + 10, fw - 200, 24), "HP щита",
+                    self.extra, "shield_hp", 100, 100, 20000),
+            Check((fx, y + rh * 15 + 12, fw, 24),
+                  "Невидимость (виден только блокирующему)",
+                  self.flags, "invisible"),
+            Check((fx, y + rh * 16 + 14, 100, 24), "Аура",
+                  self.flags, "aura"),
+            Cycler((fx + 104, y + rh * 16 + 14, 150, 24), "",
+                   self.extra, "aura_stat",
+                   ["atk_mult", "def_mult", "speed_mult"],
+                   {"atk_mult": "атака x", "def_mult": "защита x",
+                    "speed_mult": "скорость x"}),
+            Stepper((fx + 262, y + rh * 16 + 14, 108, 24), "%",
+                    self.extra, "aura_mult", 10, 50, 300),
+            Stepper((fx + 376, y + rh * 16 + 14, fw - 376, 24), "R",
+                    self.extra, "aura_radius", 1, 1, 5),
+            Stepper((fx, y + rh * 17 + 18, fw // 2 - 6, 26),
                     "Ур. автоволн (0—нет)", self.rec, "tier", 1, 0, 5),
-            Stepper((fx + fw // 2 + 6, y + rh * 14 + 12, fw // 2 - 6, 26),
+            Stepper((fx + fw // 2 + 6, y + rh * 17 + 18, fw // 2 - 6, 26),
                     "Цена в волне", self.rec, "wave_cost", 1, 1, 30),
         ]
-        by = y + rh * 16 + 16
+        by = y + rh * 19 + 20
         bw2 = (fw - 10) // 2
         self.buttons = [
             Button((fx, by, bw2, 38), "Сохранить", self._save, (52, 86, 60)),
@@ -270,6 +312,14 @@ class EnemyEditorScene:
             name = self.app.content.enemies.get(self.extra["split_enemy"])
             rows.append(f"При смерти: {name.name if name else '?'} "
                         f"x{int(self.extra['split_count'])}")
+        if self.flags["shield"]:
+            rows.append(f"Щит на {int(self.extra['shield_hp'])} урона")
+        if self.flags["invisible"]:
+            rows.append("Невидим, пока не заблокирован")
+        if self.flags["aura"]:
+            rows.append(f"Аура R{int(self.extra['aura_radius'])}: "
+                        f"{self.extra['aura_stat']} "
+                        f"{int(self.extra['aura_mult'])}%")
         if r["tier"]:
             rows.append(f"В автоволнах: уровень {int(r['tier'])}, "
                         f"цена {int(r['wave_cost'])}")
