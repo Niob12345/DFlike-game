@@ -1,0 +1,52 @@
+{
+  "id": "m03",
+  "name": "Осада",
+  "description": "Длинный серпантин перед крепостью. В конце — Голем-разрушитель.",
+  "layout": [
+    "###############",
+    "#1...........##",
+    "####H##HO###.##",
+    "#............2#",
+    "#.##H##H#######",
+    "#..........B###",
+    "######H###H####",
+    "###############"
+  ],
+  "initial_dp": 15,
+  "dp_regen": 1.0,
+  "life": 5,
+  "max_deployed": 9,
+  "waves": [
+    {"delay": 4, "spawns": [
+      {"enemy": "soldier", "count": 3, "interval": 3.0, "spawn": "1"},
+      {"enemy": "slime", "count": 4, "interval": 2.0, "spawn": "1", "delay": 2}
+    ]},
+    {"delay": 9, "spawns": [
+      {"enemy": "hound", "count": 4, "interval": 1.6, "spawn": "1"},
+      {"enemy": "imp_caster", "count": 2, "interval": 4.0, "spawn": "1", "delay": 6},
+      {"enemy": "courier", "count": 1, "spawn": "1", "delay": 10}
+    ]},
+    {"delay": 10, "spawns": [
+      {"enemy": "shieldman", "count": 2, "interval": 5.0, "spawn": "1"},
+      {"enemy": "soldier", "count": 5, "interval": 2.6, "spawn": "1", "delay": 3},
+      {"enemy": "drone", "count": 3, "interval": 3.0, "spawn": "1", "route": [[6, 3]], "delay": 8}
+    ]},
+    {"delay": 11, "spawns": [
+      {"enemy": "hound", "count": 4, "interval": 1.6, "spawn": "2"},
+      {"enemy": "soldier", "count": 3, "interval": 3.0, "spawn": "2", "delay": 6},
+      {"enemy": "berserker", "count": 1, "spawn": "1", "delay": 5}
+    ]},
+    {"delay": 13, "spawns": [
+      {"enemy": "heavy_drone", "count": 2, "interval": 6.0, "spawn": "1", "route": [[6, 3]]},
+      {"enemy": "shieldman", "count": 2, "interval": 5.0, "spawn": "2", "delay": 3},
+      {"enemy": "imp_caster", "count": 3, "interval": 4.0, "spawn": "1", "delay": 6},
+      {"enemy": "courier", "count": 2, "interval": 3.0, "spawn": "2", "delay": 18}
+    ]},
+    {"delay": 16, "spawns": [
+      {"enemy": "boss_golem", "count": 1, "spawn": "1"},
+      {"enemy": "soldier", "count": 4, "interval": 4.0, "spawn": "2", "delay": 10},
+      {"enemy": "drone", "count": 3, "interval": 4.0, "spawn": "1", "route": [[6, 3]], "delay": 20},
+      {"enemy": "berserker", "count": 1, "spawn": "2", "delay": 32}
+    ]}
+  ]
+}

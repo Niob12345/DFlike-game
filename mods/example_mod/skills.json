@@ -1,0 +1,9 @@
+{
+  "chain_lightning": {
+    "name": "Цепная молния",
+    "description": "Молния бьёт ближайшего к базе врага в зоне действия и перескакивает до 4 раз (урон 180%, затухание 25%).",
+    "sp_cost": 24, "trigger": "manual", "sp_regen": "time", "initial_sp": 10,
+    "duration": 0,
+    "effects": [{"type": "chain_lightning", "mult": 1.8, "jumps": 4, "falloff": 0.75}]
+  }
+}

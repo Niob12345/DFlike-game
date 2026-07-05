@@ -1,0 +1,8 @@
+{
+  "shadow_thief": {
+    "name": "Теневой вор",
+    "description": "Модовый враг: быстрый, с высоким сопротивлением магии.",
+    "hp": 800, "atk": 220, "def": 100, "res": 60,
+    "speed": 0.85, "attack_interval": 1.3, "reward_dp": 2
+  }
+}

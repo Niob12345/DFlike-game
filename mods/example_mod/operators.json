@@ -1,0 +1,14 @@
+{
+  "caster_grom": {
+    "name": "Гром", "class": "caster", "rarity": 5,
+    "description": "Модовый оператор: цепная молния перескакивает между врагами.",
+    "cost": 18, "block": 0, "position": "ranged",
+    "hp": 1300, "atk": 480, "def": 120, "res": 20,
+    "attack_interval": 1.7, "redeploy_time": 55,
+    "damage_type": "arts",
+    "range": [[1, 0], [1, -1], [0, 1],
+              [2, -2], [2, -1], [2, 0], [1, 1], [0, 2]],
+    "skill": "chain_lightning",
+    "traits": {}
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "id": "m02",
+  "name": "Развилка",
+  "description": "Две колонны врага сходятся к базе. Придётся делить силы.",
+  "layout": [
+    "#############",
+    "#1.........##",
+    "####H###H#.##",
+    "#B.........##",
+    "##H#####H#.##",
+    "#2.........##",
+    "###H###H#####",
+    "#############"
+  ],
+  "initial_dp": 15,
+  "dp_regen": 1.0,
+  "life": 3,
+  "max_deployed": 8,
+  "waves": [
+    {"delay": 4, "spawns": [
+      {"enemy": "slime", "count": 3, "interval": 2.5, "spawn": "1"},
+      {"enemy": "slime", "count": 3, "interval": 2.5, "spawn": "2", "delay": 2}
+    ]},
+    {"delay": 9, "spawns": [
+      {"enemy": "soldier", "count": 3, "interval": 3.0, "spawn": "1"},
+      {"enemy": "hound", "count": 3, "interval": 1.6, "spawn": "2", "delay": 5},
+      {"enemy": "courier", "count": 1, "spawn": "1", "delay": 12}
+    ]},
+    {"delay": 10, "spawns": [
+      {"enemy": "shieldman", "count": 2, "interval": 6.0, "spawn": "1"},
+      {"enemy": "soldier", "count": 4, "interval": 2.6, "spawn": "2", "delay": 2},
+      {"enemy": "imp_caster", "count": 2, "interval": 4.0, "spawn": "1", "delay": 8}
+    ]},
+    {"delay": 11, "spawns": [
+      {"enemy": "drone", "count": 4, "interval": 3.0, "spawn": "1", "route": [[10, 3]]},
+      {"enemy": "berserker", "count": 1, "spawn": "2", "delay": 6},
+      {"enemy": "soldier", "count": 4, "interval": 2.6, "spawn": "1", "delay": 3}
+    ]},
+    {"delay": 13, "spawns": [
+      {"enemy": "berserker", "count": 1, "spawn": "1"},
+      {"enemy": "shieldman", "count": 2, "interval": 6.0, "spawn": "2", "delay": 3},
+      {"enemy": "imp_caster", "count": 2, "interval": 4.0, "spawn": "2", "delay": 8},
+      {"enemy": "hound", "count": 5, "interval": 1.5, "spawn": "1", "delay": 12},
+      {"enemy": "courier", "count": 2, "interval": 3.0, "spawn": "2", "delay": 17}
+    ]}
+  ]
+}

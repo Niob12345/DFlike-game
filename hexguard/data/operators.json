@@ -1,0 +1,110 @@
+{
+  "vanguard_verny": {
+    "name": "Верный", "class": "vanguard", "rarity": 3,
+    "description": "Авангард. Генерирует DP навыком и добивает слабых врагов (+1 DP за убийство).",
+    "cost": 8, "block": 2, "position": "melee",
+    "hp": 1450, "atk": 320, "def": 230, "res": 0,
+    "attack_interval": 1.05, "redeploy_time": 40,
+    "range": [[0, 0], [1, 0]],
+    "skill": "battle_order",
+    "traits": {"dp_on_kill": 1}
+  },
+  "guard_rjev": {
+    "name": "Ржев", "class": "guard", "rarity": 4,
+    "description": "Страж широкого фронта: бьёт по дуге перед собой, держит двоих.",
+    "cost": 14, "block": 2, "position": "melee",
+    "hp": 2350, "atk": 480, "def": 330, "res": 0,
+    "attack_interval": 1.2, "redeploy_time": 50,
+    "range": [[0, 0], [1, 0], [1, -1], [0, 1]],
+    "skill": "power_strike",
+    "traits": {}
+  },
+  "guard_lezvie": {
+    "name": "Лезвие", "class": "guard", "rarity": 4,
+    "description": "Дуэлянтка: блокирует одного, но навык превращает её в мясорубку.",
+    "cost": 12, "block": 1, "position": "melee",
+    "hp": 1900, "atk": 560, "def": 260, "res": 0,
+    "attack_interval": 1.0, "redeploy_time": 45,
+    "range": [[0, 0], [1, 0]],
+    "skill": "duelist_flurry",
+    "traits": {}
+  },
+  "defender_bastion": {
+    "name": "Бастион", "class": "defender", "rarity": 4,
+    "description": "Живая стена: блокирует троих, навык делает почти неуязвимым.",
+    "cost": 17, "block": 3, "position": "melee",
+    "hp": 3400, "atk": 270, "def": 560, "res": 10,
+    "attack_interval": 1.5, "redeploy_time": 55,
+    "range": [[0, 0], [1, 0]],
+    "skill": "fortress",
+    "traits": {}
+  },
+  "sniper_strizh": {
+    "name": "Стриж", "class": "sniper", "rarity": 3,
+    "description": "Снайпер ПВО: в первую очередь сбивает летающих.",
+    "cost": 11, "block": 0, "position": "ranged",
+    "hp": 1150, "atk": 390, "def": 130, "res": 0,
+    "attack_interval": 1.0, "redeploy_time": 45,
+    "range": [[1, 0], [1, -1], [0, 1],
+              [2, -2], [2, -1], [2, 0], [1, 1], [0, 2],
+              [3, -2], [3, -1], [3, 0], [2, 1], [1, 2]],
+    "skill": "rapid_fire",
+    "traits": {"anti_air_priority": true}
+  },
+  "sniper_molot": {
+    "name": "Молот", "class": "sniper", "rarity": 4,
+    "description": "Тяжёлый арбалет: медленно, но пробивает любую броню.",
+    "cost": 17, "block": 0, "position": "ranged",
+    "hp": 1250, "atk": 740, "def": 140, "res": 0,
+    "attack_interval": 2.4, "redeploy_time": 50,
+    "range": [[1, 0], [1, -1], [0, 1],
+              [2, -2], [2, -1], [2, 0], [1, 1], [0, 2],
+              [3, -2], [3, -1], [3, 0], [2, 1], [1, 2]],
+    "skill": "snipe",
+    "traits": {}
+  },
+  "caster_iskra": {
+    "name": "Искра", "class": "caster", "rarity": 4,
+    "description": "Боевой маг: магический урон игнорирует броню.",
+    "cost": 15, "block": 0, "position": "ranged",
+    "hp": 1200, "atk": 530, "def": 110, "res": 15,
+    "attack_interval": 1.6, "redeploy_time": 50,
+    "damage_type": "arts",
+    "range": [[1, 0], [1, -1], [0, 1],
+              [2, -2], [2, -1], [2, 0], [1, 1], [0, 2]],
+    "skill": "arcane_burst",
+    "traits": {}
+  },
+  "medic_militsa": {
+    "name": "Милица", "class": "medic", "rarity": 3,
+    "description": "Полевой медик: лечит самого раненого союзника в зоне действия.",
+    "cost": 10, "block": 0, "position": "ranged",
+    "hp": 1100, "atk": 360, "def": 110, "res": 0,
+    "attack_interval": 1.15, "redeploy_time": 45,
+    "range": [[0, 0], [1, 0], [1, -1], [0, 1],
+              [2, -2], [2, -1], [2, 0], [1, 1], [0, 2]],
+    "skill": "healing_wave",
+    "traits": {"heal_ally": true}
+  },
+  "supporter_tkachiha": {
+    "name": "Ткачиха", "class": "supporter", "rarity": 4,
+    "description": "Замедляет врагов каждым попаданием; бьёт вокруг себя.",
+    "cost": 12, "block": 0, "position": "ranged",
+    "hp": 1150, "atk": 310, "def": 120, "res": 20,
+    "attack_interval": 1.7, "redeploy_time": 50,
+    "damage_type": "arts",
+    "range_radius": 2,
+    "skill": "time_snare",
+    "traits": {"slow_on_hit": {"mult": 0.5, "duration": 1.4}}
+  },
+  "specialist_ten": {
+    "name": "Тень", "class": "specialist", "rarity": 4,
+    "description": "Быстрое развёртывание: дешёвый, смертоносный, возвращается почти сразу.",
+    "cost": 9, "block": 1, "position": "melee",
+    "hp": 1650, "atk": 520, "def": 250, "res": 0,
+    "attack_interval": 0.95, "redeploy_time": 16,
+    "range": [[0, 0], [1, 0], [1, -1], [0, 1]],
+    "skill": "duelist_flurry",
+    "traits": {}
+  }
+}

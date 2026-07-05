@@ -1,0 +1,37 @@
+{
+  "id": "m01",
+  "name": "Перевал",
+  "description": "Учебная операция: одна дорога, изгиб вокруг скалы. Держите линию.",
+  "layout": [
+    "###########",
+    "#1........#",
+    "#####H###.#",
+    "#B........#",
+    "##H###H####",
+    "###########"
+  ],
+  "initial_dp": 12,
+  "dp_regen": 1.0,
+  "life": 3,
+  "max_deployed": 6,
+  "waves": [
+    {"delay": 4, "spawns": [
+      {"enemy": "slime", "count": 4, "interval": 2.5, "spawn": "1"}
+    ]},
+    {"delay": 9, "spawns": [
+      {"enemy": "soldier", "count": 3, "interval": 3.0, "spawn": "1"},
+      {"enemy": "slime", "count": 3, "interval": 2.0, "spawn": "1", "delay": 5}
+    ]},
+    {"delay": 10, "spawns": [
+      {"enemy": "hound", "count": 4, "interval": 1.6, "spawn": "1"},
+      {"enemy": "soldier", "count": 2, "interval": 3.0, "spawn": "1", "delay": 6},
+      {"enemy": "shieldman", "count": 1, "spawn": "1", "delay": 11}
+    ]},
+    {"delay": 12, "spawns": [
+      {"enemy": "drone", "count": 3, "interval": 3.5, "spawn": "1", "route": [[9, 2]]},
+      {"enemy": "soldier", "count": 4, "interval": 2.6, "spawn": "1", "delay": 4},
+      {"enemy": "courier", "count": 1, "spawn": "1", "delay": 10},
+      {"enemy": "berserker", "count": 1, "spawn": "1", "delay": 16}
+    ]}
+  ]
+}

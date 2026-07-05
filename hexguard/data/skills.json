@@ -1,0 +1,71 @@
+{
+  "battle_order": {
+    "name": "Боевой приказ",
+    "description": "Мгновенно даёт 7 DP.",
+    "sp_cost": 14, "trigger": "manual", "sp_regen": "time", "initial_sp": 6,
+    "duration": 0,
+    "effects": [{"type": "gain_dp", "amount": 7}]
+  },
+  "power_strike": {
+    "name": "Мощный удар",
+    "description": "Атака +70% на 12 секунд.",
+    "sp_cost": 20, "trigger": "auto", "sp_regen": "time",
+    "duration": 12,
+    "effects": [{"type": "buff_self", "stat": "atk_mult", "amount": 1.7}]
+  },
+  "duelist_flurry": {
+    "name": "Шквал клинков",
+    "description": "Атака +80% и скорость атаки +50% на 8 секунд.",
+    "sp_cost": 9, "trigger": "auto", "sp_regen": "attack",
+    "duration": 8,
+    "effects": [
+      {"type": "buff_self", "stat": "atk_mult", "amount": 1.8},
+      {"type": "buff_self", "stat": "aspd_mult", "amount": 1.5}
+    ]
+  },
+  "fortress": {
+    "name": "Крепость",
+    "description": "Защита +150% и восстановление 30% HP.",
+    "sp_cost": 24, "trigger": "manual", "sp_regen": "time", "initial_sp": 10,
+    "duration": 14,
+    "effects": [
+      {"type": "buff_self", "stat": "def_mult", "amount": 2.5},
+      {"type": "heal_self", "fraction": 0.3}
+    ]
+  },
+  "rapid_fire": {
+    "name": "Беглый огонь",
+    "description": "Скорость атаки +100% на 10 секунд.",
+    "sp_cost": 25, "trigger": "auto", "sp_regen": "time",
+    "duration": 10,
+    "effects": [{"type": "buff_self", "stat": "aspd_mult", "amount": 2.0}]
+  },
+  "snipe": {
+    "name": "Прицельный выстрел",
+    "description": "Атака +120% на 8 секунд.",
+    "sp_cost": 22, "trigger": "manual", "sp_regen": "time", "initial_sp": 8,
+    "duration": 8,
+    "effects": [{"type": "buff_self", "stat": "atk_mult", "amount": 2.2}]
+  },
+  "arcane_burst": {
+    "name": "Волна разрушения",
+    "description": "Магический взрыв: 200% атаки по всем врагам в зоне действия.",
+    "sp_cost": 28, "trigger": "manual", "sp_regen": "time", "initial_sp": 10,
+    "duration": 0,
+    "effects": [{"type": "aoe_damage", "mult": 2.0, "dtype": "arts"}]
+  },
+  "healing_wave": {
+    "name": "Волна исцеления",
+    "description": "Мгновенно лечит самого раненого союзника на 300% атаки.",
+    "sp_cost": 18, "trigger": "manual", "sp_regen": "time", "initial_sp": 6,
+    "duration": 0,
+    "effects": [{"type": "heal_burst", "mult": 3.0}]
+  },
+  "time_snare": {
+    "name": "Силки времени",
+    "description": "Оглушает всех врагов в зоне действия на 2.5 секунды.",
+    "sp_cost": 25, "trigger": "manual", "sp_regen": "time", "initial_sp": 5,
+    "duration": 0,
+    "effects": [{"type": "stun_in_range", "duration": 2.5}]
+  }
+}
