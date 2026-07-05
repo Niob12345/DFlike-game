@@ -36,12 +36,8 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path dist/Grabber.exe -DestinationPath Grabber-windows-x64.zip -Force
 
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Grabber-windows-x64
-          path: Grabber-windows-x64.zip
-          if-no-files-found: error
+      # (Artifact upload removed — the dist-build branch below is how we ship,
+      # and Actions artifact storage quota was blocking the pipeline.)
 
       - name: Publish build to dist branch
         shell: bash
