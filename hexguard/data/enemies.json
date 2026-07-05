@@ -1,56 +1,160 @@
 {
   "slime": {
-    "name": "Слизень", "description": "Медленная безобидная масса. Почти.",
-    "hp": 620, "atk": 150, "def": 60, "res": 0,
-    "speed": 0.42, "attack_interval": 1.7
+    "name": "Слизень",
+    "description": "Медленная безобидная масса. Почти.",
+    "hp": 620,
+    "atk": 150,
+    "def": 60,
+    "res": 0,
+    "speed": 0.42,
+    "attack_interval": 1.7,
+    "tier": 1,
+    "wave_cost": 1
   },
   "soldier": {
-    "name": "Рубака", "description": "Рядовой пехотинец вторжения.",
-    "hp": 1300, "atk": 280, "def": 160, "res": 0,
-    "speed": 0.5, "attack_interval": 1.4
+    "name": "Рубака",
+    "description": "Рядовой пехотинец вторжения.",
+    "hp": 1300,
+    "atk": 280,
+    "def": 160,
+    "res": 0,
+    "speed": 0.5,
+    "attack_interval": 1.4,
+    "tier": 2,
+    "wave_cost": 2
   },
   "shieldman": {
-    "name": "Щитоносец", "description": "Тяжёлая броня: физический урон почти не берёт.",
-    "hp": 2800, "atk": 240, "def": 520, "res": 10,
-    "speed": 0.3, "attack_interval": 1.8
+    "name": "Щитоносец",
+    "description": "Тяжёлая броня: физический урон почти не берёт.",
+    "hp": 2800,
+    "atk": 240,
+    "def": 520,
+    "res": 10,
+    "speed": 0.3,
+    "attack_interval": 1.8,
+    "tier": 3,
+    "wave_cost": 4
   },
   "hound": {
-    "name": "Гончая", "description": "Очень быстрая. Прорывается, пока вы зазевались.",
-    "hp": 520, "atk": 190, "def": 40, "res": 0,
-    "speed": 1.0, "attack_interval": 1.1
+    "name": "Гончая",
+    "description": "Очень быстрая. Прорывается, пока вы зазевались.",
+    "hp": 520,
+    "atk": 190,
+    "def": 40,
+    "res": 0,
+    "speed": 1.0,
+    "attack_interval": 1.1,
+    "tier": 1,
+    "wave_cost": 1
   },
   "imp_caster": {
-    "name": "Бес-чародей", "description": "Обстреливает операторов магией с дистанции 3.",
-    "hp": 950, "atk": 260, "def": 60, "res": 40,
-    "speed": 0.4, "attack_interval": 2.0,
-    "attack_range": 3, "damage_type": "arts"
+    "name": "Бес-чародей",
+    "description": "Обстреливает операторов магией с дистанции 3.",
+    "hp": 950,
+    "atk": 260,
+    "def": 60,
+    "res": 40,
+    "speed": 0.4,
+    "attack_interval": 2.0,
+    "attack_range": 3,
+    "damage_type": "arts",
+    "tier": 3,
+    "wave_cost": 3
   },
   "drone": {
-    "name": "Дрон", "description": "Летит напрямую над стенами. Блокировать нельзя.",
-    "hp": 720, "atk": 210, "def": 50, "res": 0,
-    "speed": 0.65, "attack_interval": 1.5, "flying": true
+    "name": "Дрон",
+    "description": "Летит напрямую над стенами. Блокировать нельзя.",
+    "hp": 720,
+    "atk": 210,
+    "def": 50,
+    "res": 0,
+    "speed": 0.65,
+    "attack_interval": 1.5,
+    "flying": true,
+    "tier": 3,
+    "wave_cost": 3
   },
   "heavy_drone": {
-    "name": "Штурмовой дрон", "description": "Бронированная машина. Отнимает 2 жизни.",
-    "hp": 1900, "atk": 340, "def": 260, "res": 20,
-    "speed": 0.45, "attack_interval": 1.8, "flying": true, "life_cost": 2
+    "name": "Штурмовой дрон",
+    "description": "Бронированная машина. Отнимает 2 жизни.",
+    "hp": 1900,
+    "atk": 340,
+    "def": 260,
+    "res": 20,
+    "speed": 0.45,
+    "attack_interval": 1.8,
+    "flying": true,
+    "life_cost": 2,
+    "tier": 4,
+    "wave_cost": 5
   },
   "berserker": {
-    "name": "Берсерк", "description": "Регенерирует. Ломает строй в одиночку.",
-    "hp": 3200, "atk": 470, "def": 210, "res": 0,
-    "speed": 0.45, "attack_interval": 1.6,
-    "abilities": [{"type": "regen", "hps": 18}]
+    "name": "Берсерк",
+    "description": "Регенерирует. Ломает строй в одиночку.",
+    "hp": 3200,
+    "atk": 470,
+    "def": 210,
+    "res": 0,
+    "speed": 0.45,
+    "attack_interval": 1.6,
+    "abilities": [
+      {
+        "type": "regen",
+        "hps": 18
+      }
+    ],
+    "tier": 4,
+    "wave_cost": 6
   },
   "courier": {
-    "name": "Вестовой", "description": "Быстрый гонец с трофеями: +4 DP за убийство.",
-    "hp": 450, "atk": 120, "def": 30, "res": 0,
-    "speed": 1.15, "attack_interval": 1.5, "reward_dp": 4
+    "name": "Вестовой",
+    "description": "Быстрый гонец с трофеями: +4 DP за убийство.",
+    "hp": 450,
+    "atk": 120,
+    "def": 30,
+    "res": 0,
+    "speed": 1.15,
+    "attack_interval": 1.5,
+    "reward_dp": 4,
+    "tier": 2,
+    "wave_cost": 1
   },
   "boss_golem": {
     "name": "Голем-разрушитель",
     "description": "Осадная машина древних. Отнимает 3 жизни. Регенерирует.",
-    "hp": 14000, "atk": 850, "def": 620, "res": 35,
-    "speed": 0.2, "attack_interval": 2.6, "life_cost": 3,
-    "abilities": [{"type": "regen", "hps": 35}]
+    "hp": 14000,
+    "atk": 850,
+    "def": 620,
+    "res": 35,
+    "speed": 0.2,
+    "attack_interval": 2.6,
+    "life_cost": 3,
+    "abilities": [
+      {
+        "type": "regen",
+        "hps": 35
+      }
+    ],
+    "tier": 5,
+    "wave_cost": 20
+  },
+  "slime_big": {
+    "name": "Большой слизень",
+    "description": "Особая способность: при гибели распадается на двух слизней.",
+    "hp": 1500,
+    "atk": 200,
+    "def": 80,
+    "res": 0,
+    "speed": 0.35,
+    "attack_interval": 1.8,
+    "tier": 2,
+    "wave_cost": 3,
+    "abilities": [
+      {
+        "type": "death_spawn",
+        "enemy": "slime",
+        "count": 2
+      }
+    ]
   }
 }

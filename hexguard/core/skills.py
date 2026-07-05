@@ -40,7 +40,11 @@ class SkillDef:
 
 
 class SkillState:
-    """Состояние навыка у конкретного развёрнутого оператора."""
+    """Состояние навыка у конкретного развёрнутого оператора.
+
+    duration в SkillDef: 0 — мгновенный, > 0 — на время,
+    -1 — бесконечный (после активации не выключается и не перезаряжается).
+    """
 
     def __init__(self, sdef: SkillDef) -> None:
         self.sdef = sdef
@@ -72,10 +76,32 @@ def register_skill_effect(name: str, fn: SkillEffectFn) -> None:
 
 def _fx_buff_self(game, op, fx) -> None:
     dur = fx.get("duration") or op.skill.sdef.duration or 1.0
+    if dur < 0:
+        dur = float("inf")           # бесконечный навык
     op.add_effect(StatusEffect(
         name=op.skill.sdef.name, duration=dur,
         modifiers={fx["stat"]: fx["amount"]}, tag=f"skill:{fx['stat']}",
     ))
+
+
+def _fx_summon(game, op, fx) -> None:
+    """Призыв юнитов в свободные подходящие гексы зоны tiles."""
+    unit = fx.get("unit", "")
+    count = max(1, int(fx.get("count", 1)))
+    duration = fx.get("duration", 0.0)
+    tiles = fx.get("tiles")
+    if tiles:
+        from .hexmath import hex_add, rotate_pattern
+        cand = [hex_add(op.tile, t)
+                for t in rotate_pattern([tuple(t) for t in tiles], op.facing)]
+    else:
+        cand = op.range_tiles()
+    placed = 0
+    for t in cand:
+        if placed >= count:
+            break
+        if game.summon(unit, t, op.facing, duration):
+            placed += 1
 
 
 def _fx_gain_dp(game, op, fx) -> None:
@@ -187,6 +213,7 @@ def _fx_zone_buff_allies(game, op, fx) -> None:
                 tag=f"allybuff:{fx.get('stat', 'atk_mult')}"))
 
 
+register_skill_effect("summon", _fx_summon)
 register_skill_effect("zone_damage", _fx_zone_damage)
 register_skill_effect("zone_heal", _fx_zone_heal)
 register_skill_effect("zone_stun", _fx_zone_stun)

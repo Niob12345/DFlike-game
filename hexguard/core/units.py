@@ -34,6 +34,7 @@ class OperatorDef:
     traits: dict = field(default_factory=dict)
     damage_type: str = "physical"
     rarity: int = 2
+    summon_only: bool = False        # не попадает в отряд: только призыв
     description: str = ""
 
     @classmethod
@@ -55,6 +56,7 @@ class OperatorDef:
             traits=d.get("traits", {}),
             damage_type=d.get("damage_type", "physical"),
             rarity=d.get("rarity", 2),
+            summon_only=d.get("summon_only", False),
             description=d.get("description", ""),
         )
 
@@ -83,6 +85,10 @@ class Operator(Unit):
         self.blocked: list["Enemy"] = []
         self.attack_cd = 0.0
         self.target: "Enemy | None" = None
+        self.total_damage = 0.0          # нанесённый урон (агро врагов)
+        self.deploy_seq = 0              # порядок развёртывания (агро)
+        self.summoned = False            # призван навыком, а не с карточки
+        self.expires_at = 0.0            # время исчезновения призыва (0 — нет)
 
     # эффективные статы с учётом баффов
     @property
@@ -129,6 +135,8 @@ class EnemyDef:
     flying: bool = False
     abilities: list[dict] = field(default_factory=list)
     reward_dp: int = 0             # DP за убийство (для «денежных» врагов)
+    tier: int = 0                  # 1-5: уровень для автоволн, 0 — не включать
+    wave_cost: int = 2             # цена в бюджете генератора волн
     description: str = ""
 
     @classmethod
@@ -144,6 +152,8 @@ class EnemyDef:
             flying=d.get("flying", False),
             abilities=d.get("abilities", []),
             reward_dp=d.get("reward_dp", 0),
+            tier=d.get("tier", 0),
+            wave_cost=d.get("wave_cost", 2),
             description=d.get("description", ""),
         )
 

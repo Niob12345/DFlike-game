@@ -59,7 +59,7 @@ class Stepper(Widget):
     """label  [-] значение [+]. ЛКМ шаг, Shift — x10, ПКМ по значению — ввод."""
 
     def __init__(self, rect, label, obj, key, step=1, mn=0, mx=9999,
-                 fmt="{:g}", scale=1.0):
+                 fmt="{:g}", scale=1.0, special=None):
         self.rect = pygame.Rect(rect)
         self.label = label
         self.obj = obj
@@ -69,6 +69,7 @@ class Stepper(Widget):
         self.mx = mx
         self.fmt = fmt
         self.scale = scale          # отображение = значение * scale
+        self.special = special or {}   # особые подписи: {-1: "∞"}
         h = self.rect.h
         vw = max(40, min(74, self.rect.w - 2 * h - 36))
         self.minus = pygame.Rect(self.rect.right - 2 * h - vw, self.rect.y, h, h)
@@ -93,8 +94,11 @@ class Stepper(Widget):
         mid = pygame.Rect(self.minus.right + 2, self.rect.y,
                           self.plus.x - self.minus.right - 4, self.rect.h)
         pygame.draw.rect(surf, (28, 30, 38), mid, border_radius=5)
-        draw_text(surf, self.fmt.format(self.value * self.scale), 15,
-                  mid.center, center=True)
+        if self.value in self.special:
+            text = self.special[self.value]
+        else:
+            text = self.fmt.format(self.value * self.scale)
+        draw_text(surf, text, 15, mid.center, center=True)
 
     def handle(self, ev):
         if ev.type != pygame.MOUSEBUTTONDOWN:

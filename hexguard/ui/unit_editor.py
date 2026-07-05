@@ -81,6 +81,7 @@ class UnitEditorScene:
             "hp": od.hp, "atk": od.atk, "def": od.defense, "res": od.res,
             "attack_interval": od.attack_interval,
             "redeploy_time": od.redeploy_time, "skill": od.skill or "",
+            "summon_only": od.summon_only,
         }
         self.traits = {
             "dp_on_kill": bool(od.traits.get("dp_on_kill")),
@@ -245,8 +246,10 @@ class UnitEditorScene:
                   self.traits, "anti_air_priority"),
             Check((fx, y + rh * 17 + 6, fw, 24), "Замедление при попадании",
                   self.traits, "slow_on_hit"),
+            Check((fx, y + rh * 18 + 6, fw, 24),
+                  "Только для призыва (не в отряде)", self.rec, "summon_only"),
         ]
-        by = y + rh * 18 + 16
+        by = y + rh * 19 + 16
         bw2 = (fw - 10) // 2
         self.buttons = [
             Button((fx, by, bw2, 38), "Сохранить", self._save, (52, 86, 60)),

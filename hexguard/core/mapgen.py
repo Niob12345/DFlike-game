@@ -7,7 +7,7 @@ import random
 from .grid import MapDef
 from .hexmath import hex_distance, neighbors, offset_to_axial
 
-# пул врагов по уровню сложности: (id, стоимость в бюджете волн)
+# запасной пул врагов по уровням: (id, стоимость в бюджете волн)
 ENEMY_TIERS = [
     [("slime", 1), ("hound", 1)],
     [("soldier", 2), ("courier", 1)],
@@ -17,9 +17,30 @@ ENEMY_TIERS = [
 ]
 
 
+def build_tiers(enemies: dict | None) -> list[list[tuple[str, int]]]:
+    """Пулы автоволн из данных врагов (поля tier / wave_cost).
+
+    Работает и для врагов из редактора/модов: любой враг с tier 1-5
+    автоматически попадает в генерируемые волны. tier 0 — не включать.
+    """
+    if not enemies:
+        return ENEMY_TIERS
+    tiers: list[list[tuple[str, int]]] = [[] for _ in range(5)]
+    for eid, e in enemies.items():
+        t = getattr(e, "tier", 0)
+        if 1 <= t <= 5:
+            tiers[t - 1].append((eid, max(1, getattr(e, "wave_cost", 2))))
+    if not any(tiers[:2]):          # без «рядовых» волны не собрать
+        return ENEMY_TIERS
+    for i in range(5):
+        if not tiers[i]:
+            tiers[i] = list(ENEMY_TIERS[i])
+    return tiers
+
+
 def generate_map(width: int = 15, height: int = 9, lanes: int = 2,
                  difficulty: int = 2, seed: int | None = None,
-                 map_id: str | None = None) -> dict:
+                 map_id: str | None = None, enemies: dict | None = None) -> dict:
     """Возвращает словарь карты в формате JSON (годится для MapDef.from_json)."""
     rng = random.Random(seed)
     width = max(9, min(26, width))
@@ -62,13 +83,16 @@ def generate_map(width: int = 15, height: int = 9, lanes: int = 2,
             "dp_regen": 1.0,
             "life": max(3, 6 - difficulty),
             "max_deployed": 5 + lanes + difficulty,
-            "waves": _make_waves(len(spawn_cells), difficulty, rng),
+            "waves": _make_waves(len(spawn_cells), difficulty, rng,
+                                 build_tiers(enemies)),
         }
         # финальная проверка: все маршруты собираются
         try:
             from .waves import WaveScheduler
             m = MapDef.from_json(data)
-            WaveScheduler(m, {"drone", "heavy_drone"})
+            flying = ({eid for eid, e in enemies.items() if e.flying}
+                      if enemies else {"drone", "heavy_drone"})
+            WaveScheduler(m, flying)
         except (ValueError, KeyError):
             continue
         return data
@@ -145,20 +169,23 @@ def _add_pits(grid, road_cells, width, height, rng):
                 grid[r][c] = "O"
 
 
-def _make_waves(n_spawns: int, difficulty: int, rng: random.Random) -> list:
+def _make_waves(n_spawns: int, difficulty: int, rng: random.Random,
+                tiers: list | None = None) -> list:
+    tiers = tiers or ENEMY_TIERS
     waves = []
     n_waves = 3 + difficulty
     for wi in range(n_waves):
         budget = (wi + 1) * (3 + difficulty * 2)
-        tier_cap = min(len(ENEMY_TIERS) - 1,
-                       (wi * len(ENEMY_TIERS)) // n_waves + difficulty // 3)
-        pool = [ec for t in ENEMY_TIERS[:tier_cap + 1] for ec in t]
+        tier_cap = min(len(tiers) - 1,
+                       (wi * len(tiers)) // n_waves + difficulty // 3)
+        pool = [ec for t in tiers[:tier_cap + 1] for ec in t]
         spawns = []
-        # босс только в финале на высокой сложности
-        if wi == n_waves - 1 and difficulty >= 4:
-            spawns.append({"enemy": "boss_golem", "count": 1,
+        # босс (5-й уровень) только в финале на высокой сложности
+        if wi == n_waves - 1 and difficulty >= 4 and tiers[4]:
+            boss, boss_cost = rng.choice(tiers[4])
+            spawns.append({"enemy": boss, "count": 1,
                            "spawn": "1", "delay": 8})
-            budget -= 20
+            budget -= boss_cost
         delay_acc = 0.0
         while budget > 0 and len(spawns) < 5:
             eid, cost = rng.choice(pool)

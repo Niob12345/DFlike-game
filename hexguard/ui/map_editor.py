@@ -17,7 +17,7 @@ from ..content import customs
 from ..core.grid import MapDef
 from ..core.hexmath import (axial_to_offset, axial_to_pixel, hex_corners,
                             offset_to_axial, pixel_to_axial)
-from ..core.mapgen import _make_waves, generate_map
+from ..core.mapgen import _make_waves, build_tiers, generate_map
 from ..core.waves import WaveScheduler
 from . import theme
 from .widgets import Button, Stepper, TextField, draw_text
@@ -79,7 +79,8 @@ class MapEditorScene:
             data = generate_map(self.gw, self.gh,
                                 int(self.gen["lanes"]),
                                 int(self.gen["difficulty"]),
-                                seed=random.randrange(1 << 30))
+                                seed=random.randrange(1 << 30),
+                                enemies=self.app.content.enemies)
         except RuntimeError as e:
             self.msg = str(e)
             return
@@ -107,7 +108,8 @@ class MapEditorScene:
         waves = getattr(self, "_gen_waves_cache", None)
         if not waves:
             waves = _make_waves(len(digits), int(self.gen["difficulty"]),
-                                random.Random(self.stg["waves_seed"] or None))
+                                random.Random(self.stg["waves_seed"] or None),
+                                build_tiers(self.app.content.enemies))
         # выбрасываем волны из удалённых спавнов, применяем маршруты
         for wave in waves:
             wave["spawns"] = [sp for sp in wave.get("spawns", [])

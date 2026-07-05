@@ -55,38 +55,48 @@ class BattleScene:
 
     def relayout(self):
         w, h = self.app.size
+        # наклон камеры (2.5D как в Arknights): сжатие по вертикали;
+        # выключается в настройках/клавишей T — тогда честный вид сверху
+        self.tk = 0.72 if self.app.settings.get("tilt", True) else 1.0
         self.map_rect = pygame.Rect(16, 60, w - PANEL_W - 32, h - CARDS_H - 76)
         pts = [axial_to_pixel(t, 1.0) for t in self.game.map.tiles]
         xs = [p[0] for p in pts]
         ys = [p[1] for p in pts]
         span_x = max(xs) - min(xs) + 2.2
-        span_y = max(ys) - min(ys) + 2.4
+        span_y = (max(ys) - min(ys) + 2.4) * self.tk
         self.hex = min(self.map_rect.w / span_x, self.map_rect.h / span_y, 52)
-        self.lift = self.hex * 0.22
+        self.lift = self.hex * (0.30 if self.tk < 1.0 else 0.22)
         cx = (max(xs) + min(xs)) / 2
         cy = (max(ys) + min(ys)) / 2
         self.origin = (self.map_rect.centerx - cx * self.hex,
-                       self.map_rect.centery - cy * self.hex)
+                       self.map_rect.centery - cy * self.hex * self.tk)
         self._build_static()
         self._build_side_buttons()
 
     def to_px(self, t, lifted=True):
         x, y = axial_to_pixel(t, self.hex)
         x += self.origin[0]
-        y += self.origin[1]
+        y = y * self.tk + self.origin[1]
         if lifted and self.game.map.tile(t) == "H":
             y -= self.lift
         return x, y
 
     def px_raw(self, x, y):
-        return x * self.hex + self.origin[0], y * self.hex + self.origin[1]
+        return (x * self.hex + self.origin[0],
+                y * self.hex * self.tk + self.origin[1])
+
+    def corners(self, cx, cy, k=0.97):
+        """Углы гекса с учётом наклона камеры."""
+        return [(x, cy + (y - cy) * self.tk)
+                for x, y in hex_corners(cx, cy, self.hex * k)]
 
     def tile_at_mouse(self, pos):
         # учёт подъёма возвышенностей: сперва точное попадание, потом плоское
-        flat = pixel_to_axial(pos[0] - self.origin[0], pos[1] - self.origin[1],
-                              self.hex)
-        raised = pixel_to_axial(pos[0] - self.origin[0],
-                                pos[1] - self.origin[1] + self.lift, self.hex)
+        mx = pos[0] - self.origin[0]
+        my = (pos[1] - self.origin[1]) / self.tk
+        flat = pixel_to_axial(mx, my, self.hex)
+        raised = pixel_to_axial(mx, (pos[1] - self.origin[1] + self.lift)
+                                / self.tk, self.hex)
         if self.game.map.tile(raised) == "H":
             return raised
         return flat if flat in self.game.map.tiles else None
@@ -102,22 +112,21 @@ class BattleScene:
             cx, cy = self.to_px(t, lifted=False)
             if kind == "#":
                 pygame.draw.polygon(surf, (31, 34, 41),
-                                    hex_corners(cx, cy, hx * 0.97), 1)
+                                    self.corners(cx, cy), 1)
                 continue
             if kind == "O":
                 # яма: тёмная заливка + утопленный внутренний гекс
-                pygame.draw.polygon(surf, (14, 14, 19),
-                                    hex_corners(cx, cy, hx * 0.97))
+                pygame.draw.polygon(surf, (14, 14, 19), self.corners(cx, cy))
                 pygame.draw.polygon(surf, (8, 8, 12),
-                                    hex_corners(cx, cy + hx * 0.10, hx * 0.66))
+                                    self.corners(cx, cy + hx * 0.10, 0.66))
                 pygame.draw.polygon(surf, (48, 50, 60),
-                                    hex_corners(cx, cy, hx * 0.97), 2)
+                                    self.corners(cx, cy), 2)
                 continue
             base_color = theme.TILE_COLORS[kind]
             if kind == "H":
                 # возвышенность: боковая экструзия + приподнятая крышка
-                top = hex_corners(cx, cy - self.lift, hx * 0.97)
-                bot = hex_corners(cx, cy, hx * 0.97)
+                top = self.corners(cx, cy - self.lift)
+                bot = self.corners(cx, cy)
                 side = shade(base_color, 0.55)
                 for i in range(0, 4):        # видимые грани: правая и нижние
                     quad = [top[i], top[i + 1], bot[i + 1], bot[i]]
@@ -125,19 +134,21 @@ class BattleScene:
                 pygame.draw.polygon(surf, shade(base_color, 1.12), top)
                 pygame.draw.polygon(surf, shade(base_color, 0.72), top, 2)
             else:
-                pts = hex_corners(cx, cy, hx * 0.97)
+                pts = self.corners(cx, cy)
                 pygame.draw.polygon(surf, base_color, pts)
                 pygame.draw.polygon(surf, shade(base_color, 0.7), pts, 2)
             if kind == "B":
                 r = hx * 0.42
-                d = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
+                ry = r * self.tk
+                d = [(cx, cy - ry), (cx + r, cy), (cx, cy + ry), (cx - r, cy)]
                 pygame.draw.polygon(surf, (168, 200, 255), d)
                 pygame.draw.polygon(surf, theme.BG, d, 2)
             elif kind == "S":
                 r = hx * 0.34
                 pygame.draw.polygon(surf, (255, 150, 140),
-                                    [(cx - r * 0.7, cy - r), (cx + r, cy),
-                                     (cx - r * 0.7, cy + r)])
+                                    [(cx - r * 0.7, cy - r * self.tk),
+                                     (cx + r, cy),
+                                     (cx - r * 0.7, cy + r * self.tk)])
         # маршруты врагов — пунктир
         seen = set()
         for ev in self.game.scheduler.events:
@@ -229,6 +240,10 @@ class BattleScene:
                 self.paused = not self.paused
             elif ev.key == pygame.K_f:
                 self.speed = 2.0 if self.speed == 1.0 else 1.0
+            elif ev.key == pygame.K_t:
+                self.app.settings["tilt"] = \
+                    not self.app.settings.get("tilt", True)
+                self.relayout()
             elif ev.key == pygame.K_q:
                 self._exit_back()
             elif ev.key == pygame.K_r and self.game.finished:
@@ -255,7 +270,7 @@ class BattleScene:
             cx, cy = self.to_px(self.place_tile)
             for i, d in enumerate(DIRECTIONS):
                 dx, dy = axial_to_pixel(d, self.hex)
-                px, py = cx + dx * 0.75, cy + dy * 0.75
+                px, py = cx + dx * 0.75, cy + dy * 0.75 * self.tk
                 if (ev.pos[0] - px) ** 2 + (ev.pos[1] - py) ** 2 \
                         < (self.hex * 0.38) ** 2:
                     self.game.deploy(self.sel_card, self.place_tile, i)
@@ -334,7 +349,7 @@ class BattleScene:
 
     def _hex_at(self, t, k=0.97):
         cx, cy = self.to_px(t)
-        return hex_corners(cx, cy, self.hex * k)
+        return self.corners(cx, cy, k)
 
     def _draw_highlights(self, surf):
         g = self.game
@@ -347,28 +362,31 @@ class BattleScene:
                     pygame.draw.polygon(surf, (120, 220, 130),
                                         self._hex_at(t), 3)
         if self.sel_op:
+            hx = self.hex
+            s = pygame.Surface((int(hx * 2), int(hx * 2)), pygame.SRCALPHA)
+            pts = [(x, hx + (y - hx) * self.tk)
+                   for x, y in hex_corners(hx, hx, hx * 0.95)]
+            pygame.draw.polygon(s, (255, 196, 64, 55), pts)
             for t in self.sel_op.range_tiles():
                 if t in g.map.tiles:
-                    s = pygame.Surface((int(self.hex * 2), int(self.hex * 2)),
-                                       pygame.SRCALPHA)
-                    pygame.draw.polygon(
-                        s, (255, 196, 64, 55),
-                        hex_corners(self.hex, self.hex, self.hex * 0.95))
                     cx, cy = self.to_px(t)
-                    surf.blit(s, (cx - self.hex, cy - self.hex))
+                    surf.blit(s, (cx - hx, cy - hx))
         hover = self.tile_at_mouse(pygame.mouse.get_pos())
         if hover:
             pygame.draw.polygon(surf, theme.ACCENT, self._hex_at(hover), 2)
 
     def _draw_units(self, surf):
         r = self.hex * 0.5
-        for op in self.game.operators:
+        ops = sorted(self.game.operators, key=lambda o: self.to_px(o.tile)[1])
+        for op in ops:
             cx, cy = self.to_px(op.tile)
             color = theme.CLASS_COLORS.get(op.odef.cls, (200, 200, 200))
             dx, dy = axial_to_pixel(DIRECTIONS[op.facing], self.hex)
             pygame.draw.line(surf, color, (cx, cy),
-                             (cx + dx * 0.45, cy + dy * 0.45), 3)
+                             (cx + dx * 0.45, cy + dy * 0.45 * self.tk), 3)
             pygame.draw.circle(surf, color, (cx, cy), r)
+            if op.summoned:
+                pygame.draw.circle(surf, (240, 240, 250), (cx, cy), r + 2, 2)
             pygame.draw.circle(surf, theme.BG, (cx, cy), r, 2)
             draw_text(surf, theme.CLASS_LETTERS.get(op.odef.cls, "?"),
                       int(r), (cx, cy - 1), theme.BG, bold=True, center=True)
@@ -380,7 +398,7 @@ class BattleScene:
                 if op.skill.ready and op.skill.sdef.trigger == "manual":
                     pygame.draw.circle(surf, theme.ACCENT,
                                        (int(cx + r * 0.9), int(cy - r * 0.9)), 5)
-        for e in self.game.enemies:
+        for e in sorted(self.game.enemies, key=lambda en: en.y):
             gx, gy = self.px_raw(e.x, e.y)
             er = self.hex * (0.48 if e.edef.life_cost > 1 else 0.34)
             if e.edef.flying:
@@ -416,7 +434,7 @@ class BattleScene:
         cx, cy = self.to_px(self.place_tile)
         for i, d in enumerate(DIRECTIONS):
             dx, dy = axial_to_pixel(d, self.hex)
-            px, py = cx + dx * 0.75, cy + dy * 0.75
+            px, py = cx + dx * 0.75, cy + dy * 0.75 * self.tk
             pygame.draw.circle(surf, theme.ACCENT, (int(px), int(py)),
                                int(self.hex * 0.34))
             ang = math.atan2(dy, dx)
@@ -449,7 +467,8 @@ class BattleScene:
                   f"{g.map.name}  {int(g.time) // 60}:{int(g.time) % 60:02d}",
                   20, (w - 16, 16), theme.TEXT_DIM, right=True)
         status = "ПАУЗА" if self.paused else f"x{int(self.speed)}"
-        draw_text(surf, f"[Пробел] пауза [F] скорость [Q] выход  {status}",
+        draw_text(surf,
+                  f"[Пробел] пауза [F] скорость [T] вид [Q] выход  {status}",
                   15, (620, 18), theme.TEXT_DIM)
         for i, msg in enumerate(self.game.log[-4:]):
             draw_text(surf, msg, 14, (24, 58 + i * 17), theme.TEXT_DIM)
@@ -598,25 +617,28 @@ class MenuScene:
 
     def relayout(self):
         from .unit_editor import UnitEditorScene
+        from .enemy_editor import EnemyEditorScene
         from .map_editor import MapEditorScene
         app = self.app
         w, h = app.size
         self.buttons = []
-        y = 200
+        y = 190
         maps = [m for m in app.content.map_order if m != "z_polygon"]
         for mid in maps:
             m = app.content.maps[mid]
             gen = " [сгенер.]" if mid.startswith("gen_") else ""
             self.buttons.append(Button(
-                (w // 2 - 300, y, 600, 56),
+                (w // 2 - 300, y, 600, 52),
                 f"{m.name}{gen}  —  волн: {len(m.waves)}, жизней: {m.life}",
                 lambda mid=mid: setattr(app, "scene", BattleScene(app, mid)),
                 theme.PANEL_LIGHT, 20))
-            y += 66
-        y += 18
+            y += 60
+        y += 14
         entries = [
             ("Редактор юнитов и навыков",
              lambda: setattr(app, "scene", UnitEditorScene(app)), (54, 66, 58)),
+            ("Редактор врагов",
+             lambda: setattr(app, "scene", EnemyEditorScene(app)), (70, 54, 54)),
             ("Редактор карт и генератор",
              lambda: setattr(app, "scene", MapEditorScene(app)), (54, 60, 70)),
             ("Полигон (тест юнитов)",
@@ -625,11 +647,20 @@ class MenuScene:
              (66, 60, 50)),
         ]
         for label, cb, color in entries:
-            self.buttons.append(Button((w // 2 - 300, y, 600, 50), label, cb,
-                                       color, 20))
-            y += 60
-        self.buttons.append(Button((w // 2 - 90, y + 10, 180, 44), "Выход",
-                                   lambda: sys.exit(0), (90, 50, 50), 18))
+            self.buttons.append(Button((w // 2 - 300, y, 600, 46), label, cb,
+                                       color, 19))
+            y += 54
+
+        def toggle_view():
+            app.settings["tilt"] = not app.settings.get("tilt", True)
+            self.relayout()
+        tilt = app.settings.get("tilt", True)
+        self.buttons.append(Button(
+            (w // 2 - 300, y + 8, 380, 40),
+            f"Вид карты: {'наклон 2.5D' if tilt else 'плоский 2D'} (сменить)",
+            toggle_view, (58, 58, 66), 16))
+        self.buttons.append(Button((w // 2 + 100, y + 8, 200, 40), "Выход",
+                                   lambda: sys.exit(0), (90, 50, 50), 17))
 
     def handle_event(self, ev):
         for b in self.buttons:
@@ -660,6 +691,7 @@ class App:
     def __init__(self, mods_dir=None):
         pygame.init()
         pygame.display.set_caption("HexGuard")
+        self.settings = {"tilt": True}
         info = pygame.display.Info()
         w = min(1720, max(1100, info.current_w - 120))
         h = min(1000, max(720, info.current_h - 140))

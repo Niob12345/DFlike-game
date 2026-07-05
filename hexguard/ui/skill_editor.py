@@ -53,6 +53,9 @@ class SkillEditorScene:
                        "sp_regen": "time"}
         self.selfbuff = {"on": False, "stat": "atk_mult", "mult": 150,
                          "sec": 10.0, "dp": 0}
+        summonable = sorted(app.content.operators)
+        self.summon = {"on": False, "unit": summonable[0] if summonable
+                       else "", "count": 1, "sec": 20}
         self.zones = [_default_zone(), _default_zone()]
         self.msg = ""
         if skill_id and skill_id in app.content.skills:
@@ -106,6 +109,11 @@ class SkillEditorScene:
                                                 sdef.duration or 10.0))
             elif t == "gain_dp":
                 self.selfbuff["dp"] = fx.get("amount", 0)
+            elif t == "summon":
+                self.summon.update(on=True, unit=fx.get("unit", ""),
+                                   count=fx.get("count", 1),
+                                   sec=fx.get("duration", 0))
+                all_tiles |= tiles
         for t in all_tiles - dark_tiles:
             self.cells[t] = 1
         for t in dark_tiles:
@@ -155,6 +163,13 @@ class SkillEditorScene:
         if self.selfbuff["dp"]:
             effects.append({"type": "gain_dp",
                             "amount": int(self.selfbuff["dp"])})
+        if self.summon["on"] and self.summon["unit"]:
+            fx = {"type": "summon", "unit": self.summon["unit"],
+                  "count": int(self.summon["count"]),
+                  "duration": self.summon["sec"]}
+            if all_tiles:
+                fx["tiles"] = [list(t) for t in sorted(all_tiles)]
+            effects.append(fx)
         effects += self._zone_effects(self.zones[0], all_tiles)
         effects += self._zone_effects(self.zones[1], dark)
         desc = self._describe(all_tiles, dark)
@@ -186,6 +201,11 @@ class SkillEditorScene:
             bits.append(f"бафф себя {self.selfbuff['mult']}%")
         if self.selfbuff["dp"]:
             bits.append(f"+{self.selfbuff['dp']} DP")
+        if self.summon["on"] and self.summon["unit"]:
+            uname = self.app.content.operators[self.summon["unit"]].name
+            bits.append(f"призыв: {uname} x{int(self.summon['count'])}")
+        if self.params["duration"] < 0:
+            bits.append("длится бесконечно")
         return ("Навык из редактора: " + ", ".join(bits)) if bits \
             else "Навык из редактора."
 
@@ -236,7 +256,8 @@ class SkillEditorScene:
             Stepper((col(0.5), y + rh, cw(0.5), 24), "Начальный SP",
                     self.params, "initial_sp", 1, 0, 99),
             Stepper((px, y + rh * 2, cw(0.5), 24), "Длит. баффов, с",
-                    self.params, "duration", 1, 0, 120),
+                    self.params, "duration", 1, -1, 120,
+                    special={-1: "∞ бесконечно"}),
             Cycler((col(0.5), y + rh * 2, cw(0.5), 24), "SP", self.params,
                    "sp_regen", ["time", "attack"],
                    {"time": "1 SP/сек", "attack": "1 SP/атаку"}),
@@ -254,7 +275,22 @@ class SkillEditorScene:
             Stepper((col(0.79), y + rh * 4, cw(0.21), 24), "+DP",
                     self.selfbuff, "dp", 1, 0, 30),
         ]
-        zy = y + rh * 5 + 10
+        # призыв юнитов в выделенные гексы (или в зону атаки, если пусто)
+        ops = sorted(self.app.content.operators)
+        op_labels = {oid: self.app.content.operators[oid].name[:16]
+                     for oid in ops}
+        self.widgets += [
+            Check((px, y + rh * 5 + 2, 24, 20), "Саммон",
+                  self.summon, "on"),
+            Cycler((col(0.18), y + rh * 5, cw(0.34), 24), "", self.summon,
+                   "unit", ops, op_labels),
+            Stepper((col(0.53), y + rh * 5, cw(0.22), 24), "шт",
+                    self.summon, "count", 1, 1, 4),
+            Stepper((col(0.76), y + rh * 5, cw(0.24), 24), "сек",
+                    self.summon, "sec", 5, 0, 120,
+                    special={0: "насовсем"}),
+        ]
+        zy = y + rh * 6 + 10
         self.zone_offsets = []
         for zi in (0, 1):
             self.zone_offsets.append(zy)

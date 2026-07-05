@@ -47,7 +47,9 @@ class Game:
         self.life = mapdef.life
         self.operators: list[Operator] = []
         self.enemies: list[Enemy] = []
-        self.cards = [Card(k) for k in (roster or list(content.operators))]
+        default_roster = [k for k, o in content.operators.items()
+                          if not o.summon_only]
+        self.cards = [Card(k) for k in (roster or default_roster)]
         flying = {eid for eid, e in content.enemies.items() if e.flying}
         self.scheduler = WaveScheduler(mapdef, flying)
         self.killed = 0
@@ -69,10 +71,11 @@ class Game:
         odef = self.content.operators[key]
         card = self.card_for(key)
         limit = 99 if self.sandbox else self.map.max_deployed
+        deployed = sum(1 for o in self.operators if not o.summoned)
         return (card is not None and card.ready
                 and not self.finished
                 and self.dp >= odef.cost
-                and len(self.operators) < limit
+                and deployed < limit
                 and self.map.can_deploy(tile, odef.position)
                 and self.operator_at(tile) is None)
 
@@ -94,16 +97,36 @@ class Game:
         odef = self.content.operators[key]
         sdef = self.content.skills.get(odef.skill)
         op = Operator(odef, sdef, tile, facing)
+        self._deploy_counter = getattr(self, "_deploy_counter", 0) + 1
+        op.deploy_seq = self._deploy_counter
         self.dp -= odef.cost
         self.operators.append(op)
         self._say(f"{odef.name} встал на позицию")
         self.events.emit("operator_deployed", self, op)
         return op
 
+    def summon(self, key: str, tile: Axial, facing: int,
+               duration: float = 0.0) -> Operator | None:
+        """Призыв временного юнита навыком (мимо карточек и DP)."""
+        odef = self.content.operators.get(key)
+        if (odef is None or not self.map.can_deploy(tile, odef.position)
+                or self.operator_at(tile) is not None):
+            return None
+        op = Operator(odef, self.content.skills.get(odef.skill), tile, facing)
+        op.summoned = True
+        self._deploy_counter = getattr(self, "_deploy_counter", 0) + 1
+        op.deploy_seq = self._deploy_counter
+        if duration > 0:
+            op.expires_at = self.time + duration
+        self.operators.append(op)
+        self.events.emit("operator_deployed", self, op)
+        return op
+
     def retreat(self, op: Operator) -> None:
         if op not in self.operators:
             return
-        self.gain_dp(math.floor(op.odef.cost * 0.5))
+        if not op.summoned:
+            self.gain_dp(math.floor(op.odef.cost * 0.5))
         self._remove_operator(op, died=False)
         self._say(f"{op.odef.name} отозван")
         self.events.emit("operator_retreated", self, op)
@@ -113,7 +136,8 @@ class Game:
             return False
         sdef = op.skill.sdef
         op.skill.sp = 0.0
-        op.skill.active_left = sdef.duration
+        op.skill.active_left = (float("inf") if sdef.duration < 0
+                                else sdef.duration)
         for fx in sdef.effects:
             handler = SKILL_EFFECTS.get(fx["type"])
             if handler:
@@ -132,6 +156,8 @@ class Game:
         else:
             dmg = amount
         target.hp -= dmg
+        if isinstance(source, Operator):
+            source.total_damage += dmg
         self.events.emit("damage_dealt", self, source, target, dmg, dtype)
         if target.hp <= 0 and target.alive:
             target.alive = False
@@ -184,6 +210,9 @@ class Game:
     # ---------- операторы ----------
 
     def _update_operator(self, op: Operator, dt: float) -> None:
+        if op.summoned and op.expires_at and self.time >= op.expires_at:
+            self._remove_operator(op, died=False)
+            return
         dot, hot = op.tick_effects(dt)
         if dot:
             self.deal_damage(None, op, dot, "true")
@@ -285,14 +314,16 @@ class Game:
                 e.attack_cd = e.edef.attack_interval
             return
 
-        # дальнобойные враги останавливаются и стреляют по операторам
+        # дальнобойные враги останавливаются и стреляют по операторам:
+        # приоритет — самый опасный (нанёс больше урона), при равенстве —
+        # выставленный последним
         if e.edef.attack_range > 0:
             in_range = [o for o in self.operators
                         if hex_distance(e.tile, o.tile) <= e.edef.attack_range]
             if in_range:
                 if e.attack_cd <= 0:
-                    target = min(in_range,
-                                 key=lambda o: hex_distance(e.tile, o.tile))
+                    target = max(in_range,
+                                 key=lambda o: (o.total_damage, o.deploy_seq))
                     self.deal_damage(e, target, e.atk, e.edef.damage_type)
                     e.attack_cd = e.edef.attack_interval
                 return
@@ -311,6 +342,9 @@ class Game:
 
     def _on_enemy_killed(self, e: Enemy, killer) -> None:
         self.killed += 1
+        for ab in e.edef.abilities:
+            if ab.get("type") == "death_spawn":
+                self._death_spawn(e, ab)
         if e.blocked_by:
             if e in e.blocked_by.blocked:
                 e.blocked_by.blocked.remove(e)
@@ -322,6 +356,20 @@ class Game:
             if bonus:
                 self.gain_dp(bonus if isinstance(bonus, (int, float)) else 1)
         self.events.emit("enemy_killed", self, e, killer)
+
+    def _death_spawn(self, parent: Enemy, ab: dict) -> None:
+        """Особая способность: при смерти выпускает других врагов
+        с места гибели, продолжающих путь родителя."""
+        edef = self.content.enemies.get(ab.get("enemy", ""))
+        if edef is None:
+            return
+        for _ in range(max(1, int(ab.get("count", 1)))):
+            child = Enemy(edef, parent.route)
+            child.seg = parent.seg
+            child.x, child.y = parent.x, parent.y
+            self.enemies.append(child)
+            self.scheduler.total_enemies += 1
+            self.events.emit("enemy_spawned", self, child)
 
     def _on_enemy_leaked(self, e: Enemy) -> None:
         e.alive = False
