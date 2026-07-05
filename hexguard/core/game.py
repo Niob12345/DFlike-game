@@ -33,9 +33,11 @@ class Card:
 
 class Game:
     def __init__(self, content, mapdef: MapDef,
-                 roster: list[str] | None = None) -> None:
+                 roster: list[str] | None = None,
+                 sandbox: bool = False) -> None:
         self.content = content
         self.map = mapdef
+        self.sandbox = sandbox            # полигон: без победы/поражения
         self.events = EventBus()
         for name, fn in getattr(content, "global_subs", []):
             self.events.subscribe(name, fn)
@@ -66,12 +68,25 @@ class Game:
     def can_deploy(self, key: str, tile: Axial) -> bool:
         odef = self.content.operators[key]
         card = self.card_for(key)
+        limit = 99 if self.sandbox else self.map.max_deployed
         return (card is not None and card.ready
                 and not self.finished
                 and self.dp >= odef.cost
-                and len(self.operators) < self.map.max_deployed
+                and len(self.operators) < limit
                 and self.map.can_deploy(tile, odef.position)
                 and self.operator_at(tile) is None)
+
+    def spawn_enemy(self, enemy_id: str, spawn: str | None = None):
+        """Ручной спавн (полигон/моды): маршрут от точки спавна к базе."""
+        from .waves import WaveScheduler
+        edef = self.content.enemies[enemy_id]
+        key = spawn or next(iter(self.map.spawns))
+        route = WaveScheduler._make_route(
+            self.map, {"spawn": key}, edef.flying)
+        e = Enemy(edef, route)
+        self.enemies.append(e)
+        self.events.emit("enemy_spawned", self, e)
+        return e
 
     def deploy(self, key: str, tile: Axial, facing: int) -> Operator | None:
         if not self.can_deploy(key, tile):
@@ -159,6 +174,8 @@ class Game:
             c.cooldown = max(0.0, c.cooldown - dt)
 
         self.events.emit("tick", self, dt)
+        if self.sandbox:
+            return
         if self.life <= 0:
             self._finish(False)
         elif self.scheduler.all_spawned and not self.enemies:

@@ -113,6 +113,87 @@ def _fx_heal_self(game, op, fx) -> None:
     game.heal(op, op, op.max_hp * fx.get("fraction", 0.3))
 
 
+# --- Зональные эффекты (используются редактором навыков) ---
+# fx["tiles"] — список смещений (q, r) для разворота на восток; при активации
+# они поворачиваются по направлению оператора. Без tiles берётся зона атаки.
+
+def _resolve_tiles(op, fx) -> set:
+    from .hexmath import hex_add, rotate_pattern
+    tiles = fx.get("tiles")
+    if tiles:
+        return {hex_add(op.tile, t)
+                for t in rotate_pattern([tuple(t) for t in tiles], op.facing)}
+    return set(op.range_tiles())
+
+
+def _fx_zone_damage(game, op, fx) -> None:
+    tiles = _resolve_tiles(op, fx)
+    cands = sorted((e for e in game.enemies if e.alive and e.tile in tiles),
+                   key=lambda e: -e.progress)
+    for e in cands[:fx.get("max_targets", 99)]:
+        for _ in range(max(1, int(fx.get("hits", 1)))):
+            if not e.alive:
+                break
+            game.deal_damage(op, e, op.atk * fx.get("mult", 1.0),
+                             fx.get("dtype", op.odef.damage_type))
+
+
+def _fx_zone_heal(game, op, fx) -> None:
+    tiles = _resolve_tiles(op, fx)
+    allies = sorted((o for o in game.operators
+                     if o.alive and o.tile in tiles and o.hp < o.max_hp),
+                    key=lambda o: o.hp / o.max_hp)
+    for o in allies[:fx.get("max_targets", 99)]:
+        game.heal(op, o, op.atk * fx.get("mult", 1.0))
+
+
+def _fx_zone_stun(game, op, fx) -> None:
+    tiles = _resolve_tiles(op, fx)
+    for e in game.enemies:
+        if e.alive and e.tile in tiles:
+            e.add_effect(StatusEffect(
+                name="Оглушение", duration=fx.get("duration", 2.0),
+                modifiers={"stun": True}, tag="stun"))
+
+
+def _fx_zone_slow(game, op, fx) -> None:
+    tiles = _resolve_tiles(op, fx)
+    for e in game.enemies:
+        if e.alive and e.tile in tiles:
+            e.add_effect(StatusEffect(
+                name="Замедление", duration=fx.get("duration", 2.0),
+                modifiers={"speed_mult": fx.get("mult", 0.5)}, tag="slow"))
+
+
+def _fx_zone_debuff(game, op, fx) -> None:
+    """Дебафф врагов в зоне: fx: stat, amount, duration."""
+    tiles = _resolve_tiles(op, fx)
+    for e in game.enemies:
+        if e.alive and e.tile in tiles:
+            e.add_effect(StatusEffect(
+                name="Дебафф", duration=fx.get("duration", 5.0),
+                modifiers={fx.get("stat", "atk_mult"): fx.get("amount", 0.7)},
+                tag=f"debuff:{fx.get('stat', 'atk_mult')}"))
+
+
+def _fx_zone_buff_allies(game, op, fx) -> None:
+    tiles = _resolve_tiles(op, fx)
+    for o in game.operators:
+        if o.alive and o.tile in tiles:
+            o.add_effect(StatusEffect(
+                name=op.skill.sdef.name if op.skill else "Бафф",
+                duration=fx.get("duration", 10.0),
+                modifiers={fx.get("stat", "atk_mult"): fx.get("amount", 1.3)},
+                tag=f"allybuff:{fx.get('stat', 'atk_mult')}"))
+
+
+register_skill_effect("zone_damage", _fx_zone_damage)
+register_skill_effect("zone_heal", _fx_zone_heal)
+register_skill_effect("zone_stun", _fx_zone_stun)
+register_skill_effect("zone_slow", _fx_zone_slow)
+register_skill_effect("zone_debuff", _fx_zone_debuff)
+register_skill_effect("zone_buff_allies", _fx_zone_buff_allies)
+
 register_skill_effect("buff_self", _fx_buff_self)
 register_skill_effect("gain_dp", _fx_gain_dp)
 register_skill_effect("heal_burst", _fx_heal_burst)

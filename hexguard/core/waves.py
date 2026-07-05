@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .grid import MapDef
-from .hexmath import Axial, offset_to_axial
+from .hexmath import Axial, hex_distance, offset_to_axial
 from .pathfinding import build_route
 
 
@@ -54,10 +54,21 @@ class WaveScheduler:
         points: list[Axial] = [spawn]
         for col, row in sp.get("route", []):
             points.append(offset_to_axial(col, row))
-        points.append(mapdef.base)
+        # цель — явно указанная база либо ближайшая достижимая
+        if "base" in sp:
+            bases = [offset_to_axial(*sp["base"])]
+        else:
+            bases = sorted(mapdef.bases,
+                           key=lambda b: hex_distance(points[-1], b))
         if flying:
-            return points          # летуны идут напрямую между точками
-        return build_route(mapdef, points)
+            return points + [bases[0]]     # летуны идут напрямую
+        last_err: Exception | None = None
+        for b in bases:
+            try:
+                return build_route(mapdef, points + [b])
+            except ValueError as err:
+                last_err = err
+        raise last_err
 
     def pop_due(self, now: float) -> list[SpawnEvent]:
         due = []

@@ -24,7 +24,7 @@ class MapDef:
     name: str
     layout: list[str]
     spawns: dict[str, Axial]          # имя -> аксиальная координата
-    base: Axial
+    bases: list[Axial]                # базы игрока (враги идут к ближайшей)
     waves: list[dict]
     initial_dp: int = 10
     dp_regen: float = 1.0             # DP в секунду
@@ -37,7 +37,7 @@ class MapDef:
     def from_json(cls, data: dict) -> "MapDef":
         tiles: dict[Axial, str] = {}
         spawns: dict[str, Axial] = {}
-        base: Axial | None = None
+        bases: list[Axial] = []
         layout = data["layout"]
         for row, line in enumerate(layout):
             for col, ch in enumerate(line):
@@ -45,7 +45,7 @@ class MapDef:
                     continue
                 h = offset_to_axial(col, row)
                 if ch == TILE_BASE:
-                    base = h
+                    bases.append(h)
                     tiles[h] = TILE_BASE
                 elif ch.isdigit():
                     # цифры — именованные точки спавна
@@ -53,14 +53,14 @@ class MapDef:
                     tiles[h] = TILE_SPAWN
                 elif ch in (TILE_VOID, TILE_ROAD, TILE_HIGH, TILE_PIT):
                     tiles[h] = ch
-        if base is None:
+        if not bases:
             raise ValueError(f"Карта {data.get('id')}: нет базы 'B' в раскладке")
         return cls(
             id=data["id"],
             name=data.get("name", data["id"]),
             layout=layout,
             spawns=spawns,
-            base=base,
+            bases=bases,
             waves=data.get("waves", []),
             initial_dp=data.get("initial_dp", 10),
             dp_regen=data.get("dp_regen", 1.0),
@@ -69,6 +69,10 @@ class MapDef:
             description=data.get("description", ""),
             tiles=tiles,
         )
+
+    @property
+    def base(self) -> Axial:
+        return self.bases[0]
 
     def tile(self, h: Axial) -> str:
         return self.tiles.get(h, TILE_VOID)

@@ -26,7 +26,8 @@ def test_all_routes_buildable(content):
     flying = {eid for eid, e in content.enemies.items() if e.flying}
     for m in content.maps.values():
         ws = WaveScheduler(m, flying)
-        assert ws.total_enemies > 0
+        if m.waves:
+            assert ws.total_enemies > 0
         for ev in ws.events:
             assert ev.enemy_id in content.enemies
             assert len(ev.route) >= 2
