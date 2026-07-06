@@ -36,10 +36,13 @@ try:
 except Exception:  # pragma: no cover - Pillow optional
     _HAS_PIL = False
 
-from . import __version__, credentials, queuestore, settings, updater
+from . import __version__, credentials, dupes, logsetup, queuestore, settings, updater
 from .downloader import (GrabOptions, build_session, bulk_download, download_post,
                          fetch_bytes, resolve_subfolder, route_letter, search,
                          update_library)
+from .engines import filter_tokens
+
+_log = logsetup.get()
 
 BULK_LETTERS = [chr(c) for c in range(ord("A"), ord("Z") + 1)] + ["#"]
 DEF_CONC = 4      # default per-site concurrency
@@ -54,39 +57,7 @@ THUMB = 130             # thumbnail box size in px
 NEEDS_KEY = {"rule34", "gelbooru"}  # API returns nothing without api_key+user_id
 
 
-def _human(n: float) -> str:
-    for unit in ("Б", "КБ", "МБ", "ГБ"):
-        if n < 1024 or unit == "ГБ":
-            return f"{n:.1f} {unit}" if unit != "Б" else f"{int(n)} {unit}"
-        n /= 1024
-    return f"{n:.1f} ГБ"
-
-
-def _fmt_eta(secs: float) -> str:
-    secs = int(secs)
-    if secs <= 0:
-        return "—"
-    h, rem = divmod(secs, 3600)
-    m, s = divmod(rem, 60)
-    if h:
-        return f"{h}ч {m}м"
-    if m:
-        return f"{m}м {s}с"
-    return f"{s}с"
-
-
-def _friendly_err(exc) -> str:
-    """Translate a raw request/engine error into a short Russian hint."""
-    msg = str(exc)
-    if "403" in msg or "401" in msg:
-        return "доступ запрещён — нужен вход (API-ключ/User ID или токен)"
-    if "2 tags" in msg or "more than" in msg:
-        return "слишком много тегов для гостя (Danbooru: максимум 2)"
-    if "refresh token" in msg:
-        return "нужен вход в pixiv (кнопка «Pixiv login…»)"
-    if "429" in msg:
-        return "слишком много запросов (rate limit) — увеличь задержку"
-    return msg[:120]
+from .util import fmt_eta as _fmt_eta, friendly_err as _friendly_err, human as _human
 
 
 # --------------------------------------------------------------------------- #
@@ -219,6 +190,8 @@ class GrabberGUI:
         setv("var_recursive", "recursive", bool); setv("var_lib", "lib")
         setv("var_bulk_base", "bulk_base"); setv("var_bulk_full", "bulk_full", bool)
         setv("var_verify", "verify", bool)
+        setv("var_rating", "rating"); setv("var_minw", "minw"); setv("var_minh", "minh")
+        setv("var_sort", "sort"); setv("var_dupdir", "dupdir")
         sel = c.get("sites")
         if isinstance(sel, list) and getattr(self, "var_sites", None):
             for n, v in self.var_sites.items():
@@ -248,6 +221,9 @@ class GrabberGUI:
             "bulk_tags": (self.bulk_text.get("1.0", "end").strip()
                           if getattr(self, "bulk_text", None) else ""),
             "verify": bool(g("var_verify", False)),
+            "rating": g("var_rating", "любой"), "minw": g("var_minw"),
+            "minh": g("var_minh"), "sort": g("var_sort", "по умолчанию"),
+            "dupdir": g("var_dupdir"),
             "theme": self.theme, "scale": self.scale,
             "site_opts": self._collect_site_opts(),
         }
@@ -273,7 +249,7 @@ class GrabberGUI:
 
     def _on_close(self):
         self._save_settings()
-        self._save_queue()
+        self._save_queue(sync=True)
         self.cancel.set()
         if getattr(self, "_after_id", None):
             try:
@@ -379,16 +355,19 @@ class GrabberGUI:
         self.tab_dl = ttk.Frame(nb)
         self.tab_bulk = ttk.Frame(nb)
         self.tab_update = ttk.Frame(nb)
+        self.tab_dupes = ttk.Frame(nb)
         self.tab_login = ttk.Frame(nb)
         nb.add(self.tab_search, text="  Поиск  ")
         nb.add(self.tab_dl, text="  Загрузки  ")
         nb.add(self.tab_bulk, text="  Массовая загрузка  ")
         nb.add(self.tab_update, text="  Обновление  ")
+        nb.add(self.tab_dupes, text="  Дубли  ")
         nb.add(self.tab_login, text="  Логины / ключи  ")
         self._build_search(self.tab_search)
         self._build_downloads(self.tab_dl)
         self._build_bulk(self.tab_bulk)
         self._build_update(self.tab_update)
+        self._build_dupes(self.tab_dupes)
         self._build_logins(self.tab_login)
 
     def _build_search(self, frm):
@@ -430,6 +409,24 @@ class GrabberGUI:
         self.var_verify = tk.BooleanVar(value=False)
         ttk.Checkbutton(opts, text="Проверка целостности (md5)",
                         variable=self.var_verify).pack(side="left")
+
+        # filters
+        flt = ttk.Frame(frm)
+        flt.pack(fill="x", **pad)
+        ttk.Label(flt, text="Рейтинг:").pack(side="left")
+        self.var_rating = tk.StringVar(value="любой")
+        ttk.Combobox(flt, textvariable=self.var_rating, state="readonly", width=13,
+                     values=["любой", "safe", "questionable", "explicit"]).pack(side="left", padx=(2, 12))
+        ttk.Label(flt, text="Мин. ширина:").pack(side="left")
+        self.var_minw = tk.StringVar(value="")
+        ttk.Entry(flt, textvariable=self.var_minw, width=6).pack(side="left", padx=(2, 8))
+        ttk.Label(flt, text="выс.:").pack(side="left")
+        self.var_minh = tk.StringVar(value="")
+        ttk.Entry(flt, textvariable=self.var_minh, width=6).pack(side="left", padx=(2, 12))
+        ttk.Label(flt, text="Сортировка:").pack(side="left")
+        self.var_sort = tk.StringVar(value="по умолчанию")
+        ttk.Combobox(flt, textvariable=self.var_sort, state="readonly", width=13,
+                     values=["по умолчанию", "новые", "score", "случайно"]).pack(side="left", padx=2)
 
         # blacklist
         bl = ttk.Frame(frm)
@@ -710,7 +707,7 @@ class GrabberGUI:
         try:
             bulk_download(site_objs, tags, letter_folders, opts, default_base=base,
                           full_check=full, progress=prog, cancel=self.cancel,
-                          auth_for=self._auth_for)
+                          auth_for=self._auth_for, site_cfg=dict(self._site_cfg_cache))
         except Exception as exc:  # noqa: BLE001
             self.events.put(("bulk_terr", "—", str(exc)))
         self.events.put(("bulk_finish",))
@@ -801,10 +798,86 @@ class GrabberGUI:
 
         try:
             update_library(site_objs, root, opts, recursive=recursive, progress=prog,
-                           cancel=self.cancel, auth_for=self._auth_for)
+                           cancel=self.cancel, auth_for=self._auth_for,
+                           site_cfg=dict(self._site_cfg_cache))
         except Exception as exc:  # noqa: BLE001
             self.events.put(("upd_ferr", "—", str(exc)))
         self.events.put(("upd_finish",))
+
+    def _build_dupes(self, frm):
+        ttk.Label(frm, wraplength=940, justify="left",
+                  text="Поиск дублей по всей библиотеке. Выбери корневую папку — программа "
+                       "пройдёт по всем подпапкам, посчитает md5 каждой картинки и найдёт "
+                       "одинаковые файлы (даже в разных папках и с разными именами). Затем "
+                       "можно удалить лишние, оставив по одному в каждой группе.").pack(
+            fill="x", padx=8, pady=6)
+        row = ttk.Frame(frm)
+        row.pack(fill="x", padx=8, pady=4)
+        ttk.Label(row, text="Папка:").pack(side="left")
+        self.var_dupdir = tk.StringVar()
+        ttk.Entry(row, textvariable=self.var_dupdir).pack(side="left", fill="x", expand=True, padx=6)
+        ttk.Button(row, text="Обзор…", command=lambda: self._browse_into(self.var_dupdir)).pack(side="left")
+
+        row2 = ttk.Frame(frm)
+        row2.pack(fill="x", padx=8, pady=4)
+        self.btn_dupscan = ttk.Button(row2, text="🔍 Найти дубли", style="Big.TButton",
+                                      command=self._start_dupscan)
+        self.btn_dupscan.pack(side="left")
+        ttk.Button(row2, text="Стоп", command=self._stop).pack(side="left", padx=6)
+        self.btn_dupdel = ttk.Button(row2, text="🗑 Удалить лишние (оставить по 1)",
+                                     command=self._delete_dupes, state="disabled")
+        self.btn_dupdel.pack(side="left", padx=12)
+        self.var_dup_status = tk.StringVar(value="готов")
+        ttk.Label(row2, textvariable=self.var_dup_status, style="Status.TLabel").pack(side="right")
+
+        wrap = ttk.Frame(frm)
+        wrap.pack(fill="both", expand=True, padx=8, pady=(2, 8))
+        tv = ttk.Treeview(wrap, show="tree", height=16)
+        vsb = ttk.Scrollbar(wrap, orient="vertical", command=tv.yview)
+        tv.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        tv.pack(side="left", fill="both", expand=True)
+        self.duptree = tv
+        self.dupgroups = []
+
+    def _start_dupscan(self):
+        root = self.var_dupdir.get().strip()
+        if not os.path.isdir(root):
+            messagebox.showwarning("Grabber", "Укажи папку для поиска дублей.")
+            return
+        self.cancel.clear()
+        self.duptree.delete(*self.duptree.get_children())
+        self.dupgroups = []
+        self.btn_dupscan.configure(state="disabled")
+        self.btn_dupdel.configure(state="disabled")
+        self.var_dup_status.set("сканирую…")
+        threading.Thread(target=self._dupscan_worker, args=(root,), daemon=True).start()
+
+    def _dupscan_worker(self, root):
+        def prog(scanned, dups):
+            self.events.put(("dup_prog", scanned, dups))
+        try:
+            groups = dupes.find_duplicates(root, progress=prog, cancel=self.cancel)
+        except Exception as exc:  # noqa: BLE001
+            _log.warning("dupe scan failed: %s", exc)
+            groups = []
+        self.events.put(("dup_done", groups))
+
+    def _delete_dupes(self):
+        if not self.dupgroups:
+            return
+        extra = sum(len(g) - 1 for g in self.dupgroups)
+        if not messagebox.askyesno("Grabber",
+                                   f"Удалить {extra} лишних файлов (оставить по 1 в каждой "
+                                   f"из {len(self.dupgroups)} групп)?"):
+            return
+        n = dupes.delete_extras(self.dupgroups)
+        _log.info("deleted %d duplicate files", n)
+        messagebox.showinfo("Grabber", f"Удалено файлов: {n}")
+        self.duptree.delete(*self.duptree.get_children())
+        self.dupgroups = []
+        self.btn_dupdel.configure(state="disabled")
+        self.var_dup_status.set(f"удалено {n}")
 
     def _build_logins(self, frm):
         top = ttk.Frame(frm)
@@ -901,7 +974,28 @@ class GrabberGUI:
             dedup=self.var_dedup.get(),
             verify_md5=getattr(self, "var_verify", None).get() if hasattr(self, "var_verify") else False,
             blacklist=self.var_blacklist.get().split(),
+            filters=self._filter_dict(),
         )
+
+    def _filter_dict(self):
+        rating = self.var_rating.get() if hasattr(self, "var_rating") else "любой"
+        sort_map = {"новые": "new", "score": "score", "случайно": "random"}
+        return {
+            "rating": "" if rating == "любой" else rating,
+            "min_w": self._int(self.var_minw, 0) if hasattr(self, "var_minw") else 0,
+            "min_h": self._int(self.var_minh, 0) if hasattr(self, "var_minh") else 0,
+            "sort": sort_map.get(self.var_sort.get() if hasattr(self, "var_sort") else "", ""),
+        }
+
+    def _apply_filters(self, site_opts, name):
+        """Append per-engine filter tokens to the tags for one site."""
+        if not site_opts.filters:
+            return site_opts
+        eng = self.sites[name].engine_name
+        toks = filter_tokens(eng, **site_opts.filters)
+        if toks:
+            return replace(site_opts, tags=list(site_opts.tags) + toks)
+        return site_opts
 
     def _selected_sites(self):
         return [name for name, v in self.var_sites.items() if v.get()]
@@ -943,6 +1037,7 @@ class GrabberGUI:
                 break
             site = self.sites[name]
             site_opts = replace(opts, auth=self._auth_for(name), delay=self._site_opts(name)[1])
+            site_opts = self._apply_filters(site_opts, name)
             if name in NEEDS_KEY and not site_opts.auth.get("api_key"):
                 self.events.put(("site_result", name,
                                  "нужен API-ключ + User ID — вкладка «Логины / ключи»"))
@@ -1007,6 +1102,7 @@ class GrabberGUI:
                 break
             site = self.sites[name]
             site_opts = replace(opts, auth=self._auth_for(name), delay=self._site_opts(name)[1])
+            site_opts = self._apply_filters(site_opts, name)
             if name in NEEDS_KEY and not site_opts.auth.get("api_key"):
                 self.events.put(("site_result", name,
                                  "нужен API-ключ + User ID — вкладка «Логины / ключи»"))
@@ -1260,14 +1356,31 @@ class GrabberGUI:
             pass
 
     # ---- queue persistence / resume --------------------------------------
-    def _save_queue(self):
-        try:
-            if self.jobs:
-                queuestore.save(self.jobs)
-            else:
-                queuestore.clear()
-        except Exception:
-            pass
+    def _save_queue(self, sync=False):
+        # Debounced background save: coalesce rapid calls and never block the UI
+        # (a 50k-post queue is a big JSON write). sync=True forces an immediate
+        # blocking write (used on close).
+        if sync:
+            try:
+                queuestore.save(self.jobs) if self.jobs else queuestore.clear()
+            except Exception as exc:  # noqa: BLE001
+                _log.warning("queue save failed: %s", exc)
+            return
+        self._qdirty = True
+        if not getattr(self, "_qsaving", False):
+            self._qsaving = True
+            threading.Thread(target=self._qsave_loop, daemon=True).start()
+
+    def _qsave_loop(self):
+        while getattr(self, "_qdirty", False):
+            self._qdirty = False
+            try:
+                snapshot = list(self.jobs)  # shallow snapshot of the job list
+                queuestore.save(snapshot) if snapshot else queuestore.clear()
+            except Exception as exc:  # noqa: BLE001
+                _log.warning("queue save failed: %s", exc)
+            time.sleep(3)  # coalesce further changes into one write
+        self._qsaving = False
 
     def _maybe_resume_queue(self):
         try:
@@ -1414,6 +1527,10 @@ class GrabberGUI:
             self._save_queue()
         elif kind == "update_result":
             self._show_update_result(ev[1])
+        elif kind == "dup_prog":
+            self.var_dup_status.set(f"проверено {ev[1]} файлов · дублей {ev[2]}")
+        elif kind == "dup_done":
+            self._dup_done(ev[1])
         elif kind == "bulk_tstart":
             i = self._bulk_rows.get(ev[1])
             if i is not None:
@@ -1540,6 +1657,17 @@ class GrabberGUI:
                     self.tree.item(iid, tags=("done",) if status != "fail" else ("fail",))
         self._refresh_dl_counts()
 
+    def _dup_done(self, groups):
+        self.dupgroups = groups
+        self.btn_dupscan.configure(state="normal")
+        for gi, group in enumerate(groups):
+            parent = self.duptree.insert("", "end", text=f"Группа {gi + 1} — {len(group)} копий")
+            for path in group:
+                self.duptree.insert(parent, "end", text=path)
+        extra = sum(len(g) - 1 for g in groups)
+        self.btn_dupdel.configure(state=("normal" if groups else "disabled"))
+        self.var_dup_status.set(f"найдено групп: {len(groups)}, лишних файлов: {extra}")
+
     def _refresh_dl_counts(self):
         c = self._dl_cnt
         self.var_dl_count.set(f"{c['done']} / {c['total']}")
@@ -1549,6 +1677,8 @@ class GrabberGUI:
 
 
 def run() -> int:
+    logsetup.setup()
+    logsetup.get().info("Grabber %s starting", __version__)
     root = tk.Tk()
     GrabberGUI(root)
     root.mainloop()

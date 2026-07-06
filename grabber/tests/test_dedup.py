@@ -144,6 +144,26 @@ def test_route_letter():
     assert route_letter("  banana") == "B"
 
 
+def test_find_and_delete_duplicates():
+    from grabber import dupes
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "A"))
+        os.makedirs(os.path.join(d, "B"))
+        same = b"IDENTICAL-CONTENT"
+        # same content in two folders under different names
+        open(os.path.join(d, "A", "one.jpg"), "wb").write(same)
+        open(os.path.join(d, "B", "copy_of_one.png"), "wb").write(same)
+        # a unique file
+        open(os.path.join(d, "A", "unique.jpg"), "wb").write(b"different")
+        groups = dupes.find_duplicates(d)
+        assert len(groups) == 1 and len(groups[0]) == 2
+        deleted = dupes.delete_extras(groups)
+        assert deleted == 1
+        # exactly one of the two copies remains
+        remaining = [p for p in groups[0] if os.path.exists(p)]
+        assert len(remaining) == 1
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

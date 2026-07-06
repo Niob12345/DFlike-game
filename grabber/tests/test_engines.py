@@ -234,6 +234,17 @@ def test_gelbooru_download_referer_per_board():
     assert eng.download_headers("https://api.rule34.xxx")["Referer"] == "https://rule34.xxx/"
 
 
+def test_filter_tokens_per_engine():
+    from grabber.engines import filter_tokens
+    assert filter_tokens("danbooru", rating="safe") == ["rating:safe"]
+    assert filter_tokens("e621", rating="explicit") == ["rating:e"]
+    assert filter_tokens("gelbooru", min_w=1000, sort="score") == \
+        ["width:>=1000", "sort:score:desc"]
+    assert filter_tokens("danbooru", sort="new") == ["order:id_desc"]
+    # unsupported engine/filter -> no token (no broken query)
+    assert filter_tokens("pixiv", rating="safe", sort="score") == []
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

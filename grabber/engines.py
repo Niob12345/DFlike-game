@@ -549,6 +549,37 @@ ENGINES = {
 }
 
 
+def filter_tokens(engine_name: str, *, rating: str = "", min_w: int = 0,
+                  min_h: int = 0, sort: str = "") -> List[str]:
+    """Translate GUI search filters into extra query tokens for an engine.
+
+    Best-effort per engine dialect; unsupported combos yield no token (no filter)
+    rather than a broken query. rating in {safe,questionable,explicit},
+    sort in {new,score,random}.
+    """
+    e = engine_name
+    toks: List[str] = []
+    if rating:
+        if e in ("e621", "moebooru"):
+            toks.append("rating:" + rating[0])          # rating:s/q/e
+        elif e in ("gelbooru", "gelbooru-xml", "danbooru"):
+            toks.append("rating:" + rating)             # rating:safe/…
+        elif e == "philomena":
+            toks.append(rating)                          # it's a tag there
+    if min_w and e in ("gelbooru", "gelbooru-xml", "danbooru", "moebooru", "e621"):
+        toks.append(f"width:>={int(min_w)}")
+    if min_h and e in ("gelbooru", "gelbooru-xml", "danbooru", "moebooru", "e621"):
+        toks.append(f"height:>={int(min_h)}")
+    if sort:
+        if e in ("gelbooru", "gelbooru-xml"):
+            toks.append({"score": "sort:score:desc", "new": "sort:id:desc",
+                         "random": "sort:random"}.get(sort, ""))
+        elif e in ("danbooru", "e621", "moebooru"):
+            toks.append({"score": "order:score", "new": "order:id_desc",
+                         "random": "order:random"}.get(sort, ""))
+    return [t for t in toks if t]
+
+
 def get_engine(name: str) -> Engine:
     try:
         return ENGINES[name]

@@ -18,11 +18,26 @@ Linux install it via the system package manager, e.g.
 
 Every push of a `v*` tag triggers the **Build Windows EXE** GitHub Actions
 workflow (`.github/workflows/build-windows.yml`), which compiles the app on a
-Windows runner and attaches `Grabber-windows-x64.zip` to the matching
-[GitHub Release](https://github.com/Niob12345/DFlike-game/releases). Download
-the zip from there and unzip `Grabber.exe`. (For a private repo you must be
-signed in to GitHub to download.) You can also run the workflow manually from
-the Actions tab and grab the build artifact.
+Windows runner and produces two things:
+
+* **`Grabber-Setup.exe`** — a proper **Inno Setup installer** (Start-menu and
+  optional desktop shortcuts, uninstaller). This is the recommended download.
+* **`Grabber-windows-x64.zip`** — the bare `Grabber.exe` if you'd rather not
+  install.
+
+Both are attached to the matching
+[GitHub Release](https://github.com/Niob12345/DFlike-game/releases) and pushed
+to the `dist-build` branch. (For a private repo you must be signed in to GitHub
+to download.) You can also run the workflow manually from the Actions tab.
+
+> **SmartScreen note:** the build is unsigned unless a code-signing certificate
+> is configured (repo secrets `SIGNING_PFX_BASE64` + `SIGNING_PASSWORD`).
+> Without a cert Windows SmartScreen may warn on first run — click *More info →
+> Run anyway*. There is no way around this warning without a paid certificate.
+
+The in-app **update check** reads `version.json`, which the workflow also
+publishes to the `dist-build` branch; the tokenless check only works if the
+repository is public.
 
 ## Package a standalone executable (PyInstaller)
 

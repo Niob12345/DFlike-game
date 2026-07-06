@@ -193,12 +193,16 @@ The GUI has these tabs:
   превью*. It loads each selected site and shows **preview thumbnails** of the
   matches (so you can confirm before downloading), then *Добавить в загрузки*
   pushes them into the queue. Preview thumbnails need Pillow (bundled in the
-  built .exe).
+  built .exe). A **filters** row narrows the search: **rating**
+  (safe/questionable/explicit), min **width/height**, and **sort** (newest /
+  score / random) — each is translated into the right query token per engine.
 * **Загрузки (Downloads)** — grouped into **jobs** (one row per tag-query ×
   site, e.g. "rule34 · masami_chie — 320/812"), so the view stays fast even with
   tens of thousands of images. Click a job to see its images below (capped).
   *Скачать всё* starts everything; a big live **скачано X / N** counter and bar
   show overall progress.
+* **Дубли (Duplicates)** — scan a whole library folder for files that share the
+  same content (md5) and delete the extras, keeping one copy per group.
 
 Other niceties: larger fonts, a working **right-click menu** (cut/copy/paste/
 select-all) in every text field, and a **Pixiv login…** button that runs the
@@ -209,9 +213,11 @@ release), a **light/dark theme** toggle, and **font scale** (A− / A+). The
 Downloads tab adds **Pause/Resume**, **Retry errors**, an **errors-only**
 filter, a live **speed + ETA** readout, and a **resumable queue** — the queue
 is saved to `~/.grabber_queue.json` and you're offered to continue it on the
-next launch. Per-site **threads/delay** can be set on the Logins tab (avoids
-bans/429), and `Проверка целостности (md5)` re-verifies each file against the
-API md5.
+next launch (the queue is saved on a **debounced background writer**, so a 50k+
+queue never stalls the UI). Per-site **threads/delay** can be set on the Logins
+tab (avoids bans/429) and now also apply to **Bulk** and **Update** runs, and
+`Проверка целостности (md5)` re-verifies each file against the API md5. A
+rotating **log file** is written to `~/.grabber.log` for troubleshooting.
 
 ### Key options
 

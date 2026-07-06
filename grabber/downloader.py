@@ -47,6 +47,7 @@ class GrabOptions:
     # posts (booru lists newest-first, so once we hit a run of known images the
     # rest are older and already downloaded). 0 disables early-stop.
     stop_after_known: int = 0
+    filters: dict = field(default_factory=dict)  # rating/min_w/min_h/sort (GUI)
     dry_run: bool = False
     verbose: bool = False
     auth: dict = field(default_factory=dict)
@@ -384,7 +385,7 @@ def route_letter(tag: str) -> str:
 
 def bulk_download(sites: List[Site], tags: List[str], letter_folders: dict,
                   opts: GrabOptions, *, default_base: str = "", full_check: bool = True,
-                  progress=None, auth_for=None, tag_workers: int = 3,
+                  progress=None, auth_for=None, tag_workers: int = 3, site_cfg: dict = None,
                   cancel: Optional[threading.Event] = None) -> GrabResult:
     """Download a list of tags, each routed into a folder by its first letter.
 
@@ -412,7 +413,9 @@ def bulk_download(sites: List[Site], tags: List[str], letter_folders: dict,
     def session_for(site):
         with sess_lock:
             if site.name not in sess:
-                sopts = replace(opts, auth=auth_for(site.name)) if auth_for else opts
+                _, delay = _site_cfg(site_cfg, site.name)
+                sopts = replace(opts, delay=delay,
+                                auth=auth_for(site.name) if auth_for else {})
                 sess[site.name] = build_session(site, sopts)
             return sess[site.name]
 
@@ -489,7 +492,9 @@ def bulk_download(sites: List[Site], tags: List[str], letter_folders: dict,
                 progress({"type": "tag_progress", "tag": tag, "done": processed[0],
                           "total": total, "added": added[0]})
 
-        dlpool = ThreadPoolExecutor(max_workers=max(opts.concurrency, 1))
+        tag_sites = {s.name for s, _, _ in pairs}
+        pool_n = max((_site_cfg(site_cfg, n)[0] for n in tag_sites), default=opts.concurrency)
+        dlpool = ThreadPoolExecutor(max_workers=max(pool_n, 1))
         try:
             list(dlpool.map(one, pairs))
         finally:
@@ -520,9 +525,13 @@ def bulk_download(sites: List[Site], tags: List[str], letter_folders: dict,
     return overall
 
 
+def _site_cfg(site_cfg, name):
+    return (site_cfg or {}).get(name, (4, 1.0))
+
+
 def update_library(sites: List[Site], root: str, opts: GrabOptions, *,
                    recursive: bool = True, progress=None, auth_for=None,
-                   folder_workers: int = 6,
+                   folder_workers: int = 6, site_cfg: dict = None,
                    cancel: Optional[threading.Event] = None) -> GrabResult:
     """Update an existing archive of per-tag folders.
 
@@ -561,7 +570,9 @@ def update_library(sites: List[Site], root: str, opts: GrabOptions, *,
         for site in sites:
             if cancel.is_set():
                 break
-            sopts = replace(fopts, auth=auth_for(site.name)) if auth_for else fopts
+            conc, delay = _site_cfg(site_cfg, site.name)
+            sopts = replace(fopts, delay=delay, concurrency=conc,
+                            auth=auth_for(site.name) if auth_for else {})
             try:
                 r = grab(site, sopts, progress=progress, cancel=cancel, index=idx)
                 added += r.downloaded

@@ -1,9 +1,9 @@
 name: Build Windows EXE
 
-# Builds the desktop app into a standalone Windows executable on a real Windows
-# runner (PyInstaller cannot cross-compile from Linux). The zipped .exe is
-# uploaded as a build artifact, and — when a v* tag is pushed — attached to a
-# GitHub Release so it has a stable download link.
+# Builds the desktop app into a standalone Windows executable + an Inno Setup
+# installer on a real Windows runner (PyInstaller cannot cross-compile). Both are
+# published to the dist-build branch (how we ship) and attached to a Release.
+# Also writes version.json for the in-app update check.
 
 on:
   workflow_dispatch:
@@ -13,6 +13,10 @@ on:
 
 permissions:
   contents: write
+
+env:
+  APP_VERSION: "1.17.0"
+  REL_TAG: "v1.17.0"
 
 jobs:
   build:
@@ -32,22 +36,44 @@ jobs:
       - name: Build executable
         run: pyinstaller grabber.spec
 
-      - name: Package zip
+      - name: Sign executable (optional)
+        if: ${{ env.SIGNING_PFX_BASE64 != '' }}
         shell: pwsh
-        run: Compress-Archive -Path dist/Grabber.exe -DestinationPath Grabber-windows-x64.zip -Force
+        env:
+          SIGNING_PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
+          & "$Env:ProgramFiles(x86)\Windows Kits\10\bin\x64\signtool.exe" sign /f "$env:RUNNER_TEMP\cert.pfx" /p $env:SIGNING_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist\Grabber.exe
 
-      # (Artifact upload removed — the dist-build branch below is how we ship,
-      # and Actions artifact storage quota was blocking the pipeline.)
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          choco install innosetup --no-progress -y
+          & "$Env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe" /DAppVer=$env:APP_VERSION grabber.iss
+          if (Test-Path "Grabber-Setup.exe") { Write-Host "installer built" }
+
+      - name: Package zip + version.json
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/Grabber.exe -DestinationPath Grabber-windows-x64.zip -Force
+          $ver = "${env:APP_VERSION}"
+          $url = "https://github.com/${{ github.repository }}/releases/tag/${env:REL_TAG}"
+          "{`"version`": `"$ver`", `"url`": `"$url`"}" | Out-File -Encoding ascii version.json
 
       - name: Publish build to dist branch
         shell: bash
         run: |
           sha256sum Grabber-windows-x64.zip | tee SHA256SUMS.txt
-          cp Grabber-windows-x64.zip SHA256SUMS.txt "$RUNNER_TEMP"/
+          FILES="Grabber-windows-x64.zip SHA256SUMS.txt version.json"
+          [ -f Grabber-Setup.exe ] && FILES="$FILES Grabber-Setup.exe"
+          mkdir -p "$RUNNER_TEMP/dist"
+          cp $FILES "$RUNNER_TEMP/dist/"
           git checkout --orphan dist-build
           git rm -rf . >/dev/null 2>&1 || true
-          cp "$RUNNER_TEMP"/Grabber-windows-x64.zip "$RUNNER_TEMP"/SHA256SUMS.txt .
-          git add -f Grabber-windows-x64.zip SHA256SUMS.txt
+          cp "$RUNNER_TEMP"/dist/* .
+          git add -f $FILES
           git -c user.name=github-actions -c user.email=actions@github.com \
               commit -m "Grabber Windows build"
           git push -f origin dist-build
@@ -55,7 +81,11 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.16.0' }}
-          name: Grabber ${{ github.ref_type == 'tag' && github.ref_name || 'v1.16.0' }}
-          files: Grabber-windows-x64.zip
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || env.REL_TAG }}
+          name: Grabber ${{ github.ref_type == 'tag' && github.ref_name || env.REL_TAG }}
+          files: |
+            Grabber-windows-x64.zip
+            Grabber-Setup.exe
+            version.json
+          fail_on_unmatched_files: false
           generate_release_notes: true

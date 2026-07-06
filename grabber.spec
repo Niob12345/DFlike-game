@@ -32,4 +32,5 @@ exe = EXE(
     console=False,          # GUI app: no console window
     disable_windowed_traceback=False,
     target_arch=None,
+    icon="grabber/icon.ico",
 )
