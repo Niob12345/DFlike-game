@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+hexfactory/build/
+hexfactory/dist/
+hexfactory/Output/
+*.spec.bak
+.hexfactory/
