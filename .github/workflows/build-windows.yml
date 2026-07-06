@@ -1,15 +1,14 @@
 name: Build Windows EXE
 
-# Builds the desktop app into a standalone Windows executable on a real Windows
-# runner (PyInstaller cannot cross-compile from Linux). The zipped .exe is
-# uploaded as a build artifact, and attached to a GitHub Release for a stable
-# download link. Dispatch this against the branch that contains the source.
+# Собирает десктопную обёртку Worldforge (Electron) в portable .exe для Windows
+# на windows-раннере. Готовый exe выкладывается как build-артефакт и
+# прикрепляется к GitHub Release — это даёт стабильную прямую ссылку на скачивание.
 
 on:
   workflow_dispatch:
   push:
     tags:
-      - "v*"
+      - "worldforge-v*"
 
 permissions:
   contents: write
@@ -17,36 +16,37 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.11"
+          node-version: "20"
 
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install pyinstaller requests Pillow piexif
+        run: npm install --no-audit --no-fund
 
-      - name: Build executable
-        run: pyinstaller grabber.spec
-
-      - name: Package zip
-        shell: pwsh
-        run: Compress-Archive -Path dist/Grabber.exe -DestinationPath Grabber-windows-x64.zip -Force
+      - name: Build portable exe
+        run: npx electron-builder --win portable
+        env:
+          # Отключаем публикацию из самого electron-builder — релизом занимается шаг ниже
+          EP_DRAFT: "false"
+          GH_TOKEN: ""
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Grabber-windows-x64
-          path: Grabber-windows-x64.zip
+          name: Worldforge-windows-x64
+          path: desktop/dist/*.exe
           if-no-files-found: error
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.2.0' }}
-          name: Grabber ${{ github.ref_type == 'tag' && github.ref_name || 'v1.2.0' }}
-          files: Grabber-windows-x64.zip
-          generate_release_notes: true
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'worldforge-v1.0.0' }}
+          name: Worldforge ${{ github.ref_type == 'tag' && github.ref_name || 'worldforge-v1.0.0' }}
+          files: desktop/dist/*.exe
+          generate_release_notes: false

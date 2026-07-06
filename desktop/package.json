@@ -1,0 +1,30 @@
+{
+  "name": "worldforge-desktop",
+  "version": "1.0.0",
+  "description": "Tectonic Worldforge — генератор глобальных карт (десктопная обёртка)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.dflike.worldforge",
+    "productName": "Worldforge",
+    "files": [
+      "main.js",
+      "app/**/*"
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ]
+    },
+    "portable": {
+      "artifactName": "Worldforge-${version}-windows-x64.exe"
+    }
+  }
+}
