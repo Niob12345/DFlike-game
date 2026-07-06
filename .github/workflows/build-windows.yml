@@ -21,6 +21,9 @@ env:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      SIGNING_PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
+      SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -37,11 +40,8 @@ jobs:
         run: pyinstaller grabber.spec
 
       - name: Sign executable (optional)
-        if: ${{ secrets.SIGNING_PFX_BASE64 != '' }}
+        if: ${{ env.SIGNING_PFX_BASE64 != '' }}
         shell: pwsh
-        env:
-          SIGNING_PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
-          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
           $signtool = Get-ChildItem "${Env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1
