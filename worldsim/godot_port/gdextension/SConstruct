@@ -1,0 +1,52 @@
+#!/usr/bin/env python
+# Build the Worldforge GDExtension (Variant B).
+# Requires godot-cpp checked out at ./godot-cpp (see ../fetch_godot_cpp.sh).
+#
+#   scons platform=linux target=template_debug
+#   scons platform=windows target=template_release
+#   scons platform=macos target=template_release
+#
+# Output libraries land in ../worldforge/bin/ where worldforge.gdextension
+# expects them.
+
+import os
+
+env = SConscript("godot-cpp/SConstruct")
+
+# Headers: this extension's own src + the deterministic engine in ../../src.
+env.Append(CPPPATH=["src", "../../src"])
+# The engine is C++17.
+if env.get("is_msvc", False):
+    env.Append(CXXFLAGS=["/std:c++17"])
+else:
+    env.Append(CXXFLAGS=["-std=c++17"])
+
+# The deterministic engine uses C++ exceptions (e.g. WorldMap::load throws on a
+# bad .world). godot-cpp disables exceptions by default for template builds, so
+# re-enable them for this extension's translation units.
+if env.get("is_msvc", False):
+    env.Append(CXXFLAGS=["/EHsc"])
+else:
+    env.Append(CXXFLAGS=["-fexceptions"])
+
+sources = Glob("src/*.cpp")
+
+libname = "libworldforge"
+bindir = "../worldforge/bin/"
+
+if env["platform"] == "macos":
+    target = "{}{}/{}.framework/{}{}".format(
+        bindir, "{}.{}.{}".format(libname, env["platform"], env["target"]),
+        "{}.{}.{}".format(libname, env["platform"], env["target"]),
+        libname, "")
+    library = env.SharedLibrary(
+        "{}{}.{}.{}.framework/{}.{}.{}".format(
+            bindir, libname, env["platform"], env["target"],
+            libname, env["platform"], env["target"]),
+        source=sources)
+else:
+    library = env.SharedLibrary(
+        "{}{}{}{}".format(bindir, libname, env["suffix"], env["SHLIBSUFFIX"]),
+        source=sources)
+
+Default(library)

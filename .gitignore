@@ -1,0 +1,35 @@
+# Built binaries
+worldsim/chronicle
+worldsim/chronicle.exe
+worldsim/hs
+worldsim/tests/rt
+worldsim/tools/worldreport
+worldsim/tools/probe_races
+worldsim/tools/probe_territory
+
+# Launcher output (generated worlds for the viewer)
+worldsim/viewer/out/
+# Downloaded Godot editor (auto-fetched by desktop/run_godot.sh)
+worldsim/.godot/
+
+# Build / scratch outputs
+*.o
+*.out
+/tmp/wf_std/
+
+# Godot port build artifacts
+worldsim/godot_port/gdextension/godot-cpp/
+worldsim/godot_port/**/*.os
+worldsim/godot_port/**/*.so
+worldsim/godot_port/**/*.sconsign.dblite
+
+# OS / editor
+.DS_Store
+
+# Godot project import cache (auto-generated)
+worldsim/godot_port/worldforge/.godot/
+
+# Windows export artifacts (built by desktop/build_windows_exe.sh)
+worldsim/godot_port/worldforge/dist/
+worldsim/godot_port/**/*.dll
+worldsim/godot_port/**/*.exe
