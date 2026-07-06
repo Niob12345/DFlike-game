@@ -57,8 +57,9 @@ def test_full_chain():
     print("chain ok — crafts:", sim.stats["crafts"],
           "conc_iron in bank:", round(sim.stock["conc_iron"], 1),
           "budget used:", round(sim.budget_used, 1))
-    # save/load round trip
-    p = SAVE.save(sim, "/tmp/hf_test_save.json")
+    # save/load round trip (cross-platform temp path)
+    import tempfile
+    p = SAVE.save(sim, os.path.join(tempfile.gettempdir(), "hf_test_save.json"))
     sim2 = SAVE.load(p)
     assert len(sim2.machines) == len(sim.machines)
     print("save/load ok:", len(sim2.machines), "machines")
