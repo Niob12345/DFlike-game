@@ -1323,12 +1323,14 @@ function s2w(sx,sy){return [(sx-CW/2)/cam.zoom+cam.x,(sy-CH/2)/cam.zoom+cam.y];}
 function cellAt(sx,sy){const a=s2w(sx,sy);let r=Math.round((a[1]-1)/HEXV);r=Math.max(0,Math.min(WORLD.H-1,r));
   let c=Math.round((a[0]-HEXW/2-(r&1?0.5:0)*HEXW)/HEXW);c=WORLD.wrap?(c+WORLD.W)%WORLD.W:Math.max(0,Math.min(WORLD.W-1,c));
   return r*WORLD.W+c;}
-function clampCam(){const m=worldW*0.15;cam.x=Math.max(-m,Math.min(worldW+m,cam.x));cam.y=Math.max(-worldH*0.15,Math.min(worldH*1.15,cam.y));}
+function clampCam(){const hw=CW/2/cam.zoom,hh=CH/2/cam.zoom;
+  cam.x=worldW<=hw*2?worldW/2:Math.max(hw,Math.min(worldW-hw,cam.x));
+  cam.y=worldH<=hh*2?worldH/2:Math.max(hh,Math.min(worldH-hh,cam.y));}
 
 function layout(){dpr=window.devicePixelRatio||1;const st=document.getElementById('stage');
   CW=st.clientWidth;CH=st.clientHeight;canvas.width=Math.round(CW*dpr);canvas.height=Math.round(CH*dpr);
   canvas.style.width=CW+'px';canvas.style.height=CH+'px';ctx.setTransform(dpr,0,0,dpr,0,0);
-  if(!WORLD)return;worldW=WORLD.W*HEXW+HEXW;worldH=(WORLD.H-1)*HEXV+2;cam.fit=Math.min(CW/worldW,CH/worldH)*0.97;}
+  if(!WORLD)return;worldW=WORLD.W*HEXW+HEXW;worldH=(WORLD.H-1)*HEXV+2;cam.fit=Math.min(CW/worldW,CH/worldH);}
 function fitView(){cam.zoom=cam.fit;cam.x=worldW/2;cam.y=worldH/2;}
 function hexPath(px,py,s){ctx.beginPath();for(let k=0;k<6;k++){const a=Math.PI/180*(60*k+30),x=px+s*Math.cos(a),y=py+s*Math.sin(a);k?ctx.lineTo(x,y):ctx.moveTo(x,y);}ctx.closePath();}
 
