@@ -1,0 +1,49 @@
+name: Build Game (Windows)
+
+# Builds the C++ combat prototype into a native Windows .exe with CMake, fetching
+# raylib automatically. Also runs the headless simulation tests. Dispatch manually
+# or on a version tag; the zipped exe is uploaded as a build artifact.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "claude/**"
+    paths:
+      - "game/**"
+      - ".github/workflows/build-game-windows.yml"
+    tags:
+      - "game-v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S game -B game/build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build game/build --config Release -j
+
+      - name: Run simulation tests
+        working-directory: game/build
+        run: ctest -C Release --output-on-failure
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path game/build -Recurse -Filter dflike.exe | Select-Object -First 1
+          if (-not $exe) { throw "dflike.exe not found" }
+          Compress-Archive -Path $exe.FullName -DestinationPath DFlike-windows-x64.zip -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DFlike-windows-x64
+          path: DFlike-windows-x64.zip
+          if-no-files-found: error
