@@ -30,11 +30,12 @@ BASE_CONVEYOR_RATE = 20.0   # items/sec a single conveyor segment can move
 
 
 class Machine:
-    __slots__ = ("kind", "tier", "recipe", "progress", "active", "catalyst_load")
+    __slots__ = ("kind", "tier", "level", "recipe", "progress", "active", "catalyst_load")
 
-    def __init__(self, kind, tier=1, recipe=None):
+    def __init__(self, kind, tier=1, recipe=None, level=1):
         self.kind = kind
-        self.tier = tier
+        self.tier = tier            # 1..5 for tiered production buildings
+        self.level = level          # storage level for warehouses
         self.recipe = recipe        # recipe id or None
         self.progress = 0.0
         self.active = False
@@ -49,6 +50,11 @@ class Conveyor:
         self.b = b                  # (q,r) dest hex (must be adjacent)
         self.resource = resource
         self.last_flow = 0.0
+
+    @property
+    def is_pipe(self):
+        # fluids (oil, gas, acids...) travel by pipeline rather than belt
+        return R.get(self.resource).fluid
 
 
 class Simulation:
@@ -75,7 +81,7 @@ class Simulation:
     def buf_capacity(self, hx):
         m = self.machines.get(hx)
         if m and m.kind == "warehouse":
-            return B.WAREHOUSE_CAP
+            return B.warehouse_capacity(m.level)
         return B.MACHINE_BUFFER
 
     def buf_total(self, hx):
@@ -92,13 +98,38 @@ class Simulation:
     def place_building(self, hx, kind, tier=1, free=False):
         if hx in self.machines:
             return False, "Гекс занят"
-        cost = B.build_cost(kind, tier)
+        if self.world.water_at(*hx):
+            return False, "Нельзя строить на воде"
+        cost = B.build_cost(kind)
         if not free and not self.can_afford(cost):
             return False, "Недостаточно ресурсов на складе"
         if not free:
             self.pay(cost)
         self.machines[hx] = Machine(kind, tier)
         return True, "OK"
+
+    def upgrade_building(self, hx, free=False):
+        """Raise a building's tier (production) or level (storage)."""
+        m = self.machines.get(hx)
+        if not m:
+            return False, "Пусто"
+        cur = m.level if m.kind == "warehouse" else m.tier
+        mx = B.max_level(m.kind)
+        if cur >= mx:
+            return False, "Максимальный уровень"
+        target = cur + 1
+        cost = B.upgrade_cost(m.kind, target)
+        if not cost:
+            return False, "Не улучшается"
+        if not free and not self.can_afford(cost):
+            return False, "Недостаточно ресурсов на складе"
+        if not free:
+            self.pay(cost)
+        if m.kind == "warehouse":
+            m.level = target
+        else:
+            m.tier = target
+        return True, f"Уровень {target}"
 
     def remove_building(self, hx):
         self.machines.pop(hx, None)
@@ -121,8 +152,46 @@ class Simulation:
     def tick(self, dt):
         self.time += dt
         self._produce(dt)
+        self._auto_feed(dt)
         self._transport(dt)
         self._warehouse_shipping(dt)
+
+    def _auto_feed(self, dt):
+        """Rule: an extractor sitting next to a processor (or warehouse) feeds
+        its raw output straight in — no conveyor, no budget cost.  This makes
+        compact mine+smelter clusters "just work"."""
+        rate = BASE_CONVEYOR_RATE * dt
+        for hx, m in self.machines.items():
+            if m.kind != "extractor":
+                continue
+            src = self.buffers.get(hx)
+            if not src:
+                continue
+            # what raw resource does this extractor produce?
+            res = max(src, key=src.get) if src else None
+            if not res or src.get(res, 0.0) <= 0:
+                continue
+            targets = []
+            for nb in H.neighbors(*hx):
+                nm = self.machines.get(nb)
+                if nm and nm.kind in ("furnace", "refinery", "chemplant",
+                                      "assembler", "warehouse"):
+                    room = self.buf_capacity(nb) - self.buf_total(nb)
+                    if room > 0:
+                        targets.append((nb, room))
+            if not targets:
+                continue
+            budget = min(rate, src.get(res, 0.0))
+            for nb, room in targets:
+                if budget <= 0:
+                    break
+                move = min(budget / len(targets) + 1e-9, room, src.get(res, 0.0))
+                if move <= 0:
+                    continue
+                dst = self.buf(nb)
+                dst[res] = dst.get(res, 0.0) + move
+                src[res] -= move
+                budget -= move
 
     def _produce(self, dt):
         for hx, m in self.machines.items():

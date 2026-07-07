@@ -60,19 +60,59 @@ KINDS = {
                               {"iron": 1}),
 }
 
-# Warehouse storage capacity per building (items, shared across resource types).
-WAREHOUSE_CAP = 5000
 # Machine internal buffer (input+output holding) so it can run without a
 # warehouse right next door.
 MACHINE_BUFFER = 200
+
+# Warehouses are upgradeable storage.  Capacity grows x10 per level
+# (100 -> 1000 -> 10000 ...), and — per the design — each level "costs as much
+# as it holds": upgrading to a level costs that level's capacity in iron.
+WAREHOUSE_MAX_LEVEL = 6
+
+
+def warehouse_capacity(level: int) -> int:
+    return 100 * (10 ** (level - 1))
+
+
+# Extractor upgrades demand progressively more advanced materials (feature 10):
+# each tier needs a *different* mix, forcing the player to build out real
+# production chains before they can super-charge mining.
+EXTRACTOR_UPGRADE = {
+    2: {"iron": 20, "coal_bitumin": 10},
+    3: {"steel": 8, "copper": 12, "silica": 6},
+    4: {"steel": 20, "circuit": 4, "sulf_acid": 6},
+    5: {"advanced_core": 2, "steel": 45, "plastic": 12},
+}
 
 
 def tier(level: int) -> Tier:
     return TIERS[level]
 
 
-def build_cost(kind: str, level: int = 1) -> dict:
+def build_cost(kind: str) -> dict:
+    """Cost to place a fresh (tier/level 1) building."""
     k = KINDS[kind]
+    if kind == "warehouse":
+        return {"iron": 20}          # level-1 warehouse, capacity 100
     if k.tiered:
-        return TIERS[level].cost
+        return dict(TIERS[1].cost)
     return dict(k.base_cost)
+
+
+def upgrade_cost(kind: str, target_level: int) -> dict:
+    """Cost to raise a building to `target_level`."""
+    if kind == "warehouse":
+        return {"iron": warehouse_capacity(target_level)}
+    if kind == "extractor":
+        return dict(EXTRACTOR_UPGRADE.get(target_level, {}))
+    if KINDS[kind].tiered:
+        return dict(TIERS[target_level].cost)
+    return {}
+
+
+def max_level(kind: str) -> int:
+    if kind == "warehouse":
+        return WAREHOUSE_MAX_LEVEL
+    if KINDS[kind].tiered:
+        return 5
+    return 1

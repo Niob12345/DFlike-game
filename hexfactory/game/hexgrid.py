@@ -73,3 +73,31 @@ def hex_corners(cx, cy, size):
 
 def distance(a, b):
     return (abs(a[0] - b[0]) + abs(a[0] + a[1] - b[0] - b[1]) + abs(a[1] - b[1])) // 2
+
+
+def line(a, b):
+    """List of hexes along a straight line from a to b (inclusive), via cube
+    interpolation.  Used to lay a multi-hex conveyor route between two points."""
+    n = distance(a, b)
+    if n == 0:
+        return [a]
+    ax, az = a
+    ay = -ax - az
+    bx, bz = b
+    by = -bx - bz
+    out = []
+    for i in range(n + 1):
+        t = i / n
+        x = ax + (bx - ax) * t
+        y = ay + (by - ay) * t
+        z = az + (bz - az) * t
+        rx, ry, rz = round(x), round(y), round(z)
+        dx, dy, dz = abs(rx - x), abs(ry - y), abs(rz - z)
+        if dx > dy and dx > dz:
+            rx = -ry - rz
+        elif dy > dz:
+            ry = -rx - rz
+        else:
+            rz = -rx - ry
+        out.append((int(rx), int(rz)))
+    return out

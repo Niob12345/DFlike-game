@@ -65,22 +65,82 @@ def test_full_chain():
     print("save/load ok:", len(sim2.machines), "machines")
 
 
+def test_gen_config_and_water():
+    # custom config: crank poly frequency up, water down
+    cfg = worldgen.default_config()
+    cfg["poly"]["freq"] = 0.95
+    cfg["water"]["freq"] = 0.05
+    w = worldgen.World(2024, cfg)
+    poly = water = 0
+    for q in range(-30, 30):
+        for r in range(-30, 30):
+            if w.water_at(q, r):
+                water += 1
+            d = w.deposit_at(q, r)
+            if d and d.family == "poly":
+                poly += 1
+    base = worldgen.World(2024)
+    base_poly = sum(1 for q in range(-30, 30) for r in range(-30, 30)
+                    if (d := base.deposit_at(q, r)) and d.family == "poly")
+    print("gen config: poly high-freq =", poly, "vs default", base_poly, "| water hexes:", water)
+    assert poly > base_poly, "frequency knob had no effect"
+
+
+def test_warehouse_upgrade_and_autofeed():
+    w = worldgen.World(1337)
+    sim = SIM.Simulation(w)
+    # warehouse leveling: capacity 100 -> 1000 -> 10000
+    sim.place_building((0, 0), "warehouse", free=True)
+    assert sim.buf_capacity((0, 0)) == 100
+    ok, _ = sim.upgrade_building((0, 0), free=True)
+    assert ok and sim.buf_capacity((0, 0)) == 1000
+    sim.upgrade_building((0, 0), free=True)
+    assert sim.buf_capacity((0, 0)) == 10000
+    print("warehouse upgrade ok — cap:", sim.buf_capacity((0, 0)))
+
+    # auto-feed: extractor adjacent to furnace, no conveyor
+    w2 = worldgen.World(1337)
+    sim2 = SIM.Simulation(w2)
+    coal = None
+    for q in range(-60, 60):
+        for r in range(-60, 60):
+            d = w2.deposit_at(q, r)
+            if d and d.family == "coal":
+                coal = (q, r); break
+        if coal:
+            break
+    assert coal, "no coal deposit"
+    sim2.place_building(coal, "extractor", 2, free=True)
+    nb = (coal[0] + 1, coal[1])
+    sim2.place_building(nb, "furnace", 2, free=True)  # adjacent processor
+    for _ in range(300):
+        sim2.tick(1 / 30.0)
+    fed = sum(sim2.buffers.get(nb, {}).values())
+    assert fed > 0, "auto-feed did not deliver to adjacent processor"
+    print("auto-feed ok — delivered to neighbour:", round(fed, 1))
+
+
 def test_render_frames():
     app = GameApp()
-    # place a couple buildings near origin for drawing
+    app.start_game()                       # leaves menu, builds world+sim
     app.sim.place_building((0, 0), "warehouse", free=True)
     app.sim.place_building((1, 0), "furnace", 2, free=True)
     app.sim.set_recipe((1, 0), "smelt_iron")
     app.sim.place_conveyor((1, 0), (0, 0), "iron")
+    app.panel = ("building", (1, 0))
     for _ in range(5):
         app.sim.tick(0.033)
-        app.render()
-    print("render ok — 5 frames drawn")
+        app.render_game()
+    app.state = "menu"
+    app.render_menu()
+    print("render ok — game + menu frames drawn")
 
 
 if __name__ == "__main__":
     test_worldgen_deposits()
     test_prices_monotone()
     test_full_chain()
+    test_gen_config_and_water()
+    test_warehouse_upgrade_and_autofeed()
     test_render_frames()
     print("\nALL SMOKE TESTS PASSED")
