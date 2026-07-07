@@ -1,97 +1,94 @@
-// The ship: a hull with modular components. Adds the two new subsystems the
-// brief asked for — an energy reactor that gates every powered module, and a
-// main computer that buffs stats and enables automatic fire control.
+// The ship: a hull with modular components. Includes the energy reactor that
+// gates every powered module and the main computer that buffs stats and runs
+// fire control, plus a typed shield, an adjustable aim point ("point of view")
+// and an action-point pool for the turn layer.
 #pragma once
 #include <string>
 #include <vector>
 #include "vec2.hpp"
 #include "weapon.hpp"
+#include "damage.hpp"
 
 namespace sim {
 
 enum class Faction { Player, Ally, Enemy };
-
-enum class AIStyle { None, Charger, Orbiter, Skirmisher, Sniper, Zealot, AllyGuard };
-
-// --- Modules -------------------------------------------------------------
+enum class AIStyle { None, Charger, Orbiter, Skirmisher, Sniper, Zealot, AllyGuard, Swarm };
 
 struct Hull {
     float maxHp = 240.0f;
-    float mass = 100.0f;   // higher mass => slower to accelerate and turn
-    float radius = 16.0f;  // collision / draw size
+    float mass = 100.0f;
+    float radius = 16.0f;
+    float armor[DMG_COUNT] = {0, 0, 0, 0}; // flat fraction reduction to hull (0..0.9)
 };
 
-// NEW: energy source. Produces power into a capacitor pool; every powered
-// module draws from it. Overload => modules throttle (see Ship::updatePower).
-struct Reactor {
-    float output = 40.0f;    // energy per second regenerated
-    float capacity = 120.0f; // capacitor buffer for burst firing
-};
+struct Reactor { float output = 40.0f; float capacity = 120.0f; };
 
-// NEW: main computer. Global stat boost + automation. Higher level => tighter
-// aim, faster gun cycling, better turn assist, and enables auto-battle.
 struct Computer {
     int level = 1;
-    float draw = 5.0f;              // continuous power cost
-    float accuracyBonusDeg = 1.5f;  // spread reduction per level
-    float cooldownFactor = 0.05f;   // gun cooldown reduction per level
-    float turnAssist = 0.06f;       // turn-rate bonus per level
-    bool autoFire = true;           // auto-fire guns that bear on the target
+    float draw = 5.0f;
+    float accuracyBonusDeg = 1.5f;
+    float cooldownFactor = 0.05f;
+    float turnAssist = 0.06f;
+    bool autoFire = true;
 };
 
 struct Engine {
-    float thrust = 9000.0f;   // linear force; accel = thrust/mass
-    float turnRate = 2.6f;    // rad/s at nominal mass
-    float draw = 8.0f;        // continuous power cost while thrusting
+    float thrust = 9000.0f;
+    float turnRate = 2.6f;
+    float draw = 8.0f;
     float reverseFactor = 0.5f;
 };
 
 struct Shield {
+    ShieldType type = ShieldType::ForceField;
     float max = 120.0f;
     float value = 120.0f;
-    float regen = 14.0f;   // per second
-    float draw = 6.0f;     // continuous power cost while regenerating
-    float mitigation = 0.0f; // flat fraction of damage absorbed while up (0..0.9)
+    float regen = 14.0f;
+    float draw = 6.0f;
 };
-
-// --- Ship ----------------------------------------------------------------
 
 struct Ship {
     int id = -1;
     std::string name;
+    std::string race;                 // enemy race / faction flavour
     Faction faction = Faction::Enemy;
     AIStyle ai = AIStyle::Charger;
 
-    // Transform / kinematics
-    Vec2 pos;
-    Vec2 vel;
-    float heading = 0.0f;   // radians
+    Vec2 pos, vel;
+    float heading = 0.0f;
     float angVel = 0.0f;
+    float aimDir = 0.0f;              // "point of view": where fire is concentrated
 
-    // Modules
     Hull hull;
     Reactor reactor;
     Computer computer;
     Engine engine;
     Shield shield;
-    std::vector<WeaponInstance> weapons; // more than five allowed
+    std::vector<WeaponInstance> weapons;
 
-    // Runtime state
     float hp = 0.0f;
-    float energy = 0.0f;      // current capacitor charge
-    float powerFactor = 1.0f; // 0..1, how well demand was met last tick
+    float energy = 0.0f;
+    float powerFactor = 1.0f;
     int targetId = -1;
     bool alive = true;
 
-    // Control intent (set by AI or player each tick)
+    // turn layer
+    float ap = 0.0f;
+    float apMax = 6.0f;
+    float aimSpentDeg = 0.0f; // degrees of aim already swung this turn (free budget)
+
+    // control intent
     float desiredHeading = 0.0f;
-    float throttle = 0.0f; // -1..1 (negative = reverse thrust)
+    float throttle = 0.0f;
 
     void spawn() {
         hp = hull.maxHp;
         energy = reactor.capacity;
         shield.value = shield.max;
+        aimDir = heading;
         alive = true;
+        ap = apMax;
+        aimSpentDeg = 0.0f;
         for (auto& w : weapons) w.initRuntime();
     }
 
@@ -100,30 +97,26 @@ struct Ship {
         float assist = 1.0f + computer.level * computer.turnAssist * powerFactor;
         return engine.turnRate * massFactor * assist;
     }
-
     float linearAccel() const { return engine.thrust / (hull.mass + 1.0f); }
 
     float maxFrontRange() const {
         float r = 0.0f;
         for (const auto& w : weapons)
-            if (w.mount == Mount::Front || w.mount == Mount::Turret)
-                r = w.def.range > r ? w.def.range : r;
+            if (w.mount == Mount::Front || w.mount == Mount::Turret) r = w.def.range > r ? w.def.range : r;
         return r > 0 ? r : 300.0f;
     }
-    // Widest range among all guns — used by AIs that fight from any facing.
     float maxAnyRange() const {
         float r = 0.0f;
         for (const auto& w : weapons) r = w.def.range > r ? w.def.range : r;
         return r > 0 ? r : 300.0f;
     }
-
     float gunCooldownMult() const {
-        float m = 1.0f - computer.level * computer.cooldownFactor * powerFactor;
-        return clampf(m, 0.4f, 1.0f);
+        return clampf(1.0f - computer.level * computer.cooldownFactor * powerFactor, 0.4f, 1.0f);
     }
     float aimSpreadDeg(float base) const {
         return clampf(base - computer.level * computer.accuracyBonusDeg * powerFactor, 0.2f, 30.0f);
     }
+    void resetAP() { ap = apMax + computer.level * 0.5f; aimSpentDeg = 0.0f; }
 };
 
 } // namespace sim
