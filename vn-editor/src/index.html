@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>VN Editor — редактор визуальных новелл</title>
+<link rel="stylesheet" href="css/editor.css">
+</head>
+<body>
+
+<div id="topbar">
+  <span class="logo">🎭 VN Editor</span>
+  <button id="btn-new">Новый</button>
+  <button id="btn-open">Открыть…</button>
+  <button id="btn-save" class="primary">Сохранить</button>
+  <button id="btn-demo">Демо-проект</button>
+  <span class="spacer"></span>
+  <span id="project-title"></span>
+  <button id="btn-validate">Проверить</button>
+  <button id="btn-export">Экспорт игры (HTML)</button>
+</div>
+
+<div id="tabs">
+  <button class="tab active" data-tab="scenes">Сцены</button>
+  <button class="tab" data-tab="characters">Персонажи</button>
+  <button class="tab" data-tab="assets">Ресурсы</button>
+  <button class="tab" data-tab="variables">Переменные</button>
+  <button class="tab" data-tab="minigames">Мини-игры</button>
+  <button class="tab" data-tab="theme">Оформление</button>
+  <button class="tab" data-tab="preview">▶ Предпросмотр</button>
+</div>
+
+<div id="main">
+
+  <!-- Сцены -->
+  <div class="panel active" data-panel="scenes">
+    <div id="scene-list-col">
+      <div class="col-head"><b>Сцены</b><button class="small" id="btn-add-scene">+ сцена</button></div>
+      <div id="scene-list"></div>
+    </div>
+    <div id="cmd-col">
+      <div class="col-head">
+        <span id="scene-head-name"></span>
+        <span class="row" style="flex:0">
+          <button class="small" id="btn-scene-rename">переименовать</button>
+          <button class="small" id="btn-scene-start">сделать стартовой</button>
+          <button class="small danger" id="btn-scene-del">удалить</button>
+        </span>
+      </div>
+      <div id="cmd-list"></div>
+      <div id="add-cmd-bar"></div>
+    </div>
+    <div id="cmd-inspector"><div class="empty-note">Выберите команду или добавьте новую</div></div>
+  </div>
+
+  <!-- Персонажи -->
+  <div class="panel" data-panel="characters">
+    <div class="col-flex">
+      <div class="col-head"><b>Персонажи</b><button class="small" id="btn-add-char">+ персонаж</button></div>
+      <div class="cards" id="char-cards"></div>
+    </div>
+    <div class="side-form" id="char-form"><div class="empty-note">Выберите персонажа</div></div>
+  </div>
+
+  <!-- Ресурсы -->
+  <div class="panel" data-panel="assets">
+    <div class="col-flex">
+      <div class="col-head">
+        <b>Ресурсы (фоны, спрайты, музыка)</b>
+        <span>
+          <button class="small" id="btn-import-asset">+ импорт файлов…</button>
+          <input type="file" id="asset-file-input" multiple accept="image/*,audio/*" style="display:none">
+        </span>
+      </div>
+      <div class="cards" id="asset-cards"></div>
+    </div>
+    <div class="side-form" id="asset-form"><div class="empty-note">Выберите ресурс</div></div>
+  </div>
+
+  <!-- Переменные -->
+  <div class="panel" data-panel="variables">
+    <div class="col-flex">
+      <div class="col-head"><b>Переменные</b><button class="small" id="btn-add-var">+ переменная</button></div>
+      <div style="overflow-y:auto;padding:14px;">
+        <table class="vars" id="var-table">
+          <thead><tr><th style="width:40%">Имя</th><th>Начальное значение</th><th style="width:60px"></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p class="hint">Переменные используются в условиях (<code class="mono">affection >= 3</code>), в тексте (<code class="mono">{affection}</code>) и в мини-играх (<code class="mono">api.vars</code>).</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Мини-игры -->
+  <div class="panel" data-panel="minigames">
+    <div class="col-flex">
+      <div class="col-head"><b>Мини-игры (JavaScript-плагины)</b><button class="small" id="btn-add-mg">+ мини-игра</button></div>
+      <div class="cards" id="mg-cards"></div>
+    </div>
+    <div class="side-form" id="mg-form" style="width:52%"><div class="empty-note">Выберите мини-игру. Код получает <code class="mono">container</code> (DOM-элемент) и <code class="mono">api</code> (<code class="mono">api.finish(результат)</code>, <code class="mono">api.vars</code>, <code class="mono">api.assetUrl(id)</code>).</div></div>
+  </div>
+
+  <!-- Оформление -->
+  <div class="panel" data-panel="theme">
+    <div class="side-form" id="theme-form" style="border-left:none;border-right:1px solid var(--border)"></div>
+    <div class="col-flex" style="align-items:center;justify-content:center;background:#000;">
+      <div id="theme-preview" style="position:relative;width:800px;height:450px;"></div>
+    </div>
+  </div>
+
+  <!-- Предпросмотр -->
+  <div class="panel" id="preview-panel" data-panel="preview">
+    <div id="preview-toolbar">
+      <button class="primary" id="btn-play">▶ Играть с начала</button>
+      <label style="margin:0;display:inline">со сцены:</label>
+      <select id="preview-scene-select" style="width:220px"></select>
+      <button id="btn-play-scene">▶ Играть со сцены</button>
+      <span class="spacer" style="flex:1"></span>
+      <span id="preview-status" class="hint"></span>
+    </div>
+    <div id="preview-stage-wrap"><div id="preview-stage"></div></div>
+  </div>
+
+</div>
+
+<div id="modal-back"><div id="modal"></div></div>
+<div id="toast"></div>
+
+<script src="js/engine.js"></script>
+<script src="js/player.js"></script>
+<script src="js/exporter.js"></script>
+<script src="js/demo-project.js"></script>
+<script src="js/editor.js"></script>
+</body>
+</html>

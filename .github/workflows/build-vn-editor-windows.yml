@@ -1,0 +1,65 @@
+name: Build VN Editor (Windows)
+
+# Собирает редактор визуальных новелл в установщик и portable .exe для Windows
+# через electron-builder. Запускается вручную (workflow_dispatch) или по тегу vn-v*.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "vn-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run engine tests
+        run: node vn-editor/tests/engine.test.js
+
+  build:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        working-directory: vn-editor
+        run: npm install
+
+      - name: Build Windows executables
+        working-directory: vn-editor
+        run: npm run dist:win
+        env:
+          # подпись кода не настроена — собираем без неё
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: Package artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item vn-editor/dist/*.exe out/
+          Get-ChildItem out
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VN-Editor-windows-x64
+          path: out/*.exe
+          if-no-files-found: error
+
+      - name: Publish release (on tag)
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*.exe
+          generate_release_notes: true
